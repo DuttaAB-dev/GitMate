@@ -523,11 +523,14 @@ Parse large output on a background isolate, reusing the `parseInBackground` patt
 
 - Port `lib/state/svn_controller.dart` (3.4k lines) as `lib/state/git_controller.dart`. **Port it section by section.** Keep the tab management, session tracking, preferences, command log, theme/font handling, file editor tabs and diff tabs. Delete the SVN-only logic. Rename `WorkingCopyTabState` to `RepoTabState` with these fields: `repoRoot`, `branchStatus`, `files`, `operationState`, `refs`, `selectedPaths`, `filter`, `sortColumn`, `isRefreshing`.
   - Refresh triggers: on tab activation, on window focus (from `windowService`), after every mutating command, and on a debounced 2s poll of `.git/index` and `.git/HEAD` mtimes.
-- Port into the app's `lib/`, adapting `SvnController` to `GitController`:
-  - `models/`: `session_models`, `toolbar_models` (Git toolbar items: Fetch, Pull, Push, Commit, Stage All, Stash, Branch, Merge, Graph, Refresh, Terminal), `shortcut_models` (`AppShortcutAction` with Git actions; drop the SVN-only ones)
-  - `services/`: `preferences_service` (new key prefix `smart_git_`)
-  - `main.dart`: uses `AppTheme.light/dark(accent: AppAccent.gitGreen)`, title "Smart Git Client"
-  - `ui/screens/home_screen.dart`, `ui/widgets/`: `window_title_bar`, `workspace_tab_bar`, `top_toolbar`, `welcome_view` (Open Repository, Clone, Init, recent repositories), `command_console_bar`, `directory_tree_pane`, `state/working_copy_tree.dart`
+- Port into the app's `lib/`, adapting `SvnController` to `GitController` (**copy the real SVN files and adapt — do NOT write minimal stubs**):
+  - `models/`: `session_models`, `toolbar_models` (Git toolbar items from D6), `shortcut_models` (reuse kit `KeyBinding`, full `AppShortcutAction` enum from D6 with categories, descriptions, conflict detection, JSON persistence)
+  - `services/`: `preferences_service` (full D5 key inventory with prefix `smart_git_`)
+  - `state/`: `diff_tab_state`, `git_controller` (multi-tab repo + editor + diff tabs, `paneWidths` notifier, session tracking & restore, command logs, appearance/chrome/font/toolbar/shortcut/editor prefs, commit drafts, diff loading, file editor lifecycle, debounced `.git/index` & `.git/HEAD` polling)
+  - `main.dart`: `WindowControlService`, `--window=settings` support (placeholder until Phase 13), system font detection, session tracking, `AppTheme.light/dark(accent: AppAccent.gitGreen)`, appearance-scoped rebuilds, title "Smart Git Client"
+  - `ui/widgets/app_menu_bar.dart` and `ui/dialogs/action_search_dialog.dart` (moved from Phase 12 because `window_title_bar.dart` and `home_screen.dart` depend on them; D6 Git menus, `Ctrl+Shift+P` command palette)
+  - `ui/screens/home_screen.dart`: `WindowResizeFrame`, `AppLifecycleListener` unsaved-editor quit prompt, `ShortcutMap` dispatch, `MenuBar` / `WindowTitleBar` / `TopToolbar` / `WorkspaceTabBar`, rendering repo + editor + diff tabs, `CommandConsoleBar`, Settings hook
+  - `ui/widgets/`: `window_title_bar` (OS/DE CSD controls, drag area, focus dimming, inline/below menus, compact toolbar strip, branch chip, Settings gear), `workspace_tab_bar` (overflow scroll + arrows + wheel, drag-to-reorder, full tab context menu), `top_toolbar` (`TopToolbar` + `MenuBarToolbarStrip`, customize menu, overflow, hidden items), `welcome_view` (restore session card, git version/missing banner, Open/Clone/Init cards, recent repos with remove/reveal), `command_console_bar` (expandable console with exit codes/durations/copy/clear + editor status bar), `directory_tree_pane`, `state/working_copy_tree.dart` (`repo_tree.dart`)
 - `AppLogoMark`: green, with a branch glyph.
 - Opening a folder: `findRepoRoot`. If the folder isn't a repo, offer "Initialize repository here". If a picked folder contains several repos one level deep, open all of them (same behaviour as the SVN app).
 
@@ -575,11 +578,11 @@ Parse large output on a background isolate, reusing the `parseInBackground` patt
 
 ## Phase 10: Log and commit graph, branches and refs sidebar (UI 4/6)
 
-- **Log view** (a workspace tab, also opened by the toolbar "Graph" button and Ctrl+G).
-  - A virtualised table with these columns: **Graph** | Subject (with ref chips: local branch green, remote grey, tag amber, HEAD bold) | Author | Date | SHA.
-  - Loads 500 commits at a time, with `--skip` paging on scroll.
-  - Filters: branch selector (current / all / specific), text (message/author/SHA), path, date range, `--first-parent`, `--no-merges`.
-  - The lower pane shows commit details (full message, parents as clickable links, changed files list, then the diff of the selected file).
+- **Log view** (a workspace view/tab, also opened by the toolbar "Graph" button and Ctrl+G).
+  - A virtualised table with horizontal scroll frame and these columns: **Graph** | Subject (with ref chips: local branch green, remote grey, tag amber, HEAD bold) | Author | Date | SHA.
+  - Loads 500 commits at a time, with `--skip` paging on scroll and a bottom loading indicator.
+  - Filters: branch selector (current / all / specific), text (message/author/SHA), author, path, pickaxe (`-S`), date range (`since`/`until`), `--first-parent`, `--no-merges`.
+  - A resizable lower details pane showing commit metadata (author/committer/dates/SHA copy), full message, parents as clickable links, changed files list, then the diff of the selected file.
 - **Graph layout** in `lib/models/commit_graph.dart`. It is new and replaces the SVN `revision_graph.dart`.
   - Rows are in `--topo-order` (or `--date-order`). Keep `lanes: List<String?>` of expected SHAs. For each commit:
     1. Its column is the first lane expecting its SHA, otherwise the first free lane.
@@ -634,7 +637,7 @@ Parse large output on a background isolate, reusing the `parseInBackground` patt
 - **Clean dialog**: port `cleanup_dialog.dart` as `clean_dialog.dart`, with a dry-run preview list, a toggle for ignored files, and a toggle for directories.
 - **Tags dialog**: create lightweight/annotated/signed, push, delete local/remote.
 - **Other**: `git grep` search dialog (results open the file in the editor), Archive export, Apply patch / `am`, Format-patch export, LFS panel (only when LFS is installed), Sparse-checkout dialog, Repository config editor (user.name/email per repo and global, signing settings), `.gitignore` editor (opens in the built-in editor).
-- **Menus and actions**: port `app_menu_bar.dart` and `action_search_dialog.dart` with Git menus: File / Edit / View / Repository / Branch / Remote / Commit / Stash / Tools / Hosting / Help. Every action is reachable from Ctrl+Shift+P.
+- **Menus and actions**: complete the Phase 12 menu entries (merge, rebase, conflicts, stash, worktrees, submodules, bisect, clean, tags, grep, archive, patches, LFS, sparse checkout, repo config) in the `app_menu_bar.dart` and `action_search_dialog.dart` already ported in Phase 7. Every action is reachable from Ctrl+Shift+P.
 
 **Exit**: a scripted manual run-through in a temp repo covers a merge conflict resolved in the UI, an interactive rebase squash, and stash round-trip.
 

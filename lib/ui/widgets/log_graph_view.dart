@@ -9,9 +9,10 @@ import '../../models/git_models.dart';
 import '../../services/git_service_advanced.dart';
 import '../../state/git_controller.dart';
 
-/// Virtualised Log & Commit Graph view with 500-commit paging, filters,
-/// `CustomPainter` lane graph, ref chips, commit context menu, and a lower
-/// details pane (message, clickable parents, changed files, file diff).
+/// Virtualised Log & Commit Graph view with 500-commit paging, full filters
+/// (branch, message, author, path, pickaxe `-S`, date range, first-parent,
+/// no-merges), horizontal scroll frame, `CustomPainter` lane graph, ref chips,
+/// commit context menu, and a resizable details pane.
 class LogGraphView extends StatefulWidget {
   const LogGraphView({
     super.key,
@@ -35,23 +36,28 @@ class _LogGraphViewState extends State<LogGraphView> {
   static const double _rowHeight = 22.0;
 
   final ScrollController _scrollCtrl = ScrollController();
+  final ScrollController _hScrollCtrl = ScrollController();
   final TextEditingController _searchCtrl = TextEditingController();
+  final TextEditingController _authorCtrl = TextEditingController();
   final TextEditingController _pathCtrl = TextEditingController();
+  final TextEditingController _pickaxeCtrl = TextEditingController();
 
   List<GitCommit> _commits = [];
   List<GraphRow> _rows = const [];
   bool _loading = false;
+  bool _loadingMore = false;
   bool _hasMore = true;
+  bool _showMoreFilters = false;
   String? _error;
 
-  // Filters
-  String _branchScope = 'all'; // 'all', 'current', or branch shortName
+  String _branchScope = 'all';
   bool _firstParent = false;
   bool _noMerges = false;
   String? _since;
   String? _until;
 
-  // Selection & details
+  double _detailsHeight = 240;
+
   GitCommit? _selected;
   GitCommit? _compareAnchor;
   List<GitChangedFile> _changedFiles = const [];
@@ -82,13 +88,16 @@ class _LogGraphViewState extends State<LogGraphView> {
   @override
   void dispose() {
     _scrollCtrl.dispose();
+    _hScrollCtrl.dispose();
     _searchCtrl.dispose();
+    _authorCtrl.dispose();
     _pathCtrl.dispose();
+    _pickaxeCtrl.dispose();
     super.dispose();
   }
 
   void _onScroll() {
-    if (!_hasMore || _loading) return;
+    if (!_hasMore || _loading || _loadingMore) return;
     if (_scrollCtrl.position.pixels >=
         _scrollCtrl.position.maxScrollExtent - 200) {
       _load(reset: false);
@@ -96,20 +105,24 @@ class _LogGraphViewState extends State<LogGraphView> {
   }
 
   Future<void> _load({required bool reset}) async {
-    if (_loading) return;
+    if (_loading || _loadingMore) return;
     setState(() {
-      _loading = true;
-      _error = null;
       if (reset) {
+        _loading = true;
         _commits = [];
         _rows = const [];
         _hasMore = true;
+      } else {
+        _loadingMore = true;
       }
+      _error = null;
     });
 
     final skip = reset ? 0 : _commits.length;
     final query = _searchCtrl.text.trim();
+    final author = _authorCtrl.text.trim();
     final path = _pathCtrl.text.trim();
+    final pickaxe = _pickaxeCtrl.text.trim();
     try {
       final batch = await widget.controller.gitService.log(
         widget.tab.repoRoot,
@@ -120,7 +133,9 @@ class _LogGraphViewState extends State<LogGraphView> {
         maxCount: _pageSize,
         skip: skip,
         path: path.isEmpty ? null : path,
+        author: author.isEmpty ? null : author,
         grep: query.isEmpty ? null : query,
+        pickaxe: pickaxe.isEmpty ? null : pickaxe,
         since: _since,
         until: _until,
         firstParent: _firstParent,
@@ -134,6 +149,7 @@ class _LogGraphViewState extends State<LogGraphView> {
         _rows = computeCommitGraph(merged);
         _hasMore = batch.length >= _pageSize;
         _loading = false;
+        _loadingMore = false;
       });
       if (reset && widget.initialCommitSha != null) {
         _jumpToSha(widget.initialCommitSha!);
@@ -145,6 +161,7 @@ class _LogGraphViewState extends State<LogGraphView> {
         setState(() {
           _error = e.toString();
           _loading = false;
+          _loadingMore = false;
         });
       }
     }
@@ -181,9 +198,7 @@ class _LogGraphViewState extends State<LogGraphView> {
           _changedFiles = files;
           _detailsLoading = false;
         });
-        if (files.isNotEmpty) {
-          await _selectChangedFile(files.first);
-        }
+        if (files.isNotEmpty) await _selectChangedFile(files.first);
       }
     } catch (_) {
       if (mounted && _selected?.sha == commit.sha) {
@@ -211,6 +226,25 @@ class _LogGraphViewState extends State<LogGraphView> {
         setState(() => _fileDiff = diff.files);
       }
     } catch (_) {}
+  }
+
+  Future<void> _pickDate({required bool isSince}) async {
+    final picked = await showDatePicker(
+      context: context,
+      firstDate: DateTime(1990),
+      lastDate: DateTime.now().add(const Duration(days: 1)),
+      initialDate: DateTime.now(),
+    );
+    if (picked == null) return;
+    final iso = DateFormat('yyyy-MM-dd').format(picked);
+    setState(() {
+      if (isSince) {
+        _since = iso;
+      } else {
+        _until = iso;
+      }
+    });
+    await _load(reset: true);
   }
 
   Future<String?> _promptText(String title, String label) async {
@@ -244,48 +278,79 @@ class _LogGraphViewState extends State<LogGraphView> {
     return (res == null || res.isEmpty) ? null : res;
   }
 
-  Future<void> _showCommitMenu(Offset pos, GitCommit commit) async {
-    final selected = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromLTRB(pos.dx, pos.dy, pos.dx, pos.dy),
-      items: [
-        const PopupMenuItem(
-          value: 'checkout',
-          child: Text('Checkout (detached HEAD)…'),
+  void _showCommitMenu(Offset pos, GitCommit commit) {
+    final host = ContextMenuHost.maybeOf(context);
+    if (host == null) return;
+    host.show(pos, [
+      ContextMenuItem(
+        icon: Icons.check,
+        label: 'Checkout (detached HEAD)…',
+        onPressed: () => _handleCommitAction('checkout', commit),
+      ),
+      ContextMenuItem(
+        icon: Icons.add_road_outlined,
+        label: 'Create branch here…',
+        onPressed: () => _handleCommitAction('branch', commit),
+      ),
+      ContextMenuItem(
+        icon: Icons.local_offer_outlined,
+        label: 'Create tag here…',
+        onPressed: () => _handleCommitAction('tag', commit),
+      ),
+      const MenuSeparator(),
+      ContextMenuItem(
+        icon: Icons.content_copy,
+        label: 'Cherry-pick',
+        onPressed: () => _handleCommitAction('cherry_pick', commit),
+      ),
+      ContextMenuItem(
+        icon: Icons.undo,
+        label: 'Revert commit',
+        onPressed: () => _handleCommitAction('revert', commit),
+      ),
+      ContextMenuItem(
+        icon: Icons.restart_alt,
+        label: 'Reset current branch to here…',
+        onPressed: () => _handleCommitAction('reset', commit),
+      ),
+      ContextMenuItem(
+        icon: Icons.rebase_edit,
+        label: 'Interactive rebase from here…',
+        onPressed: () => DesktopUtils.showToast(
+          context,
+          'Interactive rebase editor arrives in Phase 12.',
         ),
-        const PopupMenuItem(
-          value: 'branch',
-          child: Text('Create branch here…'),
-        ),
-        const PopupMenuItem(value: 'tag', child: Text('Create tag here…')),
-        const PopupMenuDivider(),
-        const PopupMenuItem(value: 'cherry_pick', child: Text('Cherry-pick')),
-        const PopupMenuItem(value: 'revert', child: Text('Revert commit')),
-        const PopupMenuItem(
-          value: 'reset',
-          child: Text('Reset current branch to here…'),
-        ),
-        const PopupMenuDivider(),
-        const PopupMenuItem(
-          value: 'compare_wt',
-          child: Text('Compare with working tree'),
-        ),
-        PopupMenuItem(
-          value: 'compare_with',
-          child: Text(
-            _compareAnchor == null
-                ? 'Select for compare…'
-                : 'Compare with ${_compareAnchor!.shortSha}',
-          ),
-        ),
-        const PopupMenuDivider(),
-        const PopupMenuItem(value: 'copy_sha', child: Text('Copy SHA')),
-        const PopupMenuItem(value: 'copy_subject', child: Text('Copy Subject')),
-        const PopupMenuItem(value: 'patch', child: Text('Create patch…')),
-      ],
-    );
-    if (selected == null || !mounted) return;
-    await _handleCommitAction(selected, commit);
+      ),
+      const MenuSeparator(),
+      ContextMenuItem(
+        icon: Icons.compare_arrows,
+        label: 'Compare with working tree',
+        onPressed: () => _handleCommitAction('compare_wt', commit),
+      ),
+      ContextMenuItem(
+        icon: Icons.difference_outlined,
+        label: _compareAnchor == null
+            ? 'Select for compare…'
+            : 'Compare with ${_compareAnchor!.shortSha}',
+        onPressed: () => _handleCommitAction('compare_with', commit),
+      ),
+      const MenuSeparator(),
+      ContextMenuItem(
+        icon: Icons.copy,
+        label: 'Copy SHA',
+        onPressed: () => _handleCommitAction('copy_sha', commit),
+      ),
+      ContextMenuItem(
+        icon: Icons.subject,
+        label: 'Copy Subject',
+        onPressed: () => _handleCommitAction('copy_subject', commit),
+      ),
+      ContextMenuItem(
+        icon: Icons.save_alt,
+        label: 'Create patch…',
+        onPressed: () => _handleCommitAction('patch', commit),
+      ),
+    ]);
   }
 
   Future<void> _handleCommitAction(String action, GitCommit commit) async {
@@ -475,7 +540,8 @@ class _LogGraphViewState extends State<LogGraphView> {
         ],
         child: SvnDiffViewer(
           diffFiles: files,
-          viewMode: DiffViewMode.sideBySide,
+          viewMode: widget.controller.diffViewMode,
+          onToggleViewMode: widget.controller.setDiffViewMode,
           emptyMessage: 'No differences.',
         ),
       ),
@@ -491,35 +557,75 @@ class _LogGraphViewState extends State<LogGraphView> {
       (m, r) => r.laneCount > m ? r.laneCount : m,
     );
     final graphWidth = (maxLanes.clamp(1, 16) * 14.0) + 12.0;
+    final minTableWidth = graphWidth + 280 + 140 + 120 + 68 + 16;
 
     return Column(
       children: [
         _buildFilterBar(theme),
+        if (_showMoreFilters) _buildAdvancedFilters(theme),
         if (_error != null)
           Padding(
             padding: const EdgeInsets.all(8),
             child: AppInlineMessage(_error!),
           ),
-        _buildHeader(theme, graphWidth),
         Expanded(
-          flex: 3,
-          child: _rows.isEmpty && _loading
-              ? const Center(child: DelayedSpinner())
-              : ListView.builder(
-                  controller: _scrollCtrl,
-                  itemCount: _rows.length,
-                  itemExtent: _rowHeight,
-                  itemBuilder: (context, i) => _buildRow(
-                    theme,
-                    palette,
-                    _rows[i],
-                    graphWidth,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth < minTableWidth
+                  ? minTableWidth
+                  : constraints.maxWidth;
+              return Scrollbar(
+                controller: _hScrollCtrl,
+                notificationPredicate: (n) =>
+                    n.depth == 0 && n.metrics.axis == Axis.horizontal,
+                child: SingleChildScrollView(
+                  controller: _hScrollCtrl,
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    width: width,
+                    child: Column(
+                      children: [
+                        _buildHeader(theme, graphWidth),
+                        Expanded(
+                          child: _rows.isEmpty && _loading
+                              ? const Center(child: DelayedSpinner())
+                              : ListView.builder(
+                                  controller: _scrollCtrl,
+                                  itemCount: _rows.length,
+                                  itemExtent: _rowHeight,
+                                  itemBuilder: (context, i) => _buildRow(
+                                    theme,
+                                    palette,
+                                    _rows[i],
+                                    graphWidth,
+                                  ),
+                                ),
+                        ),
+                        if (_loadingMore)
+                          const LinearProgressIndicator(minHeight: 2),
+                      ],
+                    ),
                   ),
                 ),
+              );
+            },
+          ),
         ),
-        const Divider(height: 1),
-        Expanded(
-          flex: 2,
+        MouseRegion(
+          cursor: SystemMouseCursors.resizeUpDown,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragUpdate: (d) => setState(() {
+              _detailsHeight = (_detailsHeight - d.delta.dy).clamp(120, 520);
+            }),
+            child: Container(
+              height: 4,
+              color: theme.dividerColor.withValues(alpha: 0.7),
+            ),
+          ),
+        ),
+        SizedBox(
+          height: _detailsHeight,
           child: _buildDetailsPane(theme),
         ),
       ],
@@ -556,7 +662,7 @@ class _LogGraphViewState extends State<LogGraphView> {
           ),
           const SizedBox(width: 8),
           SizedBox(
-            width: 190,
+            width: 180,
             height: 26,
             child: TextField(
               controller: _searchCtrl,
@@ -572,7 +678,7 @@ class _LogGraphViewState extends State<LogGraphView> {
           ),
           const SizedBox(width: 6),
           SizedBox(
-            width: 140,
+            width: 130,
             height: 26,
             child: TextField(
               controller: _pathCtrl,
@@ -605,7 +711,21 @@ class _LogGraphViewState extends State<LogGraphView> {
               _load(reset: true);
             },
           ),
+          const SizedBox(width: 4),
+          TextButton.icon(
+            icon: Icon(
+              _showMoreFilters ? Icons.expand_less : Icons.tune,
+              size: 14,
+            ),
+            label: const Text('More', style: TextStyle(fontSize: 11)),
+            onPressed: () =>
+                setState(() => _showMoreFilters = !_showMoreFilters),
+          ),
           const Spacer(),
+          Text(
+            '${_commits.length}${_hasMore ? '+' : ''}',
+            style: TextStyle(fontSize: 11, color: theme.hintColor),
+          ),
           IconButton(
             tooltip: 'Refresh log',
             icon: const Icon(Icons.refresh, size: 16),
@@ -616,6 +736,78 @@ class _LogGraphViewState extends State<LogGraphView> {
               tooltip: 'Back to files',
               icon: const Icon(Icons.close, size: 16),
               onPressed: widget.onClose,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAdvancedFilters(ThemeData theme) {
+    return Container(
+      height: 36,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.25),
+        border: Border(bottom: BorderSide(color: theme.dividerColor)),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 150,
+            height: 24,
+            child: TextField(
+              controller: _authorCtrl,
+              style: const TextStyle(fontSize: 11.5),
+              decoration: const InputDecoration(
+                hintText: 'Author…',
+                contentPadding: EdgeInsets.symmetric(horizontal: 6),
+              ),
+              onSubmitted: (_) => _load(reset: true),
+            ),
+          ),
+          const SizedBox(width: 6),
+          SizedBox(
+            width: 150,
+            height: 24,
+            child: TextField(
+              controller: _pickaxeCtrl,
+              style: const TextStyle(fontSize: 11.5),
+              decoration: const InputDecoration(
+                hintText: 'Pickaxe (-S text)…',
+                contentPadding: EdgeInsets.symmetric(horizontal: 6),
+              ),
+              onSubmitted: (_) => _load(reset: true),
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.date_range, size: 13),
+            label: Text(
+              _since == null ? 'Since…' : 'From $_since',
+              style: const TextStyle(fontSize: 11),
+            ),
+            onPressed: () => _pickDate(isSince: true),
+          ),
+          const SizedBox(width: 6),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.date_range, size: 13),
+            label: Text(
+              _until == null ? 'Until…' : 'To $_until',
+              style: const TextStyle(fontSize: 11),
+            ),
+            onPressed: () => _pickDate(isSince: false),
+          ),
+          if (_since != null || _until != null)
+            IconButton(
+              tooltip: 'Clear dates',
+              icon: const Icon(Icons.close, size: 14),
+              onPressed: () {
+                setState(() {
+                  _since = null;
+                  _until = null;
+                });
+                _load(reset: true);
+              },
             ),
         ],
       ),
@@ -742,10 +934,7 @@ class _LogGraphViewState extends State<LogGraphView> {
               width: 68,
               child: Text(
                 c.shortSha,
-                style: AppTheme.monoStyle(
-                  fontSize: 11,
-                  color: primary,
-                ),
+                style: AppTheme.monoStyle(fontSize: 11, color: primary),
               ),
             ),
           ],
@@ -807,7 +996,7 @@ class _LogGraphViewState extends State<LogGraphView> {
     return Row(
       children: [
         SizedBox(
-          width: 300,
+          width: 340,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -816,12 +1005,44 @@ class _LogGraphViewState extends State<LogGraphView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SelectableText(
+                            c.shortSha,
+                            style: AppTheme.monoStyle(
+                              fontSize: 11,
+                              color: theme.colorScheme.primary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Copy full SHA',
+                          icon: const Icon(Icons.copy, size: 13),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 22,
+                            height: 22,
+                          ),
+                          onPressed: () =>
+                              Clipboard.setData(ClipboardData(text: c.sha)),
+                        ),
+                      ],
+                    ),
                     SelectableText(
                       c.subject,
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                       ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${c.authorName} <${c.authorEmail}>'
+                      '${c.authorTime != null ? ' • ${_dateFmt.format(c.authorTime!)}' : ''}',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: theme.hintColor),
                     ),
                     if (c.body.trim().isNotEmpty) ...[
                       const SizedBox(height: 4),
@@ -898,7 +1119,8 @@ class _LogGraphViewState extends State<LogGraphView> {
         Expanded(
           child: SvnDiffViewer(
             diffFiles: _fileDiff,
-            viewMode: DiffViewMode.unified,
+            viewMode: widget.controller.diffViewMode,
+            onToggleViewMode: widget.controller.setDiffViewMode,
             emptyMessage: 'Select a changed file to view its diff.',
           ),
         ),

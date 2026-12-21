@@ -146,6 +146,8 @@ class SessionSnapshot {
 
   int get repositoryCount => tabs.where((t) => !t.isEditor).length;
   int get editorCount => tabs.where((t) => t.isEditor).length;
+  int get unsavedEditorCount =>
+      tabs.where((t) => t.isEditor && t.unsavedText != null).length;
 
   Map<String, dynamic> toJson() => {
     'version': 1,

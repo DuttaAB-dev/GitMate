@@ -6,28 +6,38 @@ import '../../services/git_service_advanced.dart';
 import '../../state/git_controller.dart';
 
 /// Left sidebar Refs view showing Local branches, Remotes, Tags, Stashes,
-/// Worktrees, and Submodules with context menus and double-click checkout.
+/// Worktrees, and Submodules with header bar, search filter, context menus,
+/// and double-click checkout.
 class RefsSidebarPane extends StatefulWidget {
   const RefsSidebarPane({
     super.key,
     required this.controller,
     required this.tab,
+    this.onCollapse,
   });
 
   final GitController controller;
   final RepoTabState tab;
+  final VoidCallback? onCollapse;
 
   @override
   State<RefsSidebarPane> createState() => _RefsSidebarPaneState();
 }
 
 class _RefsSidebarPaneState extends State<RefsSidebarPane> {
+  final TextEditingController _filterCtrl = TextEditingController();
   final Set<String> _collapsedSections = {};
   List<GitStash> _stashes = const [];
   List<GitWorktree> _worktrees = const [];
   List<GitSubmodule> _submodules = const [];
   String? _loadedRepo;
   int _loadedRefCount = -1;
+
+  @override
+  void dispose() {
+    _filterCtrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _loadExtras() async {
     final tab = widget.tab;
@@ -54,11 +64,7 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
 
   void _toggleSection(String key) {
     setState(() {
-      if (_collapsedSections.contains(key)) {
-        _collapsedSections.remove(key);
-      } else {
-        _collapsedSections.add(key);
-      }
+      if (!_collapsedSections.remove(key)) _collapsedSections.add(key);
     });
   }
 
@@ -170,10 +176,7 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
           () => svc.push(tab.repoRoot, refspec: ref.shortName),
         );
       case 'pull':
-        await widget.controller.runCommand(
-          tab,
-          () => svc.pull(tab.repoRoot),
-        );
+        await widget.controller.runCommand(tab, () => svc.pull(tab.repoRoot));
       case 'compare':
         final diff = await svc.diffRange(tab.repoRoot, 'HEAD', ref.shortName);
         if (!mounted) return;
@@ -193,7 +196,8 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
             ],
             child: SvnDiffViewer(
               diffFiles: diff.files,
-              viewMode: DiffViewMode.unified,
+              viewMode: widget.controller.diffViewMode,
+              onToggleViewMode: widget.controller.setDiffViewMode,
               emptyMessage: 'No differences.',
             ),
           ),
@@ -201,40 +205,64 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
     }
   }
 
-  Future<void> _showBranchMenu(Offset pos, GitRef ref) async {
+  void _showBranchMenu(Offset pos, GitRef ref) {
+    final host = ContextMenuHost.maybeOf(context);
+    if (host == null) return;
     final isLocal = ref.kind == GitRefKind.localBranch;
-    final selected = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromLTRB(pos.dx, pos.dy, pos.dx, pos.dy),
-      items: [
-        if (!ref.isHead)
-          const PopupMenuItem(value: 'checkout', child: Text('Checkout')),
-        if (!ref.isHead) ...[
-          const PopupMenuItem(
-            value: 'merge',
-            child: Text('Merge into current'),
-          ),
-          const PopupMenuItem(
-            value: 'rebase',
-            child: Text('Rebase current onto'),
-          ),
-        ],
-        const PopupMenuItem(
-          value: 'compare',
-          child: Text('Compare with current'),
+    host.show(pos, [
+      if (!ref.isHead)
+        ContextMenuItem(
+          icon: Icons.check,
+          label: 'Checkout',
+          onPressed: () => _handleBranchAction('checkout', ref),
         ),
-        if (isLocal) ...[
-          const PopupMenuDivider(),
-          const PopupMenuItem(value: 'rename', child: Text('Rename…')),
-          const PopupMenuItem(value: 'upstream', child: Text('Set upstream…')),
-          const PopupMenuItem(value: 'push', child: Text('Push')),
-          const PopupMenuItem(value: 'pull', child: Text('Pull')),
-          if (!ref.isHead)
-            const PopupMenuItem(value: 'delete', child: Text('Delete…')),
-        ],
+      if (!ref.isHead) ...[
+        ContextMenuItem(
+          icon: Icons.merge_outlined,
+          label: 'Merge into current',
+          onPressed: () => _handleBranchAction('merge', ref),
+        ),
+        ContextMenuItem(
+          icon: Icons.rebase_edit,
+          label: 'Rebase current onto',
+          onPressed: () => _handleBranchAction('rebase', ref),
+        ),
       ],
-    );
-    if (selected != null) await _handleBranchAction(selected, ref);
+      ContextMenuItem(
+        icon: Icons.compare_arrows,
+        label: 'Compare with current',
+        onPressed: () => _handleBranchAction('compare', ref),
+      ),
+      if (isLocal) ...[
+        const MenuSeparator(),
+        ContextMenuItem(
+          icon: Icons.drive_file_rename_outline,
+          label: 'Rename…',
+          onPressed: () => _handleBranchAction('rename', ref),
+        ),
+        ContextMenuItem(
+          icon: Icons.link,
+          label: 'Set upstream…',
+          onPressed: () => _handleBranchAction('upstream', ref),
+        ),
+        ContextMenuItem(
+          icon: Icons.upload_outlined,
+          label: 'Push',
+          onPressed: () => _handleBranchAction('push', ref),
+        ),
+        ContextMenuItem(
+          icon: Icons.download_outlined,
+          label: 'Pull',
+          onPressed: () => _handleBranchAction('pull', ref),
+        ),
+        if (!ref.isHead)
+          ContextMenuItem(
+            icon: Icons.delete_outline,
+            label: 'Delete…',
+            onPressed: () => _handleBranchAction('delete', ref),
+          ),
+      ],
+    ]);
   }
 
   @override
@@ -242,12 +270,18 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadExtras());
     final theme = Theme.of(context);
     final primary = theme.colorScheme.primary;
-    final refs = widget.tab.refs;
+    final q = _filterCtrl.text.trim().toLowerCase();
+    bool matches(String name) => q.isEmpty || name.toLowerCase().contains(q);
 
+    final refs = widget.tab.refs.where((r) => matches(r.shortName)).toList();
     final locals = refs.where((r) => r.kind == GitRefKind.localBranch).toList();
     final remotes =
         refs.where((r) => r.kind == GitRefKind.remoteBranch).toList();
     final tags = refs.where((r) => r.kind == GitRefKind.tag).toList();
+    final stashes = _stashes.where((s) => matches(s.message)).toList();
+    final worktrees =
+        _worktrees.where((w) => matches(w.branch ?? w.path)).toList();
+    final submodules = _submodules.where((s) => matches(s.path)).toList();
 
     final remotesByName = <String, List<GitRef>>{};
     for (final r in remotes) {
@@ -256,98 +290,175 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
       remotesByName.putIfAbsent(remoteName, () => []).add(r);
     }
 
-    return ListView(
-      children: [
-        _sectionHeader(theme, 'branches', 'Local Branches', locals.length),
-        if (!_collapsedSections.contains('branches'))
-          for (final r in locals)
-            _buildRefRow(
-              theme,
-              r,
-              icon: Icons.alt_route_outlined,
-              iconColor: r.isHead ? primary : null,
-              showDot: r.isHead,
-              badge: (r.ahead > 0 || r.behind > 0)
-                  ? '${r.ahead > 0 ? '↑${r.ahead}' : ''}'
-                      '${r.ahead > 0 && r.behind > 0 ? ' ' : ''}'
-                      '${r.behind > 0 ? '↓${r.behind}' : ''}'
-                  : null,
+    return Container(
+      color: theme.cardColor,
+      child: Column(
+        children: [
+          Container(
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: theme.dividerColor)),
             ),
-        _sectionHeader(theme, 'remotes', 'Remotes', remotes.length),
-        if (!_collapsedSections.contains('remotes'))
-          for (final entry in remotesByName.entries) ...[
-            Padding(
-              padding: const EdgeInsets.only(left: 16, top: 4, bottom: 2),
-              child: Text(
-                entry.key,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+            child: Row(
+              children: [
+                if (widget.onCollapse != null)
+                  IconButton(
+                    tooltip: 'Hide Project Pane',
+                    icon: const Icon(Icons.chevron_left, size: 16),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 24,
+                      height: 24,
+                    ),
+                    onPressed: widget.onCollapse,
+                  ),
+                Icon(Icons.alt_route_outlined, size: 15, color: primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: SizedBox(
+                    height: 24,
+                    child: TextField(
+                      controller: _filterCtrl,
+                      style: const TextStyle(fontSize: 11.5),
+                      decoration: InputDecoration(
+                        hintText: 'Filter refs…',
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 0,
+                        ),
+                        suffixIcon: _filterCtrl.text.isEmpty
+                            ? null
+                            : IconButton(
+                                icon: const Icon(Icons.close, size: 12),
+                                padding: EdgeInsets.zero,
+                                onPressed: () {
+                                  _filterCtrl.clear();
+                                  setState(() {});
+                                },
+                              ),
+                      ),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
-            for (final r in entry.value)
-              _buildRefRow(
-                theme,
-                r,
-                indent: 22,
-                icon: Icons.cloud_outlined,
-              ),
-          ],
-        _sectionHeader(theme, 'tags', 'Tags', tags.length),
-        if (!_collapsedSections.contains('tags'))
-          for (final r in tags)
-            _buildRefRow(
-              theme,
-              r,
-              icon: Icons.local_offer_outlined,
-              iconColor: const Color(0xFFD29922),
+          ),
+          Expanded(
+            child: ListView(
+              children: [
+                _sectionHeader(
+                  theme,
+                  'branches',
+                  'Local Branches',
+                  locals.length,
+                ),
+                if (!_collapsedSections.contains('branches'))
+                  for (final r in locals)
+                    _buildRefRow(
+                      theme,
+                      r,
+                      icon: Icons.alt_route_outlined,
+                      iconColor: r.isHead ? primary : null,
+                      showDot: r.isHead,
+                      badge: (r.ahead > 0 || r.behind > 0)
+                          ? '${r.ahead > 0 ? '↑${r.ahead}' : ''}'
+                              '${r.ahead > 0 && r.behind > 0 ? ' ' : ''}'
+                              '${r.behind > 0 ? '↓${r.behind}' : ''}'
+                          : null,
+                    ),
+                _sectionHeader(theme, 'remotes', 'Remotes', remotes.length),
+                if (!_collapsedSections.contains('remotes'))
+                  for (final entry in remotesByName.entries) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(left: 16, top: 4, bottom: 2),
+                      child: Text(
+                        entry.key,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.onSurface.withValues(
+                            alpha: 0.6,
+                          ),
+                        ),
+                      ),
+                    ),
+                    for (final r in entry.value)
+                      _buildRefRow(
+                        theme,
+                        r,
+                        indent: 22,
+                        icon: Icons.cloud_outlined,
+                      ),
+                  ],
+                _sectionHeader(theme, 'tags', 'Tags', tags.length),
+                if (!_collapsedSections.contains('tags'))
+                  for (final r in tags)
+                    _buildRefRow(
+                      theme,
+                      r,
+                      icon: Icons.local_offer_outlined,
+                      iconColor: const Color(0xFFD29922),
+                    ),
+                _sectionHeader(theme, 'stashes', 'Stashes', stashes.length),
+                if (!_collapsedSections.contains('stashes'))
+                  for (final s in stashes)
+                    ListTile(
+                      dense: true,
+                      visualDensity: const VisualDensity(vertical: -4),
+                      leading: const Icon(Icons.inventory_2_outlined, size: 13),
+                      title: Text(
+                        s.message,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                      subtitle: Text(
+                        'stash@{${s.index}}',
+                        style: AppTheme.monoStyle(fontSize: 10.5),
+                      ),
+                    ),
+                _sectionHeader(
+                  theme,
+                  'worktrees',
+                  'Worktrees',
+                  worktrees.length,
+                ),
+                if (!_collapsedSections.contains('worktrees'))
+                  for (final w in worktrees)
+                    ListTile(
+                      dense: true,
+                      visualDensity: const VisualDensity(vertical: -4),
+                      leading: const Icon(Icons.work_outline, size: 13),
+                      title: Text(
+                        w.branch ?? w.path,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                _sectionHeader(
+                  theme,
+                  'submodules',
+                  'Submodules',
+                  submodules.length,
+                ),
+                if (!_collapsedSections.contains('submodules'))
+                  for (final sm in submodules)
+                    ListTile(
+                      dense: true,
+                      visualDensity: const VisualDensity(vertical: -4),
+                      leading: const Icon(Icons.extension_outlined, size: 13),
+                      title: Text(
+                        sm.path,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+              ],
             ),
-        _sectionHeader(theme, 'stashes', 'Stashes', _stashes.length),
-        if (!_collapsedSections.contains('stashes'))
-          for (final s in _stashes)
-            ListTile(
-              dense: true,
-              visualDensity: const VisualDensity(vertical: -4),
-              leading: const Icon(Icons.inventory_2_outlined, size: 13),
-              title: Text(
-                s.message,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11.5),
-              ),
-              subtitle: Text(
-                'stash@{${s.index}}',
-                style: AppTheme.monoStyle(fontSize: 10.5),
-              ),
-            ),
-        _sectionHeader(theme, 'worktrees', 'Worktrees', _worktrees.length),
-        if (!_collapsedSections.contains('worktrees'))
-          for (final w in _worktrees)
-            ListTile(
-              dense: true,
-              visualDensity: const VisualDensity(vertical: -4),
-              leading: const Icon(Icons.work_outline, size: 13),
-              title: Text(
-                w.branch ?? w.path,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11.5),
-              ),
-            ),
-        _sectionHeader(theme, 'submodules', 'Submodules', _submodules.length),
-        if (!_collapsedSections.contains('submodules'))
-          for (final sm in _submodules)
-            ListTile(
-              dense: true,
-              visualDensity: const VisualDensity(vertical: -4),
-              leading: const Icon(Icons.extension_outlined, size: 13),
-              title: Text(
-                sm.path,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11.5),
-              ),
-            ),
-      ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -404,7 +515,8 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
     final primary = theme.colorScheme.primary;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onDoubleTap: ref.isHead ? null : () => _handleBranchAction('checkout', ref),
+      onDoubleTap:
+          ref.isHead ? null : () => _handleBranchAction('checkout', ref),
       onSecondaryTapDown: (d) => _showBranchMenu(d.globalPosition, ref),
       child: HoverSurface(
         child: SizedBox(

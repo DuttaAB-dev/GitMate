@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -7,17 +8,54 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../models/git_models.dart';
 import '../models/session_models.dart';
+import '../models/shortcut_models.dart';
 import '../models/toolbar_models.dart';
+import '../services/git_executable.dart';
 import '../services/git_runner.dart';
 import '../services/git_service.dart';
 import '../services/git_service_advanced.dart';
 import '../services/preferences_service.dart';
+import '../services/review_export.dart';
+import 'diff_tab_state.dart';
+import 'repo_tree.dart';
+
+export '../models/session_models.dart';
+export 'diff_tab_state.dart';
 
 enum LeftPaneMode { files, refs }
 
 enum InspectorTab { diff, commit, history, blame }
 
 enum FileSortColumn { status, name, path }
+
+/// Asks whether unsaved edits in [editors] may be discarded.
+typedef DiscardEditorsCallback = Future<bool> Function(
+  List<FileEditorState> editors,
+);
+
+/// Discriminated wrapper for workspace tabs (repo, editor, diff, or welcome).
+sealed class WorkspaceTabEntry {
+  const WorkspaceTabEntry();
+}
+
+final class WelcomeTabEntry extends WorkspaceTabEntry {
+  WelcomeTabEntry();
+}
+
+final class RepoTabEntry extends WorkspaceTabEntry {
+  RepoTabEntry(this.repo);
+  final RepoTabState repo;
+}
+
+final class EditorTabEntry extends WorkspaceTabEntry {
+  EditorTabEntry(this.editor);
+  final FileEditorState editor;
+}
+
+final class DiffTabEntry extends WorkspaceTabEntry {
+  DiffTabEntry(this.diff);
+  final DiffTabState diff;
+}
 
 /// State for an open repository workspace tab.
 class RepoTabState {
@@ -40,7 +78,9 @@ class RepoTabState {
     this.isBusy = false,
     this.showLogView = false,
     this.logJumpSha,
+    this.commitMessageDraft = '',
     this.lastError,
+    this.offlineNotice,
   }) : selectedPaths = selectedPaths ?? {};
 
   final String repoRoot;
@@ -57,17 +97,37 @@ class RepoTabState {
   FileSortColumn sortColumn;
   bool sortAscending;
   final Set<String> selectedPaths;
+  Set<String> contextMenuPaths = const {};
   String? focusedPath;
   bool isRefreshing;
   bool isBusy;
   bool showLogView;
   String? logJumpSha;
+  String commitMessageDraft;
   String? lastError;
+  String? offlineNotice;
+
+  /// Optional cached combined diff paths when viewing multiple files.
+  List<String>? combinedDiffPaths;
+
+  /// Whether auto-fetch failed on this repository (shows badge on branch chip).
+  bool autoFetchFailed = false;
+
+  /// True while the background focus/file watcher should reload the diff.
+  bool focusedDiffStale = false;
 
   DateTime? lastIndexMtime;
   DateTime? lastHeadMtime;
 
   String get name => p.basename(repoRoot);
+  String get displayName => name;
+
+  GitFileStatus? entryFor(String path) {
+    for (final f in files) {
+      if (f.path == path) return f;
+    }
+    return null;
+  }
 
   List<GitFileStatus> get filteredFiles {
     final q = searchQuery.trim().toLowerCase();
@@ -96,18 +156,24 @@ class RepoTabState {
     result.sort((a, b) {
       final cmp = switch (sortColumn) {
         FileSortColumn.status => a.xyBadge.compareTo(b.xyBadge),
-        FileSortColumn.name =>
-          p.basename(a.path).toLowerCase().compareTo(p.basename(b.path).toLowerCase()),
-        FileSortColumn.path => a.path.toLowerCase().compareTo(b.path.toLowerCase()),
+        FileSortColumn.name => p
+            .basename(a.path)
+            .toLowerCase()
+            .compareTo(p.basename(b.path).toLowerCase()),
+        FileSortColumn.path =>
+          a.path.toLowerCase().compareTo(b.path.toLowerCase()),
       };
       return sortAscending ? cmp : -cmp;
     });
     return result;
   }
+
+  RepoTreeNode get directoryTree => buildRepoTree(name, files);
 }
 
-/// Central app controller managing open repository tabs, session state,
-/// preferences, command log, and periodic `.git` mtime polling.
+/// Central application controller managing workspace tabs (repositories,
+/// editors, diffs, welcome pages), preferences, shortcuts, fonts, session
+/// persistence, command logging, and `.git` mtime polling.
 class GitController extends ChangeNotifier {
   GitController({
     GitService? gitService,
@@ -116,7 +182,7 @@ class GitController extends ChangeNotifier {
     _gitService =
         gitService ??
         GitService(
-          runner: GitRunner(onCommandLogged: _handleCommandLogged),
+          runner: GitRunner(onCommandLogged: addCommandLog),
         );
     if (prefs != null) {
       _loadPreferences(prefs);
@@ -129,30 +195,185 @@ class GitController extends ChangeNotifier {
 
   final PreferencesService? _prefs;
   Timer? _pollTimer;
+  Timer? _sessionSaveTimer;
+  bool _sessionTrackingEnabled = false;
+  bool _isDisposed = false;
 
-  final List<RepoTabState> _tabs = [];
-  List<RepoTabState> get tabs => List.unmodifiable(_tabs);
+  /// Optional callback invoked before closing dirty editor tabs.
+  DiscardEditorsCallback? confirmDiscardEditors;
+
+  // ---------------------------------------------------------------------------
+  // Workspace tabs
+  // ---------------------------------------------------------------------------
+
+  final List<WorkspaceTabEntry> _entries = [];
+  List<WorkspaceTabEntry> get entries => List.unmodifiable(_entries);
+
+  /// Repository tabs currently open (convenience list for callers/tests).
+  List<RepoTabState> get tabs => [
+    for (final e in _entries)
+      if (e is RepoTabEntry) e.repo,
+  ];
 
   int _activeIndex = -1;
   int get activeIndex => _activeIndex;
+  int get activeTabIndex => _activeIndex;
 
-  RepoTabState? get activeTab =>
-      (_activeIndex >= 0 && _activeIndex < _tabs.length)
-      ? _tabs[_activeIndex]
-      : null;
+  WorkspaceTabEntry? get activeEntry =>
+      (_activeIndex >= 0 && _activeIndex < _entries.length)
+          ? _entries[_activeIndex]
+          : null;
+
+  RepoTabState? get activeTab {
+    final e = activeEntry;
+    return e is RepoTabEntry ? e.repo : null;
+  }
+
+  FileEditorState? get activeEditor {
+    final e = activeEntry;
+    return e is EditorTabEntry ? e.editor : null;
+  }
+
+  DiffTabState? get activeDiffTab {
+    final e = activeEntry;
+    return e is DiffTabEntry ? e.diff : null;
+  }
+
+  RepoTabState? repoTabAt(int index) {
+    if (index < 0 || index >= _entries.length) return null;
+    final e = _entries[index];
+    return e is RepoTabEntry ? e.repo : null;
+  }
+
+  FileEditorState? editorAt(int index) {
+    if (index < 0 || index >= _entries.length) return null;
+    final e = _entries[index];
+    return e is EditorTabEntry ? e.editor : null;
+  }
+
+  DiffTabState? diffTabAt(int index) {
+    if (index < 0 || index >= _entries.length) return null;
+    final e = _entries[index];
+    return e is DiffTabEntry ? e.diff : null;
+  }
+
+  Object tabKey(int index) {
+    if (index < 0 || index >= _entries.length) return index;
+    return switch (_entries[index]) {
+      WelcomeTabEntry entry => entry,
+      RepoTabEntry(:final repo) => repo,
+      EditorTabEntry(:final editor) => editor,
+      DiffTabEntry(:final diff) => diff.key,
+    };
+  }
+
+  String tabTitle(int index) {
+    if (index < 0 || index >= _entries.length) return '';
+    return switch (_entries[index]) {
+      WelcomeTabEntry() => 'New Tab',
+      RepoTabEntry(:final repo) => repo.name,
+      EditorTabEntry(:final editor) => editor.displayName,
+      DiffTabEntry(:final diff) => diff.title,
+    };
+  }
+
+  String? tabTooltip(int index) {
+    if (index < 0 || index >= _entries.length) return null;
+    return switch (_entries[index]) {
+      WelcomeTabEntry() => 'New Tab',
+      RepoTabEntry(:final repo) => repo.repoRoot,
+      EditorTabEntry(:final editor) => editor.fullPath,
+      DiffTabEntry(:final diff) => diff.description,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Command log & Git binary info
+  // ---------------------------------------------------------------------------
 
   final List<CommandLogEntry> _commandLog = [];
   List<CommandLogEntry> get commandLog => List.unmodifiable(_commandLog);
+  List<CommandLogEntry> get commandLogs => commandLog;
+
+  GitVersion? _gitVersion;
+  GitVersion? get gitVersion => _gitVersion;
+
+  Future<void> initialize() async {
+    await detectGitVersion();
+  }
+
+  Future<void> detectGitVersion() async {
+    try {
+      final res = await _gitService.runner.run(const ['--version']);
+      _gitVersion = GitVersion.parse(res.stdout);
+      _notify();
+    } catch (_) {
+      _gitVersion = null;
+      _notify();
+    }
+  }
+
+  void addCommandLog(CommandLogEntry entry) {
+    _commandLog.add(entry);
+    if (_commandLog.length > 300) {
+      _commandLog.removeAt(0);
+    }
+    _notify();
+  }
+
+  void clearCommandLog() {
+    _commandLog.clear();
+    _notify();
+  }
+
+  void clearCommandLogs() => clearCommandLog();
+
+  // ---------------------------------------------------------------------------
+  // Recent items, session, appearance & chrome state
+  // ---------------------------------------------------------------------------
 
   List<RecentRepository> _recentRepositories = [];
   List<RecentRepository> get recentRepositories =>
       List.unmodifiable(_recentRepositories);
 
-  SessionSnapshot? _pendingSession;
-  SessionSnapshot? get pendingSession => _pendingSession;
+  List<String> _recentCommitMessages = [];
+  List<String> get recentCommitMessages =>
+      List.unmodifiable(_recentCommitMessages);
 
-  ThemeMode _themeMode = ThemeMode.system;
+  SessionSnapshot? _restorableSession;
+  SessionSnapshot? get restorableSession => _restorableSession;
+  SessionSnapshot? get pendingSession => _restorableSession;
+
+  ThemeMode _themeMode = ThemeMode.dark;
   ThemeMode get themeMode => _themeMode;
+
+  DiffViewMode _diffViewMode = DiffViewMode.sideBySide;
+  DiffViewMode get diffViewMode => _diffViewMode;
+
+  bool _diffExpanded = false;
+  bool get diffExpanded => _diffExpanded;
+
+  MenuBarPlacement _menuBarPlacement = MenuBarPlacement.insideTitleBar;
+  MenuBarPlacement get menuBarPlacement => _menuBarPlacement;
+
+  WindowControlsPosition _windowControlsPosition = WindowControlsPosition.auto;
+  WindowControlsPosition get windowControlsPosition => _windowControlsPosition;
+
+  bool _useMacOsGlobalMenuBar = false;
+  bool get useMacOsGlobalMenuBar => _useMacOsGlobalMenuBar;
+
+  String? _systemUiFont;
+  String? _systemMonospaceFont;
+  String? _uiFontFamily;
+  String? _monospaceFontFamily;
+  double _monospaceFontSize = 12.0;
+
+  String? get uiFontFamily => _uiFontFamily;
+  String? get monospaceFontFamily => _monospaceFontFamily;
+  double get monospaceFontSize => _monospaceFontSize;
+  String? get effectiveUiFontFamily => _uiFontFamily ?? _systemUiFont;
+  String? get effectiveMonospaceFontFamily =>
+      _monospaceFontFamily ?? _systemMonospaceFont;
 
   bool _leftPaneVisible = true;
   bool get leftPaneVisible => _leftPaneVisible;
@@ -172,24 +393,50 @@ class GitController extends ChangeNotifier {
   bool _toolbarVisible = true;
   bool get toolbarVisible => _toolbarVisible;
 
-  ToolbarStyle _toolbarStyle = ToolbarStyle.iconAndLabel;
+  ToolbarStyle _toolbarStyle = ToolbarStyle.iconsAndLabels;
   ToolbarStyle get toolbarStyle => _toolbarStyle;
 
-  double _leftPaneWidth = 240;
-  double get leftPaneWidth => _leftPaneWidth;
+  ToolbarPlacement _toolbarPlacement = ToolbarPlacement.ownRow;
+  ToolbarPlacement get toolbarPlacement => _toolbarPlacement;
 
-  double _rightPaneWidth = 380;
-  double get rightPaneWidth => _rightPaneWidth;
+  Set<ToolbarItem> _hiddenToolbarItems = const {};
+  Set<ToolbarItem> get hiddenToolbarItems => _hiddenToolbarItems;
+
+  bool get toolbarInMenuBar =>
+      _toolbarVisible && _toolbarPlacement == ToolbarPlacement.menuBar;
+  bool get toolbarOnOwnRow =>
+      _toolbarVisible && _toolbarPlacement == ToolbarPlacement.ownRow;
+  bool isToolbarItemVisible(ToolbarItem item) =>
+      !_hiddenToolbarItems.contains(item);
 
   bool _showIgnoredFiles = false;
   bool get showIgnoredFiles => _showIgnoredFiles;
 
-  bool _isDisposed = false;
+  ShortcutMap _shortcuts = const ShortcutMap();
+  ShortcutMap get shortcuts => _shortcuts;
+
+  EditorSettings _editorSettings = const EditorSettings();
+  EditorSettings get editorSettings => _editorSettings;
+
+  /// (left, right) pane widths, listened to directly by split layout so
+  /// dragging a divider doesn't rebuild the whole tree.
+  final ValueNotifier<(double, double)> paneWidths = ValueNotifier((240, 420));
+
+  double get leftPaneWidth => paneWidths.value.$1;
+  double get rightPaneWidth => paneWidths.value.$2;
 
   void _loadPreferences(PreferencesService prefs) {
     _recentRepositories = prefs.getRecentRepositories();
-    _pendingSession = prefs.getLastSession();
+    _recentCommitMessages = prefs.getRecentCommitMessages();
+    _restorableSession = prefs.getLastSession();
     _themeMode = prefs.getThemeMode();
+    _diffViewMode = prefs.getDiffViewMode();
+    _menuBarPlacement = prefs.getMenuBarPlacement();
+    _windowControlsPosition = prefs.getWindowControlsPosition();
+    _useMacOsGlobalMenuBar = prefs.getUseMacOsGlobalMenuBar();
+    _uiFontFamily = prefs.getUiFontFamily();
+    _monospaceFontFamily = prefs.getMonospaceFontFamily();
+    _monospaceFontSize = prefs.getMonospaceFontSize();
     _leftPaneVisible = prefs.getLeftPaneVisible();
     _inspectorPaneVisible = prefs.getInspectorPaneVisible();
     _leftPaneMode = prefs.getLeftPaneMode() == 'refs'
@@ -197,14 +444,43 @@ class GitController extends ChangeNotifier {
         : LeftPaneMode.files;
     _toolbarVisible = prefs.getToolbarVisible();
     _toolbarStyle = prefs.getToolbarStyle();
+    _toolbarPlacement = prefs.getToolbarPlacement();
+    _hiddenToolbarItems = prefs.getHiddenToolbarItems();
     _showIgnoredFiles = prefs.getShowIgnoredFiles();
+    _shortcuts = prefs.getShortcuts();
+    _editorSettings = prefs.getEditorSettings();
     _gitService.runner.customExecutablePath = prefs.getCustomGitExecutable();
+  }
+
+  Future<void> reloadPreferences() async {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    await prefs.reload();
+    _loadPreferences(prefs);
+    _notify();
+  }
+
+  void updateSystemFonts({String? uiFont, String? monospaceFont}) {
+    final changed =
+        uiFont != _systemUiFont || monospaceFont != _systemMonospaceFont;
+    _systemUiFont = uiFont;
+    _systemMonospaceFont = monospaceFont;
+    if (changed) _notify();
+  }
+
+  void enableSessionTracking() {
+    _sessionTrackingEnabled = true;
+  }
+
+  void dismissRestorableSession() {
+    _restorableSession = null;
+    _notify();
   }
 
   void _startPollTimer() {
     _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       final tab = activeTab;
-      if (tab == null || tab.isRefreshing) return;
+      if (tab == null || tab.isRefreshing || tab.isBusy) return;
       unawaited(_pollIfChanged(tab));
     });
   }
@@ -227,54 +503,62 @@ class GitController extends ChangeNotifier {
     }
   }
 
-  void _handleCommandLogged(CommandLogEntry entry) {
-    _commandLog.add(entry);
-    if (_commandLog.length > 300) {
-      _commandLog.removeAt(0);
-    }
-    _notify();
-  }
-
-  void clearCommandLog() {
-    _commandLog.clear();
-    _notify();
-  }
-
   void _notify() {
     if (!_isDisposed) notifyListeners();
   }
 
   // ---------------------------------------------------------------------------
-  // Tab & repository operations
+  // Tab management
   // ---------------------------------------------------------------------------
 
+  void openNewTab() {
+    _entries.add(WelcomeTabEntry());
+    _activeIndex = _entries.length - 1;
+    _notify();
+  }
+
+  void showWelcomeTab() {
+    final idx = _entries.indexWhere((e) => e is WelcomeTabEntry);
+    if (idx >= 0) {
+      _activeIndex = idx;
+      _notify();
+    } else {
+      openNewTab();
+    }
+  }
+
   /// Opens a repository at [path]. If [path] is inside a repo, opens its root.
-  /// Returns `true` if opened successfully.
   Future<bool> openRepository(String path) async {
     final root = await _gitService.findRepoRoot(path);
     if (root == null) return false;
 
-    final existingIdx = _tabs.indexWhere((t) => t.repoRoot == root);
+    final existingIdx = _entries.indexWhere(
+      (e) => e is RepoTabEntry && e.repo.repoRoot == root,
+    );
     if (existingIdx >= 0) {
       setActiveTab(existingIdx);
       return true;
     }
 
     final tab = RepoTabState(repoRoot: root);
-    _tabs.add(tab);
-    _activeIndex = _tabs.length - 1;
+    // Replace the active Welcome tab when opening from it.
+    if (activeEntry is WelcomeTabEntry) {
+      _entries[_activeIndex] = RepoTabEntry(tab);
+    } else {
+      _entries.add(RepoTabEntry(tab));
+      _activeIndex = _entries.length - 1;
+    }
     await _prefs?.addRecentRepository(root, tab.name);
     if (_prefs != null) {
       _recentRepositories = _prefs.getRecentRepositories();
     }
-    _saveSession();
+    _scheduleSaveSession();
     _notify();
 
     await refreshTab(tab);
     return true;
   }
 
-  /// Opens a folder containing one repository or several repos one level deep.
   Future<int> openFolderOrChildren(String path) async {
     if (await openRepository(path)) return 1;
     final dir = Directory(path);
@@ -288,36 +572,135 @@ class GitController extends ChangeNotifier {
     return count;
   }
 
-  Future<void> initRepository(String path, {String initialBranch = 'main'}) async {
+  Future<void> initRepository(
+    String path, {
+    String initialBranch = 'main',
+  }) async {
     await _gitService.init(path, initialBranch: initialBranch);
     await openRepository(path);
   }
 
   void setActiveTab(int index) {
-    if (index < -1 || index >= _tabs.length) return;
+    if (index < -1 || index >= _entries.length) return;
     _activeIndex = index;
-    _saveSession();
+    _scheduleSaveSession();
     _notify();
     final tab = activeTab;
-    if (tab != null) {
+    if (tab != null && (tab.focusedDiffStale || tab.files.isEmpty)) {
+      tab.focusedDiffStale = false;
       unawaited(refreshTab(tab));
     }
   }
 
-  void closeTab(int index) {
-    if (index < 0 || index >= _tabs.length) return;
-    _tabs.removeAt(index);
-    if (_tabs.isEmpty) {
-      _activeIndex = -1;
-    } else if (_activeIndex >= _tabs.length) {
-      _activeIndex = _tabs.length - 1;
+  void selectNextTab() {
+    if (_entries.length < 2) return;
+    setActiveTab((_activeIndex + 1) % _entries.length);
+  }
+
+  void selectPreviousTab() {
+    if (_entries.length < 2) return;
+    setActiveTab((_activeIndex - 1 + _entries.length) % _entries.length);
+  }
+
+  void moveTab(int oldIndex, int newIndex) {
+    if (oldIndex < 0 || oldIndex >= _entries.length) return;
+    if (newIndex < 0 || newIndex >= _entries.length) return;
+    if (oldIndex == newIndex) return;
+    final entry = _entries.removeAt(oldIndex);
+    _entries.insert(newIndex, entry);
+    if (_activeIndex == oldIndex) {
+      _activeIndex = newIndex;
+    } else if (oldIndex < _activeIndex && newIndex >= _activeIndex) {
+      _activeIndex--;
+    } else if (oldIndex > _activeIndex && newIndex <= _activeIndex) {
+      _activeIndex++;
     }
-    _saveSession();
+    _scheduleSaveSession();
     _notify();
   }
 
-  void showWelcomeTab() {
-    _activeIndex = -1;
+  void bringTabToFront(int index) => moveTab(index, 0);
+  void sendTabToBack(int index) => moveTab(index, _entries.length - 1);
+
+  Future<void> closeTab(int index) async {
+    if (index < 0 || index >= _entries.length) return;
+    final entry = _entries[index];
+    if (entry is EditorTabEntry && entry.editor.isDirty) {
+      final ok = await (confirmDiscardEditors?.call([entry.editor]) ??
+          Future.value(true));
+      if (!ok) return;
+    }
+    if (entry is EditorTabEntry) {
+      entry.editor.text.removeListener(_onEditorChanged);
+      entry.editor.dispose();
+    }
+    _entries.removeAt(index);
+    if (_entries.isEmpty) {
+      _entries.add(WelcomeTabEntry());
+      _activeIndex = 0;
+    } else if (_activeIndex >= _entries.length) {
+      _activeIndex = _entries.length - 1;
+    } else if (_activeIndex > index) {
+      _activeIndex--;
+    }
+    _scheduleSaveSession();
+    _notify();
+  }
+
+  Future<void> closeOtherTabs(int keepIndex) async {
+    if (keepIndex < 0 || keepIndex >= _entries.length) return;
+    final toClose = [
+      for (var i = 0; i < _entries.length; i++)
+        if (i != keepIndex) i,
+    ];
+    final dirty = [
+      for (final i in toClose)
+        if (_entries[i] case EditorTabEntry(:final editor) when editor.isDirty)
+          editor,
+    ];
+    if (dirty.isNotEmpty) {
+      final ok =
+          await (confirmDiscardEditors?.call(dirty) ?? Future.value(true));
+      if (!ok) return;
+    }
+    final kept = _entries[keepIndex];
+    for (final i in toClose) {
+      if (_entries[i] case EditorTabEntry(:final editor)) {
+        editor.text.removeListener(_onEditorChanged);
+        editor.dispose();
+      }
+    }
+    _entries
+      ..clear()
+      ..add(kept);
+    _activeIndex = 0;
+    _scheduleSaveSession();
+    _notify();
+  }
+
+  Future<void> closeTabsToRight(int fromIndex) async {
+    if (fromIndex < 0 || fromIndex >= _entries.length - 1) return;
+    final dirty = [
+      for (var i = fromIndex + 1; i < _entries.length; i++)
+        if (_entries[i] case EditorTabEntry(:final editor) when editor.isDirty)
+          editor,
+    ];
+    if (dirty.isNotEmpty) {
+      final ok =
+          await (confirmDiscardEditors?.call(dirty) ?? Future.value(true));
+      if (!ok) return;
+    }
+    for (var i = _entries.length - 1; i > fromIndex; i--) {
+      final removed = _entries.removeAt(i);
+      if (removed is EditorTabEntry) {
+        removed.editor.text.removeListener(_onEditorChanged);
+        removed.editor.dispose();
+      }
+    }
+    if (_activeIndex >= _entries.length) {
+      _activeIndex = _entries.length - 1;
+    }
+    _scheduleSaveSession();
     _notify();
   }
 
@@ -328,6 +711,208 @@ class GitController extends ChangeNotifier {
     }
     _notify();
   }
+
+  // ---------------------------------------------------------------------------
+  // Built-in File Editor tabs
+  // ---------------------------------------------------------------------------
+
+  List<FileEditorState> get unsavedEditors => [
+    for (final e in _entries)
+      if (e case EditorTabEntry(:final editor) when editor.isDirty) editor,
+  ];
+
+  static bool canEditInEditor(GitFileStatus file) =>
+      !file.isDirectory && file.worktreeStatus != 'D' && file.indexStatus != 'D';
+
+  void _onEditorChanged() => _notify();
+
+  Future<void> openFileEditor(
+    RepoTabState repo,
+    String relPath, {
+    String? initialText,
+  }) async {
+    final fullPath = p.normalize(p.join(repo.repoRoot, relPath));
+    final existingIdx = _entries.indexWhere(
+      (e) => e is EditorTabEntry && e.editor.fullPath == fullPath,
+    );
+    if (existingIdx >= 0) {
+      setActiveTab(existingIdx);
+      return;
+    }
+
+    final editor = FileEditorState(
+      workingCopyRoot: repo.repoRoot,
+      relPath: relPath,
+    );
+    editor.text.addListener(_onEditorChanged);
+    _entries.add(EditorTabEntry(editor));
+    _activeIndex = _entries.length - 1;
+    _scheduleSaveSession();
+    _notify();
+
+    if (!await File(fullPath).exists() && initialText != null) {
+      editor.openMissingFile(initialText);
+    } else {
+      await editor.load();
+      if (initialText != null) {
+        editor.applyUnsavedText(initialText);
+      }
+    }
+    try {
+      final baseText = await _gitService.showFile(repo.repoRoot, 'HEAD', relPath);
+      editor.setBaseline(baseText, label: 'HEAD', key: 'HEAD:$relPath');
+    } catch (_) {}
+    _notify();
+  }
+
+  Future<bool> saveEditor(
+    FileEditorState editor, {
+    bool autoSave = false,
+  }) async {
+    if (!editor.isDirty && !autoSave) return true;
+    await editor.save(_editorSettings);
+    if (editor.saveError == null) {
+      for (final e in _entries) {
+        if (e is RepoTabEntry && e.repo.repoRoot == editor.workingCopyRoot) {
+          e.repo.focusedDiffStale = true;
+          unawaited(refreshTab(e.repo));
+        }
+      }
+      _notify();
+      return true;
+    }
+    _notify();
+    return false;
+  }
+
+  Future<void> reloadEditor(FileEditorState editor) async {
+    await editor.load();
+    _notify();
+  }
+
+  Future<void> saveAllEditors({bool autoSave = false}) async {
+    for (final e in _entries) {
+      if (e case EditorTabEntry(:final editor) when editor.isDirty) {
+        await saveEditor(editor, autoSave: autoSave);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Diff tabs
+  // ---------------------------------------------------------------------------
+
+  Future<void> openDiffTab(DiffTabState diff) async {
+    final existingIdx = _entries.indexWhere(
+      (e) => e is DiffTabEntry && e.diff.key == diff.key,
+    );
+    if (existingIdx >= 0) {
+      _entries[existingIdx] = DiffTabEntry(diff);
+      setActiveTab(existingIdx);
+      return;
+    }
+    _entries.add(DiffTabEntry(diff));
+    _activeIndex = _entries.length - 1;
+    _notify();
+  }
+
+  Future<void> openWorkingCopyDiffTab(
+    RepoTabState tab,
+    String relPath, {
+    bool staged = false,
+  }) async {
+    final file = tab.entryFor(relPath);
+    Future<DiffTabContent> load() async {
+      try {
+        final res = staged
+            ? await _gitService.diffStaged(tab.repoRoot, path: relPath)
+            : (file?.isUntracked ?? false)
+                ? await _gitService.diffUntracked(tab.repoRoot, relPath)
+                : await _gitService.diffWorktree(tab.repoRoot, path: relPath);
+        String? newText;
+        try {
+          final f = File(p.join(tab.repoRoot, relPath));
+          if (await f.exists()) newText = await f.readAsString();
+        } catch (_) {}
+        return (
+          files: res.files,
+          newFileText: newText,
+          unversionedPreview: null,
+          error: null,
+        );
+      } catch (e) {
+        return (
+          files: <DiffFile>[],
+          newFileText: null,
+          unversionedPreview: null,
+          error: e.toString(),
+        );
+      }
+    }
+
+    final diff = DiffTabState(
+      key: 'wt:${tab.repoRoot}:${staged ? 'staged' : 'unstaged'}:$relPath',
+      title: p.basename(relPath),
+      description: '${staged ? 'Staged' : 'Working tree'} diff — $relPath',
+      repoRoot: tab.repoRoot,
+      content: await load(),
+      reload: load,
+    );
+    await openDiffTab(diff);
+  }
+
+  Future<void> openCombinedDiffTab(
+    RepoTabState tab,
+    List<String> paths,
+  ) async {
+    Future<DiffTabContent> load() async {
+      try {
+        final allFiles = <DiffFile>[];
+        for (final path in paths) {
+          final res = await _gitService.diffWorktree(tab.repoRoot, path: path);
+          allFiles.addAll(res.files);
+        }
+        return (
+          files: allFiles,
+          newFileText: null,
+          unversionedPreview: null,
+          error: null,
+        );
+      } catch (e) {
+        return (
+          files: <DiffFile>[],
+          newFileText: null,
+          unversionedPreview: null,
+          error: e.toString(),
+        );
+      }
+    }
+
+    await openDiffTab(
+      DiffTabState(
+        key: 'combined:${tab.repoRoot}:${paths.join('|')}',
+        title: 'Diff (${paths.length} files)',
+        description: 'Combined diff of ${paths.length} selected files',
+        repoRoot: tab.repoRoot,
+        content: await load(),
+        reload: load,
+      ),
+    );
+  }
+
+  Future<void> reloadDiffTab(DiffTabState diff) async {
+    final loader = diff.reload;
+    if (loader == null) return;
+    diff.loading = true;
+    _notify();
+    diff.content = await loader();
+    diff.loading = false;
+    _notify();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Repository refresh & Git actions
+  // ---------------------------------------------------------------------------
 
   Future<void> refreshActive() async {
     final tab = activeTab;
@@ -369,20 +954,6 @@ class GitController extends ChangeNotifier {
     }
   }
 
-  Future<void> toggleStageFile(RepoTabState tab, GitFileStatus file) async {
-    await runCommand(tab, () async {
-      if (file.stageState == true) {
-        await _gitService.unstage(
-          tab.repoRoot,
-          [file.path],
-          isUnborn: tab.branchStatus.isInitial,
-        );
-      } else {
-        await _gitService.stage(tab.repoRoot, [file.path]);
-      }
-    });
-  }
-
   Future<void> runCommand(
     RepoTabState tab,
     Future<void> Function() action, {
@@ -402,6 +973,20 @@ class GitController extends ChangeNotifier {
     }
   }
 
+  Future<void> toggleStageFile(RepoTabState tab, GitFileStatus file) async {
+    await runCommand(tab, () async {
+      if (file.stageState == true) {
+        await _gitService.unstage(
+          tab.repoRoot,
+          [file.path],
+          isUnborn: tab.branchStatus.isInitial,
+        );
+      } else {
+        await _gitService.stage(tab.repoRoot, [file.path]);
+      }
+    });
+  }
+
   Future<void> stageFiles(RepoTabState tab, List<String> paths) async {
     if (paths.isEmpty) return;
     await runCommand(tab, () => _gitService.stage(tab.repoRoot, paths));
@@ -419,13 +1004,11 @@ class GitController extends ChangeNotifier {
     );
   }
 
-  Future<void> stageAll(RepoTabState tab) async {
-    await runCommand(tab, () => _gitService.stageAll(tab.repoRoot));
-  }
+  Future<void> stageAll(RepoTabState tab) =>
+      runCommand(tab, () => _gitService.stageAll(tab.repoRoot));
 
-  Future<void> unstageAll(RepoTabState tab) async {
-    await runCommand(tab, () => _gitService.unstageAll(tab.repoRoot));
-  }
+  Future<void> unstageAll(RepoTabState tab) =>
+      runCommand(tab, () => _gitService.unstageAll(tab.repoRoot));
 
   Future<void> discardFiles(
     RepoTabState tab,
@@ -454,16 +1037,14 @@ class GitController extends ChangeNotifier {
     RepoTabState tab,
     String pattern, {
     bool localExclude = false,
-  }) async {
-    await runCommand(
-      tab,
-      () => _gitService.addToGitignore(
-        tab.repoRoot,
-        pattern,
-        localExclude: localExclude,
-      ),
-    );
-  }
+  }) => runCommand(
+    tab,
+    () => _gitService.addToGitignore(
+      tab.repoRoot,
+      pattern,
+      localExclude: localExclude,
+    ),
+  );
 
   Future<void> untrackFiles(RepoTabState tab, List<String> paths) async {
     if (paths.isEmpty) return;
@@ -480,15 +1061,13 @@ class GitController extends ChangeNotifier {
     RepoTabState tab,
     String oldPath,
     String newPath,
-  ) async {
-    await runCommand(
-      tab,
-      () => _gitService.runner.run(
-        ['mv', '--', oldPath, newPath],
-        workingDirectory: tab.repoRoot,
-      ),
-    );
-  }
+  ) => runCommand(
+    tab,
+    () => _gitService.runner.run(
+      ['mv', '--', oldPath, newPath],
+      workingDirectory: tab.repoRoot,
+    ),
+  );
 
   Future<void> deleteFiles(RepoTabState tab, List<String> paths) async {
     if (paths.isEmpty) return;
@@ -506,6 +1085,70 @@ class GitController extends ChangeNotifier {
     });
   }
 
+  Future<void> recordCommitMessage(String message) async {
+    await _prefs?.addRecentCommitMessage(message);
+    if (_prefs != null) {
+      _recentCommitMessages = _prefs.getRecentCommitMessages();
+    }
+    _notify();
+  }
+
+  Future<ReviewExport> buildReviewExport(
+    RepoTabState tab, {
+    required List<GitFileStatus> files,
+    bool stagedOnly = false,
+    String title = '',
+    String description = '',
+  }) async {
+    final changes = <ReviewFileChange>[];
+    final skipped = <ReviewSkippedItem>[];
+    for (final f in files) {
+      try {
+        final res = stagedOnly
+            ? await _gitService.diffStaged(tab.repoRoot, path: f.path)
+            : f.isUntracked
+                ? await _gitService.diffUntracked(tab.repoRoot, f.path)
+                : await _gitService.diffWorktree(tab.repoRoot, path: f.path);
+        if (res.raw.trim().isEmpty) {
+          skipped.add(ReviewSkippedItem(f.path, 'No diff output'));
+        } else {
+          changes.add(
+            ReviewFileChange(
+              path: f.path,
+              statusCode: f.xyBadge.trim(),
+              diff: res.raw,
+              note: stagedOnly ? 'staged' : null,
+            ),
+          );
+        }
+      } catch (e) {
+        skipped.add(ReviewSkippedItem(f.path, e.toString()));
+      }
+    }
+    String author = '';
+    try {
+      final name = await _gitService.getConfig(tab.repoRoot, 'user.name') ?? '';
+      final email =
+          await _gitService.getConfig(tab.repoRoot, 'user.email') ?? '';
+      author = [
+        if (name.isNotEmpty) name,
+        if (email.isNotEmpty) '<$email>',
+      ].join(' ');
+    } catch (_) {}
+
+    return ReviewExport(
+      files: changes,
+      skipped: skipped,
+      createdAt: DateTime.now(),
+      title: title,
+      description: description,
+      author: author,
+      repoName: tab.name,
+      branch: tab.branchStatus.displayBranch,
+      baseSha: tab.branchStatus.oid.isEmpty ? null : tab.branchStatus.oid,
+    );
+  }
+
   void toggleLogView(RepoTabState tab) {
     tab.showLogView = !tab.showLogView;
     _notify();
@@ -521,11 +1164,9 @@ class GitController extends ChangeNotifier {
     final needsIgnoredReload =
         filter == GitStatusFilter.ignored && !_showIgnoredFiles;
     tab.filter = filter;
-    _saveSession();
+    _scheduleSaveSession();
     _notify();
-    if (needsIgnoredReload) {
-      unawaited(refreshTab(tab));
-    }
+    if (needsIgnoredReload) unawaited(refreshTab(tab));
   }
 
   void setSearchQuery(RepoTabState tab, String query) {
@@ -540,19 +1181,19 @@ class GitController extends ChangeNotifier {
       tab.sortColumn = column;
       tab.sortAscending = true;
     }
-    _saveSession();
+    _scheduleSaveSession();
     _notify();
   }
 
   void selectDirectory(RepoTabState tab, String relPath) {
     tab.selectedDirPath = relPath;
-    _saveSession();
+    _scheduleSaveSession();
     _notify();
   }
 
   void toggleIncludeSubdirectories(RepoTabState tab) {
     tab.includeSubdirectories = !tab.includeSubdirectories;
-    _saveSession();
+    _scheduleSaveSession();
     _notify();
   }
 
@@ -604,6 +1245,11 @@ class GitController extends ChangeNotifier {
     _notify();
   }
 
+  void setContextMenuPaths(RepoTabState tab, Set<String> paths) {
+    tab.contextMenuPaths = paths;
+    _notify();
+  }
+
   Future<void> toggleStageSelection(RepoTabState tab) async {
     final targets = tab.files
         .where((f) => tab.selectedPaths.contains(f.path))
@@ -618,7 +1264,7 @@ class GitController extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------------------
-  // Layout & preferences toggles
+  // Layout, appearance, toolbar & shortcut setters
   // ---------------------------------------------------------------------------
 
   void setThemeMode(ThemeMode mode) {
@@ -627,49 +1273,150 @@ class GitController extends ChangeNotifier {
     _notify();
   }
 
+  void setDiffViewMode(DiffViewMode mode) {
+    _diffViewMode = mode;
+    unawaited(_prefs?.setDiffViewMode(mode));
+    _notify();
+  }
+
+  void setDiffExpanded(bool expanded) {
+    if (_diffExpanded == expanded) return;
+    _diffExpanded = expanded;
+    _scheduleSaveSession();
+    _notify();
+  }
+
+  void toggleDiffExpanded() => setDiffExpanded(!_diffExpanded);
+
+  void setMenuBarPlacement(MenuBarPlacement placement) {
+    _menuBarPlacement = placement;
+    unawaited(_prefs?.setMenuBarPlacement(placement));
+    _notify();
+  }
+
+  void setWindowControlsPosition(WindowControlsPosition pos) {
+    _windowControlsPosition = pos;
+    unawaited(_prefs?.setWindowControlsPosition(pos));
+    _notify();
+  }
+
+  void setUseMacOsGlobalMenuBar(bool value) {
+    _useMacOsGlobalMenuBar = value;
+    unawaited(_prefs?.setUseMacOsGlobalMenuBar(value));
+    _notify();
+  }
+
+  void setToolbarVisible(bool value) {
+    _toolbarVisible = value;
+    unawaited(_prefs?.setToolbarVisible(value));
+    _notify();
+  }
+
+  void setToolbarStyle(ToolbarStyle style) {
+    _toolbarStyle = style;
+    unawaited(_prefs?.setToolbarStyle(style));
+    _notify();
+  }
+
+  void setToolbarPlacement(ToolbarPlacement placement) {
+    _toolbarPlacement = placement;
+    unawaited(_prefs?.setToolbarPlacement(placement));
+    _notify();
+  }
+
+  void toggleToolbarItem(ToolbarItem item) {
+    final next = Set<ToolbarItem>.of(_hiddenToolbarItems);
+    if (!next.add(item)) next.remove(item);
+    _hiddenToolbarItems = next;
+    unawaited(_prefs?.setHiddenToolbarItems(next));
+    _notify();
+  }
+
+  void resetToolbar() {
+    _toolbarVisible = true;
+    _toolbarStyle = ToolbarStyle.iconsAndLabels;
+    _toolbarPlacement = ToolbarPlacement.ownRow;
+    _hiddenToolbarItems = const {};
+    unawaited(_prefs?.setToolbarVisible(true));
+    unawaited(_prefs?.setToolbarStyle(ToolbarStyle.iconsAndLabels));
+    unawaited(_prefs?.setToolbarPlacement(ToolbarPlacement.ownRow));
+    unawaited(_prefs?.setHiddenToolbarItems(const {}));
+    _notify();
+  }
+
+  void setShortcuts(ShortcutMap map) {
+    _shortcuts = map;
+    unawaited(_prefs?.setShortcuts(map));
+    _notify();
+  }
+
+  void setEditorSettings(EditorSettings settings) {
+    _editorSettings = settings;
+    unawaited(_prefs?.setEditorSettings(settings));
+    _notify();
+  }
+
   void toggleLeftPane() {
     _leftPaneVisible = !_leftPaneVisible;
     unawaited(_prefs?.setLeftPaneVisible(_leftPaneVisible));
-    _saveSession();
+    _scheduleSaveSession();
+    _notify();
+  }
+
+  void setLeftPaneVisible(bool value) {
+    _leftPaneVisible = value;
+    unawaited(_prefs?.setLeftPaneVisible(value));
+    _scheduleSaveSession();
     _notify();
   }
 
   void toggleInspectorPane() {
     _inspectorPaneVisible = !_inspectorPaneVisible;
     unawaited(_prefs?.setInspectorPaneVisible(_inspectorPaneVisible));
-    _saveSession();
+    _scheduleSaveSession();
+    _notify();
+  }
+
+  void setInspectorPaneVisible(bool value) {
+    _inspectorPaneVisible = value;
+    unawaited(_prefs?.setInspectorPaneVisible(value));
+    _scheduleSaveSession();
     _notify();
   }
 
   void setLeftPaneMode(LeftPaneMode mode) {
     _leftPaneMode = mode;
     unawaited(_prefs?.setLeftPaneMode(mode.name));
-    _saveSession();
+    _scheduleSaveSession();
     _notify();
   }
 
   void setInspectorTab(InspectorTab tab) {
     _inspectorTab = tab;
-    _saveSession();
+    _scheduleSaveSession();
     _notify();
   }
 
   void toggleConsole() {
     _consoleExpanded = !_consoleExpanded;
-    _saveSession();
+    _scheduleSaveSession();
+    _notify();
+  }
+
+  void setConsoleExpanded(bool value) {
+    _consoleExpanded = value;
+    _scheduleSaveSession();
     _notify();
   }
 
   void setLeftPaneWidth(double width) {
-    _leftPaneWidth = width.clamp(160.0, 420.0);
-    _saveSession();
-    _notify();
+    paneWidths.value = (width.clamp(160.0, 420.0), paneWidths.value.$2);
+    _scheduleSaveSession();
   }
 
   void setRightPaneWidth(double width) {
-    _rightPaneWidth = width.clamp(280.0, 800.0);
-    _saveSession();
-    _notify();
+    paneWidths.value = (paneWidths.value.$1, width.clamp(280.0, 900.0));
+    _scheduleSaveSession();
   }
 
   void setShowIgnoredFiles(bool value) {
@@ -683,10 +1430,14 @@ class GitController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   SessionSnapshot? buildSessionSnapshot() {
-    if (_tabs.isEmpty) return null;
-    return SessionSnapshot(
-      tabs: [
-        for (final t in _tabs)
+    final savedTabs = <SessionTab>[];
+    var mappedActive = -1;
+    for (var i = 0; i < _entries.length; i++) {
+      final entry = _entries[i];
+      if (entry is RepoTabEntry) {
+        final t = entry.repo;
+        if (i == _activeIndex) mappedActive = savedTabs.length;
+        savedTabs.add(
           SessionTab.repository(
             path: t.repoRoot,
             selectedDirPath: t.selectedDirPath,
@@ -697,41 +1448,105 @@ class GitController extends ChangeNotifier {
             sortAscending: t.sortAscending,
             focusedPath: t.focusedPath,
           ),
-      ],
-      activeIndex: _activeIndex,
+        );
+      } else if (entry is EditorTabEntry) {
+        final ed = entry.editor;
+        if (i == _activeIndex) mappedActive = savedTabs.length;
+        savedTabs.add(
+          SessionTab.editor(
+            path: ed.workingCopyRoot,
+            relPath: ed.relPath,
+            unsavedText: ed.isDirty ? ed.text.text : null,
+          ),
+        );
+      }
+    }
+    if (savedTabs.isEmpty) return null;
+    return SessionSnapshot(
+      tabs: savedTabs,
+      activeIndex: mappedActive < 0 ? 0 : mappedActive,
       savedAt: DateTime.now(),
       leftPaneVisible: _leftPaneVisible,
       inspectorPaneVisible: _inspectorPaneVisible,
       consoleExpanded: _consoleExpanded,
       inspectorTab: _inspectorTab.name,
       leftPaneMode: _leftPaneMode.name,
-      leftPaneWidth: _leftPaneWidth,
-      rightPaneWidth: _rightPaneWidth,
+      diffExpanded: _diffExpanded,
+      leftPaneWidth: paneWidths.value.$1,
+      rightPaneWidth: paneWidths.value.$2,
     );
   }
 
-  void _saveSession() {
+  void _scheduleSaveSession() {
+    if (!_sessionTrackingEnabled) return;
+    _sessionSaveTimer?.cancel();
+    _sessionSaveTimer = Timer(
+      const Duration(milliseconds: 400),
+      saveSessionNow,
+    );
+  }
+
+  Future<void> saveSessionNow() async {
     final snap = buildSessionSnapshot();
     if (snap != null) {
-      unawaited(_prefs?.setLastSession(snap));
+      await _prefs?.setLastSessionJson(jsonEncode(snap.toJson()));
     }
   }
 
   Future<void> restoreSession() async {
-    final snap = _pendingSession;
+    final snap = _restorableSession;
     if (snap == null) return;
-    _pendingSession = null;
+    _restorableSession = null;
     _leftPaneVisible = snap.leftPaneVisible;
     _inspectorPaneVisible = snap.inspectorPaneVisible;
     _consoleExpanded = snap.consoleExpanded;
-    if (snap.leftPaneWidth != null) _leftPaneWidth = snap.leftPaneWidth!;
-    if (snap.rightPaneWidth != null) _rightPaneWidth = snap.rightPaneWidth!;
-    for (final tab in snap.tabs) {
-      if (!tab.isEditor) {
-        await openRepository(tab.path);
+    _diffExpanded = snap.diffExpanded;
+    if (snap.leftPaneMode == 'refs') _leftPaneMode = LeftPaneMode.refs;
+    if (snap.inspectorTab != null) {
+      _inspectorTab = InspectorTab.values.firstWhere(
+        (t) => t.name == snap.inspectorTab,
+        orElse: () => InspectorTab.diff,
+      );
+    }
+    paneWidths.value = (
+      (snap.leftPaneWidth ?? 240).clamp(160.0, 420.0),
+      (snap.rightPaneWidth ?? 420).clamp(280.0, 900.0),
+    );
+    for (final st in snap.tabs) {
+      if (!st.isEditor) {
+        await openRepository(st.path);
+        final repo = tabs.where((t) => t.repoRoot == st.path).firstOrNull;
+        if (repo != null) {
+          repo.selectedDirPath = st.selectedDirPath;
+          repo.includeSubdirectories = st.includeSubdirectories;
+          repo.searchQuery = st.searchQuery;
+          repo.sortAscending = st.sortAscending;
+          repo.focusedPath = st.focusedPath;
+          if (st.statusFilter != null) {
+            repo.filter = GitStatusFilter.values.firstWhere(
+              (f) => f.name == st.statusFilter,
+              orElse: () => GitStatusFilter.changes,
+            );
+          }
+          if (st.sortColumn != null) {
+            repo.sortColumn = FileSortColumn.values.firstWhere(
+              (c) => c.name == st.sortColumn,
+              orElse: () => FileSortColumn.path,
+            );
+          }
+        }
+      } else if (st.relPath != null) {
+        final repo = tabs.where((t) => t.repoRoot == st.path).firstOrNull;
+        if (repo != null) {
+          await openFileEditor(
+            repo,
+            st.relPath!,
+            initialText: st.unsavedText,
+          );
+        }
       }
     }
-    if (snap.activeIndex >= 0 && snap.activeIndex < _tabs.length) {
+    if (snap.activeIndex >= 0 && snap.activeIndex < _entries.length) {
       setActiveTab(snap.activeIndex);
     }
     _notify();
@@ -741,6 +1556,14 @@ class GitController extends ChangeNotifier {
   void dispose() {
     _isDisposed = true;
     _pollTimer?.cancel();
+    _sessionSaveTimer?.cancel();
+    for (final e in _entries) {
+      if (e is EditorTabEntry) {
+        e.editor.text.removeListener(_onEditorChanged);
+        e.editor.dispose();
+      }
+    }
+    paneWidths.dispose();
     super.dispose();
   }
 }

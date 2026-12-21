@@ -1,36 +1,144 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
+import 'services/git_runner.dart';
+import 'services/git_service.dart';
 import 'services/preferences_service.dart';
 import 'state/git_controller.dart';
 import 'ui/screens/home_screen.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  final isSettingsWindow = args.contains('--window=settings');
+
   final prefs = await PreferencesService.create();
-  final controller = GitController(prefs: prefs);
-  runApp(SmartGitApp(controller: controller));
+  final windowService = WindowControlService(
+    isSettingsWindow: isSettingsWindow,
+  );
+  await windowService.initialize();
+
+  late GitController controller;
+  final runner = GitRunner(
+    onCommandLogged: isSettingsWindow
+        ? null
+        : (entry) => controller.addCommandLog(entry),
+  );
+  final gitService = GitService(runner: runner);
+  controller = GitController(gitService: gitService, prefs: prefs);
+
+  controller.updateSystemFonts(
+    uiFont: windowService.capabilities.systemUiFont,
+    monospaceFont: windowService.capabilities.systemMonospaceFont,
+  );
+
+  if (!isSettingsWindow) {
+    controller.enableSessionTracking();
+    controller.openNewTab();
+    windowService.onSettingsChanged = () {
+      controller.reloadPreferences();
+    };
+  }
+
+  runApp(
+    SmartGitApp(
+      controller: controller,
+      windowService: windowService,
+      isSettingsWindow: isSettingsWindow,
+    ),
+  );
 }
 
-class SmartGitApp extends StatelessWidget {
-  const SmartGitApp({super.key, required this.controller});
+class SmartGitApp extends StatefulWidget {
+  const SmartGitApp({
+    super.key,
+    required this.controller,
+    this.windowService,
+    this.isSettingsWindow = false,
+  });
 
   final GitController controller;
+  final WindowControlService? windowService;
+  final bool isSettingsWindow;
+
+  @override
+  State<SmartGitApp> createState() => _SmartGitAppState();
+}
+
+/// Rebuilds [MaterialApp] (and regenerates both themes) only when the theme
+/// mode or UI font changes.
+class _SmartGitAppState extends State<SmartGitApp> {
+  late ThemeMode _themeMode;
+  late String? _uiFont;
+  late ThemeData _light;
+  late ThemeData _dark;
+
+  @override
+  void initState() {
+    super.initState();
+    _readAppearance();
+    widget.controller.addListener(_onControllerChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant SmartGitApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+      _readAppearance();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    super.dispose();
+  }
+
+  void _readAppearance() {
+    _themeMode = widget.controller.themeMode;
+    _uiFont = widget.controller.effectiveUiFontFamily;
+    _light = AppTheme.light(
+      uiFontFamily: _uiFont,
+      accent: AppAccent.gitGreen,
+    );
+    _dark = AppTheme.dark(
+      uiFontFamily: _uiFont,
+      accent: AppAccent.gitGreen,
+    );
+  }
+
+  void _onControllerChanged() {
+    final controller = widget.controller;
+    if (controller.themeMode == _themeMode &&
+        controller.effectiveUiFontFamily == _uiFont) {
+      return;
+    }
+    setState(_readAppearance);
+  }
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) {
-        return MaterialApp(
-          title: 'Smart Git Client',
-          debugShowCheckedModeBanner: false,
-          themeMode: controller.themeMode,
-          theme: AppTheme.light(accent: AppAccent.gitGreen),
-          darkTheme: AppTheme.dark(accent: AppAccent.gitGreen),
-          home: HomeScreen(controller: controller),
-        );
-      },
+    return MaterialApp(
+      title: widget.isSettingsWindow
+          ? 'Settings — Smart Git Client'
+          : 'Smart Git Client',
+      debugShowCheckedModeBanner: false,
+      theme: _light,
+      darkTheme: _dark,
+      themeMode: _themeMode,
+      home: widget.isSettingsWindow
+          ? Scaffold(
+              body: Center(
+                child: AppInlineMessage(
+                  'Full Settings window arrives in Phase 13.',
+                ),
+              ),
+            )
+          : HomeScreen(
+              controller: widget.controller,
+              windowService: widget.windowService,
+            ),
     );
   }
 }

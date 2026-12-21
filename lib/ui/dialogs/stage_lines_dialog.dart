@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
@@ -5,7 +6,8 @@ import '../../services/patch_builder.dart';
 import '../../state/git_controller.dart';
 
 /// Dialog allowing the user to select individual hunks or lines to stage,
-/// unstage, or discard via `git apply`.
+/// unstage, or discard via `git apply`. Features line-number gutters,
+/// Shift-click range selection, Select All / None, and discard confirmation.
 class StageLinesDialog extends StatefulWidget {
   const StageLinesDialog({
     super.key,
@@ -18,9 +20,6 @@ class StageLinesDialog extends StatefulWidget {
   final GitController controller;
   final RepoTabState tab;
   final DiffFile diffFile;
-
-  /// When `true`, shows staged diff and offers Unstage.
-  /// When `false`, shows unstaged diff and offers Stage / Discard.
   final bool staged;
 
   static Future<void> show(
@@ -47,6 +46,7 @@ class StageLinesDialog extends StatefulWidget {
 
 class _StageLinesDialogState extends State<StageLinesDialog> {
   final Map<int, Set<int>> _selected = {};
+  (int, int)? _lastClicked;
   String? _error;
   bool _busy = false;
 
@@ -62,9 +62,7 @@ class _StageLinesDialogState extends State<StageLinesDialog> {
     final hunk = widget.diffFile.hunks[hIdx];
     final changeIndices = [
       for (var i = 0; i < hunk.lines.length; i++)
-        if (hunk.lines[i].type == DiffLineType.added ||
-            hunk.lines[i].type == DiffLineType.removed)
-          i,
+        if (_isChange(hunk.lines[i])) i,
     ];
     if (changeIndices.isEmpty) return false;
     final sel = _selected[hIdx]!;
@@ -73,6 +71,9 @@ class _StageLinesDialogState extends State<StageLinesDialog> {
     return false;
   }
 
+  bool _isChange(DiffLine line) =>
+      line.type == DiffLineType.added || line.type == DiffLineType.removed;
+
   void _toggleHunk(int hIdx, bool selectAll) {
     final hunk = widget.diffFile.hunks[hIdx];
     setState(() {
@@ -80,9 +81,21 @@ class _StageLinesDialogState extends State<StageLinesDialog> {
       sel.clear();
       if (selectAll) {
         for (var i = 0; i < hunk.lines.length; i++) {
-          if (hunk.lines[i].type == DiffLineType.added ||
-              hunk.lines[i].type == DiffLineType.removed) {
-            sel.add(i);
+          if (_isChange(hunk.lines[i])) sel.add(i);
+        }
+      }
+    });
+  }
+
+  void _setAll(bool selectAll) {
+    setState(() {
+      for (var h = 0; h < widget.diffFile.hunks.length; h++) {
+        final sel = _selected[h]!;
+        sel.clear();
+        if (selectAll) {
+          final hunk = widget.diffFile.hunks[h];
+          for (var i = 0; i < hunk.lines.length; i++) {
+            if (_isChange(hunk.lines[i])) sel.add(i);
           }
         }
       }
@@ -90,20 +103,45 @@ class _StageLinesDialogState extends State<StageLinesDialog> {
   }
 
   void _toggleLine(int hIdx, int lIdx) {
+    final shift = HardwareKeyboard.instance.isShiftPressed;
     setState(() {
-      final sel = _selected[hIdx]!;
-      if (sel.contains(lIdx)) {
-        sel.remove(lIdx);
+      if (shift && _lastClicked != null && _lastClicked!.$1 == hIdx) {
+        final lo = _lastClicked!.$2 < lIdx ? _lastClicked!.$2 : lIdx;
+        final hi = _lastClicked!.$2 < lIdx ? lIdx : _lastClicked!.$2;
+        final hunk = widget.diffFile.hunks[hIdx];
+        for (var i = lo; i <= hi; i++) {
+          if (_isChange(hunk.lines[i])) _selected[hIdx]!.add(i);
+        }
       } else {
-        sel.add(lIdx);
+        final sel = _selected[hIdx]!;
+        if (!sel.remove(lIdx)) sel.add(lIdx);
       }
+      _lastClicked = (hIdx, lIdx);
     });
   }
 
   int get _totalSelected =>
       _selected.values.fold(0, (sum, set) => sum + set.length);
 
+  int get _totalChanged => widget.diffFile.hunks.fold(
+    0,
+    (sum, h) => sum + h.lines.where(_isChange).length,
+  );
+
   Future<void> _apply({required bool reverse}) async {
+    if (reverse && !widget.staged) {
+      final ok = await showAppConfirmDialog(
+        context,
+        title: 'Discard selected lines?',
+        message:
+            'Permanently discard $_totalSelected selected line'
+            '${_totalSelected == 1 ? '' : 's'} from ${widget.diffFile.path}?',
+        confirmLabel: 'Discard',
+        destructive: true,
+      );
+      if (!ok || !mounted) return;
+    }
+
     final patches = <String>[];
     for (var h = 0; h < widget.diffFile.hunks.length; h++) {
       final sel = _selected[h]!;
@@ -151,13 +189,23 @@ class _StageLinesDialogState extends State<StageLinesDialog> {
 
     return AppDialog(
       title: widget.staged ? 'Unstage lines' : 'Stage lines',
-      subtitle: widget.diffFile.path,
+      subtitle:
+          '${widget.diffFile.path}  •  $total of $_totalChanged changed line${_totalChanged == 1 ? '' : 's'} selected',
       icon: Icons.difference_outlined,
-      width: 780,
-      height: 540,
+      width: 860,
+      height: 580,
       busy: _busy,
       scrollable: false,
       actions: [
+        TextButton(
+          onPressed: _busy ? null : () => _setAll(true),
+          child: const Text('Select All'),
+        ),
+        TextButton(
+          onPressed: _busy ? null : () => _setAll(false),
+          child: const Text('Select None'),
+        ),
+        const Spacer(),
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
@@ -248,8 +296,7 @@ class _StageLinesDialogState extends State<StageLinesDialog> {
     int lIdx,
     DiffLine line,
   ) {
-    final isChange =
-        line.type == DiffLineType.added || line.type == DiffLineType.removed;
+    final isChange = _isChange(line);
     final selected = _selected[hIdx]!.contains(lIdx);
     final bg = switch (line.type) {
       DiffLineType.added =>
@@ -266,27 +313,54 @@ class _StageLinesDialogState extends State<StageLinesDialog> {
       _ => ' ',
     };
 
-    return Container(
-      color: bg,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 28,
-            child: isChange
-                ? StageCheckbox(
-                    value: selected,
-                    onChanged: (_) => _toggleLine(hIdx, lIdx),
-                  )
-                : const SizedBox.shrink(),
-          ),
-          Expanded(
-            child: Text(
-              '$prefix${line.text}',
-              style: AppTheme.monoStyle(fontSize: 12),
+    return InkWell(
+      onTap: isChange ? () => _toggleLine(hIdx, lIdx) : null,
+      child: Container(
+        color: bg,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 28,
+              child: isChange
+                  ? StageCheckbox(
+                      value: selected,
+                      onChanged: (_) => _toggleLine(hIdx, lIdx),
+                    )
+                  : const SizedBox.shrink(),
             ),
-          ),
-        ],
+            SizedBox(
+              width: 38,
+              child: Text(
+                line.oldLineNumber?.toString() ?? '',
+                textAlign: TextAlign.right,
+                style: AppTheme.monoStyle(
+                  fontSize: 10.5,
+                  color: theme.hintColor,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            SizedBox(
+              width: 38,
+              child: Text(
+                line.newLineNumber?.toString() ?? '',
+                textAlign: TextAlign.right,
+                style: AppTheme.monoStyle(
+                  fontSize: 10.5,
+                  color: theme.hintColor,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '$prefix${line.text}',
+                style: AppTheme.monoStyle(fontSize: 12),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

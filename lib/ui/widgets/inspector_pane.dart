@@ -7,21 +7,29 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import '../../models/git_models.dart';
 import '../../services/patch_builder.dart';
 import '../../state/git_controller.dart';
+import '../dialogs/export_review_dialog.dart';
 import '../dialogs/stage_lines_dialog.dart';
 
 enum _DiffSource { unstaged, staged, head }
 
-/// Right-hand inspector pane with **Diff | Commit | History | Blame** tabs.
+/// Full-parity right-hand inspector pane adapted from `Smart-SVN-Client`,
+/// with **Diff | Commit | History | Blame** tabs.
 class InspectorPane extends StatefulWidget {
   const InspectorPane({
     super.key,
     required this.controller,
     required this.tab,
+    this.isDiffExpanded = false,
+    this.onToggleDiffExpand,
+    this.onCollapse,
     this.onJumpToCommit,
   });
 
   final GitController controller;
   final RepoTabState tab;
+  final bool isDiffExpanded;
+  final VoidCallback? onToggleDiffExpand;
+  final VoidCallback? onCollapse;
   final ValueChanged<String>? onJumpToCommit;
 
   @override
@@ -30,7 +38,6 @@ class InspectorPane extends StatefulWidget {
 
 class _InspectorPaneState extends State<InspectorPane> {
   _DiffSource _diffSource = _DiffSource.unstaged;
-  DiffViewMode _viewMode = DiffViewMode.sideBySide;
 
   String? _loadedKey;
   List<DiffFile> _diffFiles = const [];
@@ -40,7 +47,9 @@ class _InspectorPaneState extends State<InspectorPane> {
   Uint8List? _newImageBytes;
 
   // Commit tab state
-  final TextEditingController _msgCtrl = TextEditingController();
+  late final TextEditingController _msgCtrl = TextEditingController(
+    text: widget.tab.commitMessageDraft,
+  )..addListener(_storeDraft);
   final TextEditingController _authorCtrl = TextEditingController();
   bool _amend = false;
   bool _signoff = false;
@@ -51,6 +60,7 @@ class _InspectorPaneState extends State<InspectorPane> {
 
   // History tab state
   String? _historyPath;
+  final TextEditingController _historySearchCtrl = TextEditingController();
   List<GitCommit> _history = const [];
   GitCommit? _selectedCommit;
   List<DiffFile> _historyDiff = const [];
@@ -63,21 +73,31 @@ class _InspectorPaneState extends State<InspectorPane> {
 
   static const _imageExts = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'};
 
+  void _storeDraft() => widget.tab.commitMessageDraft = _msgCtrl.text;
+
+  @override
+  void didUpdateWidget(covariant InspectorPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.tab, widget.tab)) {
+      _msgCtrl.text = widget.tab.commitMessageDraft;
+      _loadedKey = null;
+      _historyPath = null;
+      _blamePath = null;
+    }
+  }
+
   @override
   void dispose() {
     _msgCtrl.dispose();
     _authorCtrl.dispose();
+    _historySearchCtrl.dispose();
     super.dispose();
   }
 
-  GitFileStatus? get _focusedFile {
-    final path = widget.tab.focusedPath;
-    if (path == null) return null;
-    for (final f in widget.tab.files) {
-      if (f.path == path) return f;
-    }
-    return null;
-  }
+  GitFileStatus? get _focusedFile =>
+      widget.tab.focusedPath == null
+          ? null
+          : widget.tab.entryFor(widget.tab.focusedPath!);
 
   bool _isImage(String path) =>
       _imageExts.contains(p.extension(path).toLowerCase());
@@ -174,9 +194,9 @@ class _InspectorPaneState extends State<InspectorPane> {
     }
   }
 
-  Future<void> _ensureHistoryLoaded() async {
+  Future<void> _ensureHistoryLoaded({bool force = false}) async {
     final path = widget.tab.focusedPath;
-    if (path == null || path == _historyPath) return;
+    if (path == null || (!force && path == _historyPath)) return;
     _historyPath = path;
     setState(() {
       _historyLoading = true;
@@ -185,9 +205,13 @@ class _InspectorPaneState extends State<InspectorPane> {
       _historyDiff = const [];
     });
     try {
-      final commits = await widget.controller.gitService.fileHistory(
+      final q = _historySearchCtrl.text.trim();
+      final commits = await widget.controller.gitService.log(
         widget.tab.repoRoot,
-        path,
+        path: path,
+        follow: true,
+        grep: q.isEmpty ? null : q,
+        maxCount: 200,
       );
       if (mounted && _historyPath == path) {
         setState(() {
@@ -263,9 +287,24 @@ class _InspectorPaneState extends State<InspectorPane> {
       _loadedKey = null;
       await widget.controller.refreshTab(widget.tab);
     } catch (e) {
-      if (mounted) {
-        setState(() => _diffError = e.toString());
+      if (mounted) setState(() => _diffError = e.toString());
+    }
+  }
+
+  Future<void> _loadTemplate() async {
+    try {
+      final tpl = await widget.controller.gitService.commitTemplate(
+        widget.tab.repoRoot,
+      );
+      if (!mounted) return;
+      if (tpl == null || tpl.trim().isEmpty) {
+        DesktopUtils.showToast(context, 'No commit.template configured.');
+      } else {
+        _msgCtrl.text = tpl;
+        setState(() {});
       }
+    } catch (e) {
+      if (mounted) DesktopUtils.showToast(context, '$e', isError: true);
     }
   }
 
@@ -305,12 +344,19 @@ class _InspectorPaneState extends State<InspectorPane> {
             ? null
             : _authorCtrl.text.trim(),
       );
+      await widget.controller.recordCommitMessage(msg);
       if (push) {
         await widget.controller.gitService.push(tab.repoRoot);
       }
       _msgCtrl.clear();
       _amend = false;
       await widget.controller.refreshTab(tab);
+      if (mounted) {
+        DesktopUtils.showToast(
+          context,
+          push ? 'Committed and pushed.' : 'Committed successfully.',
+        );
+      }
     } catch (e) {
       if (mounted) setState(() => _commitError = e.toString());
     } finally {
@@ -318,9 +364,22 @@ class _InspectorPaneState extends State<InspectorPane> {
     }
   }
 
+  String _relativeDate(DateTime? dt) {
+    if (dt == null) return '';
+    final diff = DateTime.now().difference(dt);
+    if (diff.inMinutes < 1) return 'now';
+    if (diff.inHours < 1) return '${diff.inMinutes}m';
+    if (diff.inDays < 1) return '${diff.inHours}h';
+    if (diff.inDays < 30) return '${diff.inDays}d';
+    if (diff.inDays < 365) return '${diff.inDays ~/ 30}mo';
+    return '${diff.inDays ~/ 365}y';
+  }
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final activeTab = widget.controller.inspectorTab;
+    final stagedCount = widget.tab.files.where((f) => f.isStaged).length;
     if (activeTab == InspectorTab.diff) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _ensureDiffLoaded());
     } else if (activeTab == InspectorTab.history) {
@@ -331,28 +390,48 @@ class _InspectorPaneState extends State<InspectorPane> {
       WidgetsBinding.instance.addPostFrameCallback((_) => _ensureBlameLoaded());
     }
 
-    return Column(
-      children: [
-        AppTabStrip(
-          tabs: const [
-            AppTabItem('Diff'),
-            AppTabItem('Commit'),
-            AppTabItem('History'),
-            AppTabItem('Blame'),
-          ],
-          selectedIndex: activeTab.index,
-          onSelected: (i) =>
-              widget.controller.setInspectorTab(InspectorTab.values[i]),
-        ),
-        Expanded(
-          child: switch (activeTab) {
-            InspectorTab.diff => _buildDiffTab(context),
-            InspectorTab.commit => _buildCommitTab(context),
-            InspectorTab.history => _buildHistoryTab(context),
-            InspectorTab.blame => _buildBlameTab(context),
-          },
-        ),
-      ],
+    return Container(
+      color: theme.cardColor,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppTabStrip(
+            tabs: [
+              const AppTabItem('Diff', icon: Icons.difference_outlined),
+              AppTabItem(
+                'Commit ($stagedCount)',
+                icon: Icons.publish_outlined,
+              ),
+              const AppTabItem('History', icon: Icons.history),
+              const AppTabItem('Blame', icon: Icons.manage_search),
+            ],
+            selectedIndex: activeTab.index,
+            onSelected: (i) =>
+                widget.controller.setInspectorTab(InspectorTab.values[i]),
+            trailing: widget.onCollapse == null
+                ? null
+                : IconButton(
+                    key: const Key('collapse_inspector_pane_button'),
+                    tooltip: 'Hide Inspector Pane',
+                    icon: const Icon(Icons.chevron_right, size: 16),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 26,
+                      height: 26,
+                    ),
+                    onPressed: widget.onCollapse,
+                  ),
+          ),
+          Expanded(
+            child: switch (activeTab) {
+              InspectorTab.diff => _buildDiffTab(context),
+              InspectorTab.commit => _buildCommitTab(context),
+              InspectorTab.history => _buildHistoryTab(context),
+              InspectorTab.blame => _buildBlameTab(context),
+            },
+          ),
+        ],
+      ),
     );
   }
 
@@ -361,9 +440,47 @@ class _InspectorPaneState extends State<InspectorPane> {
     final file = _focusedFile;
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (file != null && file.isConflicted)
+          Container(
+            padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
+            decoration: BoxDecoration(
+              color: AppInlineMessage.colorFor(
+                AppMessageKind.warning,
+                theme,
+              ).withValues(alpha: 0.12),
+              border: Border(bottom: BorderSide(color: theme.dividerColor)),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.call_merge,
+                  size: 15,
+                  color: AppInlineMessage.colorFor(
+                    AppMessageKind.warning,
+                    theme,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Conflicted file — resolve conflict markers before committing.',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () =>
+                      widget.controller.openFileEditor(widget.tab, file.path),
+                  child: const Text('Edit'),
+                ),
+              ],
+            ),
+          ),
         Container(
-          height: 32,
+          height: 34,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
             color: theme.colorScheme.surface,
@@ -399,8 +516,11 @@ class _InspectorPaneState extends State<InspectorPane> {
                   _diffFiles.isNotEmpty &&
                   _diffFiles.first.hunks.isNotEmpty)
                 TextButton.icon(
-                  icon: const Icon(Icons.playlist_add_check, size: 14),
-                  label: const Text('Lines…', style: TextStyle(fontSize: 11)),
+                  icon: const Icon(Icons.playlist_add_check, size: 15),
+                  label: const Text(
+                    'Select Lines…',
+                    style: TextStyle(fontSize: 11),
+                  ),
                   onPressed: () => StageLinesDialog.show(
                     context,
                     controller: widget.controller,
@@ -417,8 +537,6 @@ class _InspectorPaneState extends State<InspectorPane> {
             padding: const EdgeInsets.all(8),
             child: AppInlineMessage(_diffError!),
           ),
-        if (_diffFiles.isNotEmpty && _diffFiles.first.hunks.isNotEmpty)
-          _buildHunkQuickActions(theme, _diffFiles.first),
         Expanded(
           child: _diffLoading
               ? const Center(child: DelayedSpinner())
@@ -428,13 +546,29 @@ class _InspectorPaneState extends State<InspectorPane> {
                   ? _buildImagePreview()
                   : SvnDiffViewer(
                       diffFiles: _diffFiles,
-                      viewMode: _viewMode,
-                      onToggleViewMode: (m) => setState(() => _viewMode = m),
+                      viewMode: widget.controller.diffViewMode,
+                      onToggleViewMode: widget.controller.setDiffViewMode,
+                      isExpanded: widget.isDiffExpanded,
+                      onToggleExpand: widget.onToggleDiffExpand,
+                      activeFilePath: file?.path,
+                      onOpenInNewTab: file == null
+                          ? null
+                          : () => widget.controller.openWorkingCopyDiffTab(
+                              widget.tab,
+                              file.path,
+                              staged: _diffSource == _DiffSource.staged,
+                            ),
+                      onRefresh: () {
+                        setState(() => _loadedKey = null);
+                        _ensureDiffLoaded();
+                      },
                       emptyMessage: file == null
                           ? 'Select a file to inspect changes.'
                           : 'No differences for ${_diffSource.name}.',
                     ),
         ),
+        if (_diffFiles.isNotEmpty && _diffFiles.first.hunks.isNotEmpty)
+          _buildHunkQuickActions(theme, _diffFiles.first),
       ],
     );
   }
@@ -442,10 +576,10 @@ class _InspectorPaneState extends State<InspectorPane> {
   Widget _buildHunkQuickActions(ThemeData theme, DiffFile file) {
     final isStaged = _diffSource == _DiffSource.staged;
     return Container(
-      constraints: const BoxConstraints(maxHeight: 90),
+      constraints: const BoxConstraints(maxHeight: 84),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-        border: Border(bottom: BorderSide(color: theme.dividerColor)),
+        border: Border(top: BorderSide(color: theme.dividerColor)),
       ),
       child: ListView.builder(
         shrinkWrap: true,
@@ -453,7 +587,7 @@ class _InspectorPaneState extends State<InspectorPane> {
         itemBuilder: (context, i) {
           final hunk = file.hunks[i];
           return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
             child: Row(
               children: [
                 Expanded(
@@ -465,12 +599,8 @@ class _InspectorPaneState extends State<InspectorPane> {
                 ),
                 if (isStaged)
                   TextButton(
-                    onPressed: () => _applyHunk(
-                      file,
-                      hunk,
-                      cached: true,
-                      reverse: true,
-                    ),
+                    onPressed: () =>
+                        _applyHunk(file, hunk, cached: true, reverse: true),
                     child: const Text(
                       'Unstage hunk',
                       style: TextStyle(fontSize: 11),
@@ -478,24 +608,16 @@ class _InspectorPaneState extends State<InspectorPane> {
                   )
                 else ...[
                   TextButton(
-                    onPressed: () => _applyHunk(
-                      file,
-                      hunk,
-                      cached: true,
-                      reverse: false,
-                    ),
+                    onPressed: () =>
+                        _applyHunk(file, hunk, cached: true, reverse: false),
                     child: const Text(
                       'Stage hunk',
                       style: TextStyle(fontSize: 11),
                     ),
                   ),
                   TextButton(
-                    onPressed: () => _applyHunk(
-                      file,
-                      hunk,
-                      cached: false,
-                      reverse: true,
-                    ),
+                    onPressed: () =>
+                        _applyHunk(file, hunk, cached: false, reverse: true),
                     child: const Text(
                       'Discard',
                       style: TextStyle(fontSize: 11, color: Color(0xFFF85149)),
@@ -551,88 +673,158 @@ class _InspectorPaneState extends State<InspectorPane> {
   Widget _buildCommitTab(BuildContext context) {
     final theme = Theme.of(context);
     final staged = widget.tab.files.where((f) => f.isStaged).toList();
+    final recentMsgs = widget.controller.recentCommitMessages;
     final subjectLen = _msgCtrl.text.split('\n').first.length;
 
     return Padding(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Text(
-                'Staged (${staged.length})',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
+              const Text(
+                'Commit Message',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
               ),
               const Spacer(),
               Text(
                 '$subjectLen / 50 (72 max)',
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 10.5,
                   color: subjectLen > 72
                       ? const Color(0xFFF85149)
                       : subjectLen > 50
                           ? const Color(0xFFD29922)
-                          : theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                          : theme.hintColor,
                 ),
               ),
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: 'Load commit template',
+                icon: const Icon(Icons.description_outlined, size: 16),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(width: 24, height: 24),
+                onPressed: _loadTemplate,
+              ),
+              if (recentMsgs.isNotEmpty)
+                PopupMenuButton<String>(
+                  tooltip: 'Insert recent commit message',
+                  icon: const Icon(Icons.history_edu, size: 16),
+                  onSelected: (msg) {
+                    _msgCtrl.text = msg;
+                    setState(() {});
+                  },
+                  itemBuilder: (_) => [
+                    for (final m in recentMsgs)
+                      PopupMenuItem(
+                        height: 30,
+                        value: m,
+                        child: Text(
+                          m,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                  ],
+                ),
             ],
           ),
           const SizedBox(height: 6),
-          SizedBox(
-            height: 90,
-            child: staged.isEmpty
-                ? Center(
-                    child: Text(
-                      'No staged files',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: theme.colorScheme.onSurface.withValues(
-                          alpha: 0.5,
+          TextField(
+            controller: _msgCtrl,
+            maxLines: 5,
+            style: AppTheme.monoStyle(fontSize: 12.5),
+            decoration: const InputDecoration(
+              hintText: 'Summary (50 chars)\n\nDescription (wrap at 72 chars)',
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Staged Items (${staged.length})',
+            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border.all(color: theme.dividerColor),
+                borderRadius: BorderRadius.circular(12),
+                color: theme.scaffoldBackgroundColor,
+              ),
+              child: staged.isEmpty
+                  ? const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(12),
+                        child: Text(
+                          'Tick files in the center table with the green plus to stage them.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12),
                         ),
                       ),
-                    ),
-                  )
-                : ListView.builder(
-                    itemCount: staged.length,
-                    itemExtent: 24,
-                    itemBuilder: (context, i) => Row(
-                      children: [
-                        StageCheckbox(
-                          value: staged[i].stageState,
-                          onChanged: (_) => widget.controller.toggleStageFile(
-                            widget.tab,
-                            staged[i],
+                    )
+                  : ListView.builder(
+                      itemCount: staged.length,
+                      itemBuilder: (context, i) {
+                        final f = staged[i];
+                        return ListTile(
+                          dense: true,
+                          visualDensity: VisualDensity.compact,
+                          leading: StageCheckbox(
+                            value: f.stageState,
+                            onChanged: (_) => widget.controller
+                                .toggleStageFile(widget.tab, f),
                           ),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Text(
-                            staged[i].path,
-                            overflow: TextOverflow.ellipsis,
+                          title: Text(
+                            f.path,
                             style: AppTheme.monoStyle(fontSize: 11.5),
+                            overflow: TextOverflow.ellipsis,
                           ),
-                        ),
-                      ],
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (GitController.canEditInEditor(f))
+                                IconButton(
+                                  icon: const Icon(
+                                    Icons.edit_outlined,
+                                    size: 15,
+                                  ),
+                                  tooltip: 'Edit in new tab',
+                                  onPressed: () => widget.controller
+                                      .openFileEditor(widget.tab, f.path),
+                                ),
+                              IconButton(
+                                icon: const Icon(
+                                  Icons.playlist_add_check,
+                                  size: 16,
+                                ),
+                                tooltip: 'Unstage lines…',
+                                onPressed: () async {
+                                  final diff = await widget.controller
+                                      .gitService
+                                      .diffStaged(
+                                        widget.tab.repoRoot,
+                                        path: f.path,
+                                      );
+                                  if (context.mounted &&
+                                      diff.files.isNotEmpty) {
+                                    await StageLinesDialog.show(
+                                      context,
+                                      controller: widget.controller,
+                                      tab: widget.tab,
+                                      diffFile: diff.files.first,
+                                      staged: true,
+                                    );
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
-                  ),
-          ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: TextField(
-              controller: _msgCtrl,
-              maxLines: null,
-              expands: true,
-              textAlignVertical: TextAlignVertical.top,
-              style: AppTheme.monoStyle(fontSize: 12.5),
-              decoration: const InputDecoration(
-                hintText: 'Summary (50 chars)\n\nDescription (wrap at 72 chars)',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (_) => setState(() {}),
             ),
           ),
           const SizedBox(height: 8),
@@ -692,9 +884,10 @@ class _InspectorPaneState extends State<InspectorPane> {
           Row(
             children: [
               Expanded(
-                child: FilledButton(
+                child: FilledButton.icon(
+                  icon: const Icon(Icons.publish, size: 16),
+                  label: Text('Commit (${staged.length})'),
                   onPressed: _commitBusy ? null : () => _doCommit(),
-                  child: const Text('Commit'),
                 ),
               ),
               const SizedBox(width: 8),
@@ -703,6 +896,18 @@ class _InspectorPaneState extends State<InspectorPane> {
                 child: const Text('Commit & Push'),
               ),
             ],
+          ),
+          const SizedBox(height: 6),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.rate_review_outlined, size: 16),
+            label: const Text('Export for Review…'),
+            onPressed: widget.tab.isBusy
+                ? null
+                : () => showExportReviewDialog(
+                    context,
+                    controller: widget.controller,
+                    tab: widget.tab,
+                  ),
           ),
         ],
       ),
@@ -719,35 +924,59 @@ class _InspectorPaneState extends State<InspectorPane> {
         ),
       );
     }
-    if (_historyLoading) return const Center(child: DelayedSpinner());
     return Column(
       children: [
-        Expanded(
-          child: ListView.builder(
-            itemCount: _history.length,
-            itemBuilder: (context, i) {
-              final c = _history[i];
-              final selected = _selectedCommit?.sha == c.sha;
-              return ListTile(
-                dense: true,
-                selected: selected,
-                title: Text(
-                  c.subject,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12),
+        Padding(
+          padding: const EdgeInsets.all(6),
+          child: SizedBox(
+            height: 28,
+            child: TextField(
+              controller: _historySearchCtrl,
+              style: const TextStyle(fontSize: 12),
+              decoration: InputDecoration(
+                hintText: 'Filter commits…',
+                prefixIcon: const Icon(Icons.search, size: 14),
+                suffixIcon: IconButton(
+                  icon: const Icon(Icons.refresh, size: 14),
+                  padding: EdgeInsets.zero,
+                  onPressed: () => _ensureHistoryLoaded(force: true),
                 ),
-                subtitle: Text(
-                  '${c.shortSha} • ${c.authorName}',
-                  style: AppTheme.monoStyle(
-                    fontSize: 11,
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
-                  ),
-                ),
-                onTap: () => _selectHistoryCommit(c),
-              );
-            },
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              onSubmitted: (_) => _ensureHistoryLoaded(force: true),
+            ),
           ),
+        ),
+        Expanded(
+          child: _historyLoading
+              ? const Center(child: DelayedSpinner())
+              : ListView.builder(
+                  itemCount: _history.length,
+                  itemBuilder: (context, i) {
+                    final c = _history[i];
+                    final selected = _selectedCommit?.sha == c.sha;
+                    return ListTile(
+                      dense: true,
+                      selected: selected,
+                      title: Text(
+                        c.subject,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      subtitle: Text(
+                        '${c.shortSha} • ${c.authorName} • ${_relativeDate(c.commitTime)}',
+                        style: AppTheme.monoStyle(
+                          fontSize: 11,
+                          color: theme.colorScheme.onSurface.withValues(
+                            alpha: 0.65,
+                          ),
+                        ),
+                      ),
+                      onTap: () => _selectHistoryCommit(c),
+                    );
+                  },
+                ),
         ),
         if (_selectedCommit != null) ...[
           const Divider(height: 1),
@@ -788,7 +1017,7 @@ class _InspectorPaneState extends State<InspectorPane> {
               child: Row(
                 children: [
                   SizedBox(
-                    width: 60,
+                    width: 58,
                     child: Text(
                       line.shortSha,
                       style: AppTheme.monoStyle(
@@ -798,7 +1027,7 @@ class _InspectorPaneState extends State<InspectorPane> {
                     ),
                   ),
                   SizedBox(
-                    width: 96,
+                    width: 82,
                     child: Text(
                       line.author,
                       overflow: TextOverflow.ellipsis,
@@ -811,7 +1040,17 @@ class _InspectorPaneState extends State<InspectorPane> {
                     ),
                   ),
                   SizedBox(
-                    width: 36,
+                    width: 30,
+                    child: Text(
+                      _relativeDate(line.authorTime),
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: theme.hintColor,
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 34,
                     child: Text(
                       '${line.lineNumber}',
                       textAlign: TextAlign.right,

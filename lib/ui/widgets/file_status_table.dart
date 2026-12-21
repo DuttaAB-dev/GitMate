@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -5,59 +8,67 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../../models/git_models.dart';
 import '../../state/git_controller.dart';
+import '../dialogs/export_review_dialog.dart';
 
-/// Centre file status table with green-plus [StageCheckbox], two-letter `XY`
-/// status badges, search/filter toolbar, sortable columns, keyboard navigation,
-/// and right-click context menu.
-class FileStatusTable extends StatefulWidget {
+/// Full-parity Git file status table adapted directly from `Smart-SVN-Client`'s
+/// `FileStatusTable`, featuring:
+/// - Tri-state green-plus [StageCheckbox] in both header and rows
+/// - Two-letter `XY` status badge pill with full tooltip
+/// - Responsive [_FilterBar] with debounced search and [AppDropdown]
+/// - [_HorizontalScrollFrame] keeping columns readable and vertical scrollbar pinned
+/// - Triple-click to edit, double-click to open full-screen diff tab
+/// - Non-modal [ContextMenuHost] with row outlining and Ignore submenu
+/// - Keyboard `Space` (toggle stage selection) and `Ctrl+A` (select all)
+class FileStatusTable extends StatelessWidget {
   const FileStatusTable({
     super.key,
     required this.controller,
     required this.tab,
     this.onStageLines,
-    this.onOpenHistory,
-    this.onOpenBlame,
-    this.onOpenInEditor,
     this.onResolveConflict,
+    this.onRevertSelected,
+    this.onDeleteSelected,
+    this.onShowDiffFullScreen,
   });
 
   final GitController controller;
   final RepoTabState tab;
-  final void Function(GitFileStatus file)? onStageLines;
-  final void Function(GitFileStatus file)? onOpenHistory;
-  final void Function(GitFileStatus file)? onOpenBlame;
-  final void Function(GitFileStatus file)? onOpenInEditor;
-  final void Function(GitFileStatus file)? onResolveConflict;
+  final ValueChanged<GitFileStatus>? onStageLines;
+  final ValueChanged<List<String>>? onResolveConflict;
+  final ValueChanged<List<GitFileStatus>>? onRevertSelected;
+  final ValueChanged<List<GitFileStatus>>? onDeleteSelected;
+  final ValueChanged<GitFileStatus>? onShowDiffFullScreen;
 
-  @override
-  State<FileStatusTable> createState() => _FileStatusTableState();
-}
+  static const double _minTableWidth = 16 + 32 + 56 + 160 + 180;
 
-class _FileStatusTableState extends State<FileStatusTable> {
-  final TextEditingController _searchCtrl = TextEditingController();
-  final FocusNode _tableFocus = FocusNode();
-  String? _contextTargetPath;
-
-  @override
-  void initState() {
-    super.initState();
-    _searchCtrl.text = widget.tab.searchQuery;
-  }
-
-  @override
-  void didUpdateWidget(covariant FileStatusTable oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.tab != widget.tab &&
-        _searchCtrl.text != widget.tab.searchQuery) {
-      _searchCtrl.text = widget.tab.searchQuery;
-    }
-  }
-
-  @override
-  void dispose() {
-    _searchCtrl.dispose();
-    _tableFocus.dispose();
-    super.dispose();
+  Widget _buildOfflineBanner(ThemeData theme, String message) {
+    final color = theme.colorScheme.tertiary;
+    return Container(
+      key: const Key('offline_banner'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      color: color.withValues(alpha: 0.12),
+      child: Row(
+        children: [
+          Icon(Icons.cloud_off, size: 16, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Tooltip(
+              message: message,
+              child: Text(
+                message.split('\n').first,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: tab.isBusy ? null : () => controller.refreshTab(tab),
+            child: const Text('Retry', style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
   }
 
   bool? _headerStageState(List<GitFileStatus> files) {
@@ -75,39 +86,299 @@ class _FileStatusTableState extends State<FileStatusTable> {
     return false;
   }
 
-  Future<void> _onHeaderCheckbox(bool stageAll) async {
-    final files = widget.tab.filteredFiles
-        .where((f) => !f.isIgnored)
-        .map((f) => f.path)
-        .toList();
-    if (files.isEmpty) return;
-    if (stageAll) {
-      await widget.controller.stageFiles(widget.tab, files);
-    } else {
-      await widget.controller.unstageFiles(widget.tab, files);
-    }
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final files = tab.filteredFiles;
+    final headerState = _headerStageState(files);
+    final hasStageable = files.any((f) => !f.isIgnored);
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.space): () {
+          if (FocusManager.instance.primaryFocus?.context?.widget
+              is! EditableText) {
+            controller.toggleStageSelection(tab);
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.keyA, control: true): () {
+          if (FocusManager.instance.primaryFocus?.context?.widget
+              is! EditableText) {
+            controller.selectAllFiles(tab);
+          }
+        },
+      },
+      child: Focus(
+        child: Container(
+          color: theme.scaffoldBackgroundColor,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (tab.offlineNotice != null)
+                _buildOfflineBanner(theme, tab.offlineNotice!),
+              _FilterBar(
+                controller: controller,
+                tab: tab,
+                visibleCount: files.length,
+              ),
+              Expanded(
+                child: _HorizontalScrollFrame(
+                  minWidth: _minTableWidth,
+                  header: _buildTableHeader(
+                    context,
+                    hasStageable,
+                    headerState,
+                    files,
+                  ),
+                  bodyBuilder: (verticalController) =>
+                      tab.lastError != null && files.isEmpty
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.error_outline,
+                                      size: 32,
+                                      color: theme.colorScheme.error,
+                                    ),
+                                    const SizedBox(height: 8),
+                                    SelectableText(
+                                      tab.lastError!,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: theme.colorScheme.error,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : files.isEmpty
+                              ? Center(
+                                  child: tab.isRefreshing
+                                      ? const DelayedSpinner()
+                                      : Text(
+                                          tab.filter == GitStatusFilter.all
+                                              ? 'No files match the current filter.'
+                                              : 'Working tree is clean for the current filter.',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: theme
+                                                .textTheme
+                                                .bodySmall
+                                                ?.color
+                                                ?.withValues(alpha: 0.7),
+                                          ),
+                                        ),
+                                )
+                              : ListView.builder(
+                                  controller: verticalController,
+                                  itemCount: files.length,
+                                  itemExtent: _FileRow.height,
+                                  itemBuilder: (context, index) {
+                                    final entry = files[index];
+                                    return _FileRow(
+                                      repoRoot: tab.repoRoot,
+                                      entry: entry,
+                                      isAlternate: index.isOdd,
+                                      isSelected: tab.selectedPaths.contains(
+                                        entry.path,
+                                      ),
+                                      isContextTarget:
+                                          tab.contextMenuPaths.contains(
+                                            entry.path,
+                                          ),
+                                      disabled: tab.isBusy,
+                                      onTap: () => _handleRowTap(
+                                        context,
+                                        entry,
+                                        files,
+                                      ),
+                                      onToggleStage: () => controller
+                                          .toggleStageFile(tab, entry),
+                                      onSecondaryTapDown: (details) =>
+                                          _showContextMenu(
+                                            context,
+                                            details.globalPosition,
+                                            entry,
+                                          ),
+                                    );
+                                  },
+                                ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
-  Future<void> _confirmDiscard(List<GitFileStatus> files) async {
-    if (files.isEmpty) return;
+  Widget _buildTableHeader(
+    BuildContext context,
+    bool hasStageable,
+    bool? headerState,
+    List<GitFileStatus> visible,
+  ) {
+    final theme = Theme.of(context);
+    return Container(
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: theme.cardColor.withValues(alpha: 0.7),
+        border: Border(bottom: BorderSide(color: theme.dividerColor)),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 32,
+            child: hasStageable
+                ? Center(
+                    child: StageCheckbox(
+                      value: headerState,
+                      tooltip: headerState == true
+                          ? 'Unstage all visible files'
+                          : 'Stage all visible files',
+                      onChanged: tab.isBusy
+                          ? null
+                          : (stageAll) {
+                              final paths = visible
+                                  .where((f) => !f.isIgnored)
+                                  .map((f) => f.path)
+                                  .toList();
+                              if (stageAll) {
+                                controller.stageFiles(tab, paths);
+                              } else {
+                                controller.unstageFiles(tab, paths);
+                              }
+                            },
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          _HeaderCell(
+            label: 'St',
+            width: 56,
+            column: FileSortColumn.status,
+            activeColumn: tab.sortColumn,
+            ascending: tab.sortAscending,
+            onTap: () => controller.toggleSort(tab, FileSortColumn.status),
+          ),
+          _HeaderCell(
+            label: 'Name',
+            flex: 3,
+            column: FileSortColumn.name,
+            activeColumn: tab.sortColumn,
+            ascending: tab.sortAscending,
+            onTap: () => controller.toggleSort(tab, FileSortColumn.name),
+          ),
+          _HeaderCell(
+            label: 'Relative Path',
+            flex: 4,
+            column: FileSortColumn.path,
+            activeColumn: tab.sortColumn,
+            ascending: tab.sortAscending,
+            onTap: () => controller.toggleSort(tab, FileSortColumn.path),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String? _lastTapPath;
+  static DateTime? _lastTapTime;
+  static int _tapCount = 0;
+  static Timer? _pendingDoubleClick;
+
+  void _showDiff(GitFileStatus entry) {
+    final fullScreen = onShowDiffFullScreen;
+    if (fullScreen != null) {
+      fullScreen(entry);
+      return;
+    }
+    controller.setInspectorPaneVisible(true);
+    controller.setInspectorTab(InspectorTab.diff);
+    controller.selectFile(tab, entry.path);
+  }
+
+  void _handleRowTap(
+    BuildContext context,
+    GitFileStatus entry,
+    List<GitFileStatus> visible,
+  ) {
+    final now = DateTime.now();
+    final continues =
+        _lastTapPath == entry.path &&
+        _lastTapTime != null &&
+        now.difference(_lastTapTime!) <= kDoubleTapTimeout;
+    _tapCount = continues ? _tapCount + 1 : 1;
+    _lastTapPath = entry.path;
+    _lastTapTime = now;
+    _pendingDoubleClick?.cancel();
+    _pendingDoubleClick = null;
+
+    if (_tapCount >= 3) {
+      _tapCount = 0;
+      _lastTapPath = null;
+      if (GitController.canEditInEditor(entry)) {
+        controller.openFileEditor(tab, entry.path);
+      } else {
+        _showDiff(entry);
+      }
+      return;
+    }
+    if (_tapCount == 2 && entry.isConflicted) {
+      _tapCount = 0;
+      _lastTapPath = null;
+      onResolveConflict?.call([entry.path]);
+      return;
+    }
+    if (_tapCount == 2) {
+      if (GitController.canEditInEditor(entry)) {
+        _pendingDoubleClick = Timer(kDoubleTapTimeout, () {
+          _pendingDoubleClick = null;
+          _showDiff(entry);
+        });
+      } else {
+        _tapCount = 0;
+        _lastTapPath = null;
+        _showDiff(entry);
+      }
+      return;
+    }
+
+    final keyboard = HardwareKeyboard.instance;
+    final toggle = keyboard.isControlPressed || keyboard.isMetaPressed;
+    final range = keyboard.isShiftPressed;
+    controller.selectFile(tab, entry.path, toggle: toggle, range: range);
+  }
+
+  Future<void> _confirmDiscard(
+    BuildContext context,
+    List<GitFileStatus> files,
+  ) async {
+    if (onRevertSelected != null) {
+      onRevertSelected!(files);
+      return;
+    }
     final preview = files.take(8).map((f) => '• ${f.path}').join('\n');
     final extra = files.length > 8 ? '\n…and ${files.length - 8} more.' : '';
     final ok = await showAppConfirmDialog(
       context,
       title: 'Discard changes?',
       message:
-          'This will permanently discard local changes in '
+          'Permanently discard local changes in '
           '${files.length} file${files.length == 1 ? '' : 's'}:\n\n'
           '$preview$extra',
       confirmLabel: 'Discard',
       destructive: true,
     );
-    if (ok) {
-      await widget.controller.discardFiles(widget.tab, files);
-    }
+    if (ok) await controller.discardFiles(tab, files);
   }
 
-  Future<void> _promptRename(GitFileStatus file) async {
+  Future<void> _promptRename(BuildContext context, GitFileStatus file) async {
     final ctrl = TextEditingController(text: file.path);
     final newPath = await showDialog<String>(
       context: context,
@@ -136,12 +407,18 @@ class _FileStatusTableState extends State<FileStatusTable> {
     );
     ctrl.dispose();
     if (newPath != null && newPath.isNotEmpty && newPath != file.path) {
-      await widget.controller.renameFile(widget.tab, file.path, newPath);
+      await controller.renameFile(tab, file.path, newPath);
     }
   }
 
-  Future<void> _confirmDelete(List<GitFileStatus> files) async {
-    if (files.isEmpty) return;
+  Future<void> _confirmDelete(
+    BuildContext context,
+    List<GitFileStatus> files,
+  ) async {
+    if (onDeleteSelected != null) {
+      onDeleteSelected!(files);
+      return;
+    }
     final ok = await showAppConfirmDialog(
       context,
       title: 'Delete files?',
@@ -152,364 +429,275 @@ class _FileStatusTableState extends State<FileStatusTable> {
       destructive: true,
     );
     if (ok) {
-      await widget.controller.deleteFiles(
-        widget.tab,
-        files.map((f) => f.path).toList(),
-      );
+      await controller.deleteFiles(tab, files.map((f) => f.path).toList());
     }
   }
 
-  List<PopupMenuEntry<String>> _buildMenu(GitFileStatus file) {
-    final tab = widget.tab;
-    final selected = tab.selectedPaths.contains(file.path)
-        ? tab.files.where((f) => tab.selectedPaths.contains(f.path)).toList()
-        : [file];
-    final ext = p.extension(file.path);
-    final dir = p.posix.dirname(file.path.replaceAll('\\', '/'));
+  void _showContextMenu(
+    BuildContext context,
+    Offset globalPos,
+    GitFileStatus entry,
+  ) {
+    final host = ContextMenuHost.maybeOf(context);
+    if (host == null) return;
 
-    return [
-      if (file.isConflicted)
-        const PopupMenuItem(value: 'resolve', child: Text('Resolve conflict…')),
-      if (file.stageState != true)
-        const PopupMenuItem(value: 'stage', child: Text('Stage')),
-      if (file.isStaged)
-        const PopupMenuItem(value: 'unstage', child: Text('Unstage')),
-      if (!file.isUntracked && !file.isIgnored)
-        const PopupMenuItem(
-          value: 'stage_lines',
-          child: Text('Stage hunks / lines…'),
+    final selectedEntries = tab.selectedPaths.contains(entry.path)
+        ? tab.files.where((f) => tab.selectedPaths.contains(f.path)).toList()
+        : [entry];
+    final selectedPaths = selectedEntries.map((f) => f.path).toList();
+    final multi = selectedEntries.length > 1;
+    final countSuffix = multi ? ' (${selectedEntries.length})' : '';
+    final ext = p.extension(entry.path);
+    final dir = p.posix.dirname(entry.path.replaceAll('\\', '/'));
+    final fullPath = p.join(tab.repoRoot, entry.path);
+
+    void reveal(InspectorTab view) {
+      controller.setInspectorPaneVisible(true);
+      controller.setInspectorTab(view);
+    }
+
+    ContextMenuItem item(
+      IconData icon,
+      String label,
+      FutureOr<void> Function() action,
+    ) => ContextMenuItem(
+      icon: icon,
+      label: label,
+      onPressed: () {
+        if (context.mounted) action();
+      },
+    );
+
+    host.show(
+      globalPos,
+      onClose: () => controller.setContextMenuPaths(tab, const {}),
+      [
+        if (entry.isConflicted)
+          item(
+            Icons.handyman_outlined,
+            'Resolve Conflict…',
+            () => onResolveConflict?.call([entry.path]),
+          ),
+        if (entry.stageState != true)
+          item(
+            Icons.add_box_outlined,
+            'Stage$countSuffix',
+            () => controller.stageFiles(tab, selectedPaths),
+          ),
+        if (entry.isStaged)
+          item(
+            Icons.indeterminate_check_box_outlined,
+            'Unstage$countSuffix',
+            () => controller.unstageFiles(tab, selectedPaths),
+          ),
+        if (!multi && !entry.isUntracked && !entry.isIgnored)
+          item(
+            Icons.playlist_add_check,
+            'Stage Hunks / Lines…',
+            () => onStageLines?.call(entry),
+          ),
+        if (!entry.isIgnored)
+          item(
+            Icons.undo,
+            'Discard Changes$countSuffix…',
+            () => _confirmDiscard(context, selectedEntries),
+          ),
+        if (!entry.isIgnored)
+          item(
+            Icons.rate_review_outlined,
+            'Export Diff for Review$countSuffix…',
+            () => showExportReviewDialog(
+              context,
+              controller: controller,
+              tab: tab,
+              paths: selectedPaths,
+            ),
+          ),
+        const MenuSeparator(),
+        item(
+          Icons.difference_outlined,
+          multi ? 'Show Combined Diff$countSuffix' : 'Show Diff in Tab',
+          () => multi
+              ? controller.openCombinedDiffTab(tab, selectedPaths)
+              : controller.openWorkingCopyDiffTab(tab, entry.path),
         ),
-      if (!file.isIgnored)
-        const PopupMenuItem(value: 'discard', child: Text('Discard changes…')),
-      const PopupMenuDivider(),
-      const PopupMenuItem(
-        value: 'ignore_file',
-        child: Text('Ignore file (.gitignore)'),
-      ),
-      if (ext.isNotEmpty)
-        PopupMenuItem(
-          value: 'ignore_ext',
-          child: Text('Ignore *$ext (.gitignore)'),
+        if (!multi && GitController.canEditInEditor(entry))
+          item(
+            Icons.edit_note,
+            'Edit in New Tab',
+            () => controller.openFileEditor(tab, entry.path),
+          ),
+        const MenuSeparator(),
+        SubmenuButton(
+          leadingIcon: const Icon(Icons.visibility_off_outlined),
+          menuChildren: [
+            item(
+              Icons.insert_drive_file_outlined,
+              'Ignore ${p.basename(entry.path)} (.gitignore)',
+              () => controller.addToGitignore(tab, entry.path),
+            ),
+            if (ext.isNotEmpty)
+              item(
+                Icons.filter_alt_outlined,
+                'Ignore *$ext (.gitignore)',
+                () => controller.addToGitignore(tab, '*$ext'),
+              ),
+            if (dir != '.' && dir.isNotEmpty)
+              item(
+                Icons.folder_outlined,
+                'Ignore $dir/ (.gitignore)',
+                () => controller.addToGitignore(tab, '$dir/'),
+              ),
+            const MenuSeparator(),
+            item(
+              Icons.lock_outline,
+              'Ignore locally (info/exclude)',
+              () => controller.addToGitignore(
+                tab,
+                entry.path,
+                localExclude: true,
+              ),
+            ),
+          ],
+          child: const Text('Ignore'),
         ),
-      if (dir != '.' && dir.isNotEmpty)
-        PopupMenuItem(
-          value: 'ignore_dir',
-          child: Text('Ignore $dir/ (.gitignore)'),
+        if (!entry.isUntracked && !entry.isIgnored) ...[
+          item(
+            Icons.link_off,
+            'Untrack (keep on disk)$countSuffix',
+            () => controller.untrackFiles(tab, selectedPaths),
+          ),
+          if (!multi)
+            item(
+              Icons.drive_file_rename_outline,
+              'Rename / Move…',
+              () => _promptRename(context, entry),
+            ),
+        ],
+        item(
+          Icons.delete_outline,
+          'Delete$countSuffix…',
+          () => _confirmDelete(context, selectedEntries),
         ),
-      const PopupMenuItem(
-        value: 'ignore_local',
-        child: Text('Ignore locally (info/exclude)'),
-      ),
-      const PopupMenuDivider(),
-      if (!file.isUntracked && !file.isIgnored) ...[
-        const PopupMenuItem(
-          value: 'untrack',
-          child: Text('Untrack (keep on disk)'),
+        const MenuSeparator(),
+        if (!multi) ...[
+          item(Icons.history, 'File History', () {
+            controller.selectFile(tab, entry.path);
+            reveal(InspectorTab.history);
+          }),
+          item(Icons.manage_search, 'Blame', () {
+            controller.selectFile(tab, entry.path);
+            reveal(InspectorTab.blame);
+          }),
+        ],
+        item(
+          Icons.folder_open_outlined,
+          'Reveal in File Manager',
+          () => DesktopUtils.revealInFileManager(fullPath),
         ),
-        const PopupMenuItem(value: 'rename', child: Text('Rename / Move…')),
+        item(
+          Icons.copy,
+          multi ? 'Copy Relative Paths' : 'Copy Relative Path',
+          () async {
+            await Clipboard.setData(
+              ClipboardData(text: selectedPaths.join('\n')),
+            );
+            if (context.mounted) {
+              DesktopUtils.showToast(
+                context,
+                multi
+                    ? 'Copied ${selectedPaths.length} paths.'
+                    : 'Copied: ${entry.path}',
+              );
+            }
+          },
+        ),
       ],
-      PopupMenuItem(
-        value: 'delete',
-        child: Text(
-          selected.length > 1 ? 'Delete ${selected.length} files…' : 'Delete…',
-        ),
-      ),
-      const PopupMenuDivider(),
-      const PopupMenuItem(value: 'history', child: Text('File History')),
-      const PopupMenuItem(value: 'blame', child: Text('Blame')),
-      const PopupMenuItem(value: 'open', child: Text('Open in Editor')),
-      const PopupMenuItem(value: 'reveal', child: Text('Reveal in File Manager')),
-      const PopupMenuItem(value: 'copy_path', child: Text('Copy Relative Path')),
-    ];
+    );
+    controller.setContextMenuPaths(tab, selectedPaths.toSet());
   }
+}
 
-  Future<void> _handleMenuAction(String value, GitFileStatus file) async {
-    final tab = widget.tab;
-    final selected = tab.selectedPaths.contains(file.path)
-        ? tab.files.where((f) => tab.selectedPaths.contains(f.path)).toList()
-        : [file];
-    final paths = selected.map((f) => f.path).toList();
-    final fullPath = p.join(tab.repoRoot, file.path);
+class _HeaderCell extends StatelessWidget {
+  const _HeaderCell({
+    required this.label,
+    required this.column,
+    required this.activeColumn,
+    required this.ascending,
+    required this.onTap,
+    this.width,
+    this.flex,
+  });
 
-    switch (value) {
-      case 'resolve':
-        widget.onResolveConflict?.call(file);
-      case 'stage':
-        await widget.controller.stageFiles(tab, paths);
-      case 'unstage':
-        await widget.controller.unstageFiles(tab, paths);
-      case 'stage_lines':
-        widget.onStageLines?.call(file);
-      case 'discard':
-        await _confirmDiscard(selected);
-      case 'ignore_file':
-        await widget.controller.addToGitignore(tab, file.path);
-      case 'ignore_ext':
-        await widget.controller.addToGitignore(tab, '*${p.extension(file.path)}');
-      case 'ignore_dir':
-        final dir = p.posix.dirname(file.path.replaceAll('\\', '/'));
-        await widget.controller.addToGitignore(tab, '$dir/');
-      case 'ignore_local':
-        await widget.controller.addToGitignore(
-          tab,
-          file.path,
-          localExclude: true,
-        );
-      case 'untrack':
-        await widget.controller.untrackFiles(tab, paths);
-      case 'rename':
-        await _promptRename(file);
-      case 'delete':
-        await _confirmDelete(selected);
-      case 'history':
-        widget.onOpenHistory?.call(file);
-      case 'blame':
-        widget.onOpenBlame?.call(file);
-      case 'open':
-        widget.onOpenInEditor?.call(file);
-      case 'reveal':
-        await DesktopUtils.revealInFileManager(fullPath);
-      case 'copy_path':
-        await Clipboard.setData(ClipboardData(text: paths.join('\n')));
-    }
-  }
+  final String label;
+  final FileSortColumn column;
+  final FileSortColumn activeColumn;
+  final bool ascending;
+  final VoidCallback onTap;
+  final double? width;
+  final int? flex;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final tab = widget.tab;
-    final files = tab.filteredFiles;
-    final headerState = _headerStageState(files);
-
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.space): () {
-          if (_tableFocus.hasFocus) {
-            widget.controller.toggleStageSelection(tab);
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.keyA, control: true): () =>
-            widget.controller.selectAllFiles(tab),
-      },
-      child: Focus(
-        focusNode: _tableFocus,
-        child: Column(
+    final isActive = column == activeColumn;
+    final child = InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Row(
           children: [
-            _buildToolbar(theme, tab, files.length),
-            _buildHeader(theme, tab, headerState),
-            Expanded(
-              child: files.isEmpty
-                  ? Center(
-                      child: tab.isRefreshing
-                          ? const DelayedSpinner()
-                          : Text(
-                              tab.files.isEmpty
-                                  ? 'Working tree clean'
-                                  : 'No files match the current filter',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: theme.colorScheme.onSurface.withValues(
-                                  alpha: 0.6,
-                                ),
-                              ),
-                            ),
-                    )
-                  : ListView.builder(
-                      itemCount: files.length,
-                      itemExtent: 26,
-                      itemBuilder: (context, i) => _FileRow(
-                        file: files[i],
-                        selected: tab.selectedPaths.contains(files[i].path),
-                        isContextTarget: _contextTargetPath == files[i].path,
-                        disabled: tab.isBusy,
-                        onToggleStage: () =>
-                            widget.controller.toggleStageFile(tab, files[i]),
-                        onTap: () {
-                          _tableFocus.requestFocus();
-                          final keys = HardwareKeyboard.instance;
-                          widget.controller.selectFile(
-                            tab,
-                            files[i].path,
-                            toggle: keys.isControlPressed || keys.isMetaPressed,
-                            range: keys.isShiftPressed,
-                          );
-                        },
-                        onDoubleTap: () =>
-                            widget.onOpenInEditor?.call(files[i]),
-                        menuBuilder: () => _buildMenu(files[i]),
-                        onMenuSelected: (v) => _handleMenuAction(v, files[i]),
-                        onContextOpen: (open) {
-                          setState(
-                            () => _contextTargetPath = open
-                                ? files[i].path
-                                : null,
-                          );
-                        },
-                      ),
-                    ),
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: isActive ? Theme.of(context).colorScheme.primary : null,
+                ),
+              ),
             ),
+            if (isActive) ...[
+              const SizedBox(width: 2),
+              Icon(
+                ascending ? Icons.arrow_drop_up : Icons.arrow_drop_down,
+                size: 16,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ],
           ],
         ),
       ),
     );
-  }
-
-  Widget _buildToolbar(ThemeData theme, RepoTabState tab, int count) {
-    return Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(bottom: BorderSide(color: theme.dividerColor)),
-      ),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 220,
-            height: 26,
-            child: TextField(
-              controller: _searchCtrl,
-              style: const TextStyle(fontSize: 12),
-              decoration: InputDecoration(
-                hintText: 'Filter files…',
-                prefixIcon: const Icon(Icons.search, size: 14),
-                suffixIcon: _searchCtrl.text.isEmpty
-                    ? null
-                    : IconButton(
-                        icon: const Icon(Icons.close, size: 13),
-                        padding: EdgeInsets.zero,
-                        onPressed: () {
-                          _searchCtrl.clear();
-                          widget.controller.setSearchQuery(tab, '');
-                        },
-                      ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 0,
-                ),
-                isDense: true,
-              ),
-              onChanged: (v) => widget.controller.setSearchQuery(tab, v),
-            ),
-          ),
-          const SizedBox(width: 8),
-          AppDropdown<GitStatusFilter>(
-            value: tab.filter,
-            dense: true,
-            items: [
-              for (final f in GitStatusFilter.values)
-                AppDropdownItem(f, f.label),
-            ],
-            onChanged: (f) => widget.controller.setFilter(tab, f),
-          ),
-          const Spacer(),
-          Text(
-            '$count item${count == 1 ? '' : 's'}',
-            style: TextStyle(
-              fontSize: 11.5,
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHeader(
-    ThemeData theme,
-    RepoTabState tab,
-    bool? headerState,
-  ) {
-    Widget sortCol(String label, FileSortColumn col, {double? width}) {
-      final active = tab.sortColumn == col;
-      final content = InkWell(
-        onTap: () => widget.controller.toggleSort(tab, col),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: active
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurface.withValues(alpha: 0.75),
-                ),
-              ),
-              if (active) ...[
-                const SizedBox(width: 2),
-                Icon(
-                  tab.sortAscending
-                      ? Icons.arrow_drop_up
-                      : Icons.arrow_drop_down,
-                  size: 14,
-                  color: theme.colorScheme.primary,
-                ),
-              ],
-            ],
-          ),
-        ),
-      );
-      return width != null
-          ? SizedBox(width: width, child: content)
-          : Expanded(child: content);
-    }
-
-    return Container(
-      height: 28,
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
-        border: Border(bottom: BorderSide(color: theme.dividerColor)),
-      ),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 34,
-            child: Center(
-              child: StageCheckbox(
-                value: headerState,
-                onChanged: tab.isBusy ? null : _onHeaderCheckbox,
-                tooltip: headerState == true
-                    ? 'Unstage all visible files'
-                    : 'Stage all visible files',
-              ),
-            ),
-          ),
-          sortCol('St', FileSortColumn.status, width: 46),
-          sortCol('Name', FileSortColumn.name, width: 180),
-          sortCol('Path', FileSortColumn.path),
-        ],
-      ),
-    );
+    if (width != null) return SizedBox(width: width, child: child);
+    return Expanded(flex: flex ?? 1, child: child);
   }
 }
 
 class _FileRow extends StatefulWidget {
   const _FileRow({
-    required this.file,
-    required this.selected,
+    required this.repoRoot,
+    required this.entry,
+    required this.isAlternate,
+    required this.isSelected,
     required this.isContextTarget,
     required this.disabled,
-    required this.onToggleStage,
     required this.onTap,
-    required this.onDoubleTap,
-    required this.menuBuilder,
-    required this.onMenuSelected,
-    required this.onContextOpen,
+    required this.onToggleStage,
+    required this.onSecondaryTapDown,
   });
 
-  final GitFileStatus file;
-  final bool selected;
+  static const double height = 30;
+
+  final String repoRoot;
+  final GitFileStatus entry;
+  final bool isAlternate;
+  final bool isSelected;
   final bool isContextTarget;
   final bool disabled;
-  final VoidCallback onToggleStage;
   final VoidCallback onTap;
-  final VoidCallback onDoubleTap;
-  final List<PopupMenuEntry<String>> Function() menuBuilder;
-  final void Function(String value) onMenuSelected;
-  final ValueChanged<bool> onContextOpen;
+  final VoidCallback onToggleStage;
+  final GestureTapDownCallback onSecondaryTapDown;
 
   @override
   State<_FileRow> createState() => _FileRowState();
@@ -518,120 +706,399 @@ class _FileRow extends StatefulWidget {
 class _FileRowState extends State<_FileRow> {
   bool _hovered = false;
 
+  Color? _background(ThemeData theme) {
+    final primary = theme.colorScheme.primary;
+    final onSurface = theme.colorScheme.onSurface;
+    if (widget.isSelected) {
+      return primary.withValues(alpha: _hovered ? 0.22 : 0.16);
+    }
+    if (_hovered) return primary.withValues(alpha: 0.08);
+    if (widget.isAlternate) return onSurface.withValues(alpha: 0.03);
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final entry = widget.entry;
     final theme = Theme.of(context);
-    final primary = theme.colorScheme.primary;
-    final file = widget.file;
-    final name = p.basename(file.path);
-    final dir = p.posix.dirname(file.path.replaceAll('\\', '/'));
-    final displayPath = dir == '.' ? '' : dir;
-    final statusColor = file.displayKind.badgeColor(theme.brightness);
-
-    Color bg = Colors.transparent;
-    if (widget.selected && _hovered) {
-      bg = primary.withValues(alpha: 0.22);
-    } else if (widget.selected) {
-      bg = primary.withValues(alpha: 0.16);
-    } else if (_hovered) {
-      bg = primary.withValues(alpha: 0.08);
-    }
+    final status = entry.displayKind;
+    final color = status.badgeColor(theme.brightness);
+    final name = p.basename(entry.path);
+    final dir = p.posix.dirname(entry.path.replaceAll('\\', '/'));
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onDoubleTap: widget.onDoubleTap,
-        onSecondaryTapDown: (details) async {
-          widget.onTap();
-          widget.onContextOpen(true);
-          final selected = await showMenu<String>(
-            context: context,
-            position: RelativeRect.fromLTRB(
-              details.globalPosition.dx,
-              details.globalPosition.dy,
-              details.globalPosition.dx,
-              details.globalPosition.dy,
+        onSecondaryTapDown: widget.onSecondaryTapDown,
+        child: InkWell(
+          onTap: widget.onTap,
+          hoverColor: Colors.transparent,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 90),
+            height: _FileRow.height,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              color: _background(theme),
+              border: widget.isContextTarget
+                  ? Border.all(
+                      color: theme.colorScheme.primary.withValues(alpha: 0.8),
+                    )
+                  : Border(
+                      bottom: BorderSide(
+                        color: theme.dividerColor.withValues(alpha: 0.45),
+                      ),
+                    ),
             ),
-            items: widget.menuBuilder(),
-          );
-          widget.onContextOpen(false);
-          if (selected != null) widget.onMenuSelected(selected);
-        },
-        child: Container(
-          decoration: BoxDecoration(
-            color: bg,
-            border: widget.isContextTarget
-                ? Border.all(color: primary.withValues(alpha: 0.8))
-                : Border(
-                    bottom: BorderSide(
-                      color: theme.dividerColor.withValues(alpha: 0.25),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 32,
+                  child: Center(
+                    child: StageCheckbox(
+                      value: entry.stageState,
+                      tooltip: entry.statusTooltip,
+                      onChanged: widget.disabled || entry.isIgnored
+                          ? null
+                          : (_) => widget.onToggleStage(),
                     ),
                   ),
-          ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 34,
-                child: Center(
-                  child: StageCheckbox(
-                    value: file.stageState,
-                    onChanged: widget.disabled || file.isIgnored
-                        ? null
-                        : (_) => widget.onToggleStage(),
-                    tooltip: file.statusTooltip,
-                  ),
                 ),
-              ),
-              SizedBox(
-                width: 46,
-                child: Tooltip(
-                  message: file.statusTooltip,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: Text(
-                      file.xyBadge,
-                      style: AppTheme.monoStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: statusColor,
+                SizedBox(
+                  width: 56,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Tooltip(
+                      message: entry.statusTooltip,
+                      waitDuration: const Duration(milliseconds: 400),
+                      child: Container(
+                        width: 30,
+                        height: 18,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: color.withValues(alpha: 0.5),
+                          ),
+                        ),
+                        child: Text(
+                          entry.xyBadge,
+                          style: AppTheme.monoStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: color,
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              SizedBox(
-                width: 180,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Text(
-                    name,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Text(
-                    file.origPath != null
-                        ? '${file.origPath} → ${file.path}'
-                        : displayPath,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                Expanded(
+                  flex: 3,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          entry.isDirectory
+                              ? Icons.folder_outlined
+                              : Icons.insert_drive_file_outlined,
+                          size: 14,
+                          color: theme.textTheme.bodySmall?.color?.withValues(
+                            alpha: 0.75,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            name,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: status == GitStatusKind.deleted
+                                  ? color
+                                  : null,
+                              decoration: status == GitStatusKind.deleted
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-              ),
-            ],
+                Expanded(
+                  flex: 4,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Text(
+                      entry.origPath != null
+                          ? '${entry.origPath} → ${entry.path}'
+                          : (dir == '.' ? '.' : dir),
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: theme.textTheme.bodySmall?.color?.withValues(
+                          alpha: 0.7,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _DebouncedSearchField extends StatefulWidget {
+  const _DebouncedSearchField({
+    super.key,
+    required this.initialText,
+    required this.onChanged,
+    required this.style,
+    required this.decoration,
+    this.autofocus = false,
+  });
+
+  final String initialText;
+  final ValueChanged<String> onChanged;
+  final TextStyle style;
+  final InputDecoration decoration;
+  final bool autofocus;
+
+  @override
+  State<_DebouncedSearchField> createState() => _DebouncedSearchFieldState();
+}
+
+class _DebouncedSearchFieldState extends State<_DebouncedSearchField> {
+  late final TextEditingController _ctrl = TextEditingController(
+    text: widget.initialText,
+  );
+  Timer? _timer;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(String value) {
+    _timer?.cancel();
+    _timer = Timer(
+      const Duration(milliseconds: 120),
+      () => widget.onChanged(value),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: _ctrl,
+      autofocus: widget.autofocus,
+      style: widget.style,
+      decoration: widget.decoration,
+      onChanged: _onChanged,
+    );
+  }
+}
+
+class _FilterBar extends StatefulWidget {
+  const _FilterBar({
+    required this.controller,
+    required this.tab,
+    required this.visibleCount,
+  });
+
+  final GitController controller;
+  final RepoTabState tab;
+  final int visibleCount;
+
+  static const double compactWidth = 380;
+
+  @override
+  State<_FilterBar> createState() => _FilterBarState();
+}
+
+class _FilterBarState extends State<_FilterBar> {
+  bool _searchOpen = false;
+
+  Widget _searchField({bool autofocus = false}) => SizedBox(
+    height: 28,
+    child: _DebouncedSearchField(
+      key: ObjectKey(widget.tab),
+      initialText: widget.tab.searchQuery,
+      onChanged: (v) => widget.controller.setSearchQuery(widget.tab, v),
+      autofocus: autofocus,
+      style: const TextStyle(fontSize: 12),
+      decoration: const InputDecoration(
+        hintText: 'Filter by path…',
+        prefixIcon: Icon(Icons.search, size: 15),
+        contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tab = widget.tab;
+    final mutedStyle = TextStyle(
+      fontSize: 11.5,
+      color: theme.textTheme.bodySmall?.color?.withValues(alpha: 0.75),
+    );
+    final statusDropdown = AppDropdown<GitStatusFilter>(
+      dense: true,
+      tooltip: 'Which files to list',
+      value: tab.filter,
+      items: [
+        for (final f in GitStatusFilter.values) AppDropdownItem(f, f.label),
+      ],
+      onChanged: (f) => widget.controller.setFilter(tab, f),
+    );
+
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        border: Border(bottom: BorderSide(color: theme.dividerColor)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < _FilterBar.compactWidth;
+          if (!compact) {
+            return Row(
+              children: [
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 240),
+                    child: _searchField(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                statusDropdown,
+                const Spacer(),
+                const SizedBox(width: 8),
+                Text('${widget.visibleCount} item(s)', style: mutedStyle),
+              ],
+            );
+          }
+
+          if (_searchOpen) {
+            return Row(
+              children: [
+                Expanded(child: _searchField(autofocus: true)),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Close search',
+                  iconSize: 16,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close),
+                  onPressed: () => setState(() => _searchOpen = false),
+                ),
+              ],
+            );
+          }
+
+          final query = tab.searchQuery.trim();
+          final active = query.isNotEmpty;
+          return Row(
+            children: [
+              IconButton(
+                tooltip: active ? 'Filter: "$query"' : 'Filter by path',
+                iconSize: 17,
+                visualDensity: VisualDensity.compact,
+                color: active ? theme.colorScheme.primary : null,
+                icon: Icon(active ? Icons.manage_search : Icons.search),
+                onPressed: () => setState(() => _searchOpen = true),
+              ),
+              const SizedBox(width: 4),
+              Flexible(child: statusDropdown),
+              const Spacer(),
+              const SizedBox(width: 6),
+              Tooltip(
+                message: '${widget.visibleCount} item(s)',
+                child: Text('${widget.visibleCount}', style: mutedStyle),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _HorizontalScrollFrame extends StatefulWidget {
+  const _HorizontalScrollFrame({
+    required this.minWidth,
+    required this.header,
+    required this.bodyBuilder,
+  });
+
+  final double minWidth;
+  final Widget header;
+  final Widget Function(ScrollController verticalController) bodyBuilder;
+
+  @override
+  State<_HorizontalScrollFrame> createState() => _HorizontalScrollFrameState();
+}
+
+class _HorizontalScrollFrameState extends State<_HorizontalScrollFrame> {
+  final ScrollController _horizontal = ScrollController();
+  final ScrollController _vertical = ScrollController();
+
+  @override
+  void dispose() {
+    _horizontal.dispose();
+    _vertical.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scrollsHorizontally = constraints.maxWidth < widget.minWidth;
+        final width = scrollsHorizontally
+            ? widget.minWidth
+            : constraints.maxWidth;
+        return ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          child: Scrollbar(
+            controller: _vertical,
+            notificationPredicate: (n) =>
+                n.depth == 1 && n.metrics.axis == Axis.vertical,
+            child: Scrollbar(
+              controller: _horizontal,
+              thumbVisibility: scrollsHorizontally,
+              trackVisibility: scrollsHorizontally,
+              notificationPredicate: (n) =>
+                  n.depth == 0 && n.metrics.axis == Axis.horizontal,
+              child: SingleChildScrollView(
+                controller: _horizontal,
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: width,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      widget.header,
+                      Expanded(child: widget.bodyBuilder(_vertical)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
