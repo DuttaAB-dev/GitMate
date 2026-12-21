@@ -1,30 +1,31 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-
 import 'package:smart_git_client/main.dart';
+import 'package:smart_git_client/state/git_controller.dart';
+import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('SmartGitApp renders welcome view with green accent', (
+    tester,
+  ) async {
+    final controller = GitController();
+    addTearDown(controller.dispose);
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    await tester.pumpWidget(SmartGitApp(controller: controller));
+    expect(find.text('Smart Git Client'), findsWidgets);
+    expect(find.text('Open Repository'), findsOneWidget);
+    expect(find.text('Clone'), findsWidgets);
+    expect(find.text('Init'), findsOneWidget);
+    expect(find.text('Git Command Console'), findsOneWidget);
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    final materialApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(
+      materialApp.darkTheme?.colorScheme.primary,
+      AppAccent.gitGreen.darkPrimary,
+    );
+    expect(
+      materialApp.theme?.colorScheme.primary,
+      AppAccent.gitGreen.lightPrimary,
+    );
   });
 }
