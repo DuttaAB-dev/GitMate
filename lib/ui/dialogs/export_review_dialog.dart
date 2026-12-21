@@ -250,7 +250,7 @@ class _ExportReviewDialogState extends State<ExportReviewDialog> {
       subtitle:
           'Creates a standard .patch file (opens in any diff tool and can be '
           'applied with "git apply"), optionally with a self-contained HTML '
-          'page for reviewers without SVN tools.',
+          'page for reviewers without Git tools.',
       icon: Icons.rate_review_outlined,
       width: 780,
       height: 660,

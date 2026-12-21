@@ -6,6 +6,7 @@ import 'services/git_service.dart';
 import 'services/preferences_service.dart';
 import 'state/git_controller.dart';
 import 'ui/screens/home_screen.dart';
+import 'ui/screens/settings_window_screen.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -128,12 +129,10 @@ class _SmartGitAppState extends State<SmartGitApp> {
       darkTheme: _dark,
       themeMode: _themeMode,
       home: widget.isSettingsWindow
-          ? Scaffold(
-              body: Center(
-                child: AppInlineMessage(
-                  'Full Settings window arrives in Phase 13.',
-                ),
-              ),
+          ? SettingsWindowScreen(
+              controller: widget.controller,
+              windowService: widget.windowService,
+              isStandaloneWindow: true,
             )
           : HomeScreen(
               controller: widget.controller,

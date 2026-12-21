@@ -432,6 +432,49 @@ class GitController extends ChangeNotifier {
   bool _autoOpenConflictResolver = true;
   bool get autoOpenConflictResolver => _autoOpenConflictResolver;
 
+  bool _diffIgnoreWhitespace = false;
+  bool get diffIgnoreWhitespace => _diffIgnoreWhitespace;
+
+  int _diffContextLines = 3;
+  int get diffContextLines => _diffContextLines;
+
+  bool _diffWordDiff = false;
+  bool get diffWordDiff => _diffWordDiff;
+
+  bool _renameDetection = true;
+  bool get renameDetection => _renameDetection;
+
+  String _untrackedFilesMode = 'all';
+  String get untrackedFilesMode => _untrackedFilesMode;
+
+  bool _showSubmoduleChanges = true;
+  bool get showSubmoduleChanges => _showSubmoduleChanges;
+
+  int _logPageSize = 500;
+  int get logPageSize => _logPageSize;
+
+  bool _graphTopoOrder = true;
+  bool get graphTopoOrder => _graphTopoOrder;
+
+  bool _showRemoteBranchesInGraph = true;
+  bool get showRemoteBranchesInGraph => _showRemoteBranchesInGraph;
+
+  bool _relativeDates = true;
+  bool get relativeDates => _relativeDates;
+
+  bool _signOffDefault = false;
+  bool get signOffDefault => _signOffDefault;
+
+  int _subjectLengthGuide = 50;
+  int get subjectLengthGuide => _subjectLengthGuide;
+
+  bool _showCommitAndPush = true;
+  bool get showCommitAndPush => _showCommitAndPush;
+
+  String? get customGitExecutable => _gitService.runner.customExecutablePath;
+  String get systemUiFont => _systemUiFont ?? '';
+  String get systemMonospaceFont => _systemMonospaceFont ?? '';
+
   SessionSnapshot? _restorableSession;
   SessionSnapshot? get restorableSession => _restorableSession;
   SessionSnapshot? get pendingSession => _restorableSession;
@@ -538,6 +581,19 @@ class GitController extends ChangeNotifier {
     _mergeConflictStyle = prefs.getMergeConflictStyle();
     _rerereEnabled = prefs.getRerereEnabled();
     _autoOpenConflictResolver = prefs.getAutoOpenConflictResolver();
+    _diffIgnoreWhitespace = prefs.getDiffIgnoreWhitespace();
+    _diffContextLines = prefs.getDiffContextLines();
+    _diffWordDiff = prefs.getDiffWordDiff();
+    _renameDetection = prefs.getRenameDetection();
+    _untrackedFilesMode = prefs.getUntrackedFilesMode();
+    _showSubmoduleChanges = prefs.getShowSubmoduleChanges();
+    _logPageSize = prefs.getLogPageSize();
+    _graphTopoOrder = prefs.getGraphTopoOrder();
+    _showRemoteBranchesInGraph = prefs.getShowRemoteBranchesInGraph();
+    _relativeDates = prefs.getRelativeDates();
+    _signOffDefault = prefs.getSignOffDefault();
+    _subjectLengthGuide = prefs.getSubjectLengthGuide();
+    _showCommitAndPush = prefs.getShowCommitAndPush();
     _restorableSession = prefs.getLastSession();
     _themeMode = prefs.getThemeMode();
     _diffViewMode = prefs.getDiffViewMode();
@@ -1300,6 +1356,186 @@ class GitController extends ChangeNotifier {
   void setAutoOpenConflictResolver(bool value) {
     _autoOpenConflictResolver = value;
     unawaited(_prefs?.setAutoOpenConflictResolver(value));
+    _notify();
+  }
+
+  Future<void> setCustomGitExecutable(String? path) async {
+    final clean = (path == null || path.trim().isEmpty) ? null : path.trim();
+    _gitService.runner.customExecutablePath = clean;
+    await _prefs?.setCustomGitExecutable(clean);
+    await detectGitVersion();
+    _notify();
+  }
+
+  Future<GitVersion?> verifyGitBinary({String? overridePath}) async {
+    final prev = _gitService.runner.customExecutablePath;
+    if (overridePath != null) {
+      _gitService.runner.customExecutablePath =
+          overridePath.trim().isEmpty ? null : overridePath.trim();
+    }
+    try {
+      final res = await _gitService.runner.version();
+      if (res.exitCode != 0) return null;
+      return GitVersion.parse(res.stdout);
+    } catch (_) {
+      return null;
+    } finally {
+      _gitService.runner.customExecutablePath = prev;
+    }
+  }
+
+  Future<void> clearRecentRepositories() async {
+    await _prefs?.clearRecentRepositories();
+    _recentRepositories = const [];
+    _notify();
+  }
+
+  Future<void> setUiFontFamily(String? family) async {
+    final clean = (family == null || family.trim().isEmpty)
+        ? null
+        : family.trim();
+    _uiFontFamily = clean;
+    await _prefs?.setUiFontFamily(clean);
+    _notify();
+  }
+
+  Future<void> setMonospaceFontFamily(String? family) async {
+    final clean = (family == null || family.trim().isEmpty)
+        ? null
+        : family.trim();
+    _monospaceFontFamily = clean;
+    await _prefs?.setMonospaceFontFamily(clean);
+    _notify();
+  }
+
+  Future<void> setMonospaceFontSize(double size) async {
+    _monospaceFontSize = size.clamp(9.0, 20.0);
+    await _prefs?.setMonospaceFontSize(_monospaceFontSize);
+    _notify();
+  }
+
+  Future<void> setToolbarItemVisible(ToolbarItem item, bool visible) async {
+    final next = Set<ToolbarItem>.of(_hiddenToolbarItems);
+    if (visible) {
+      next.remove(item);
+    } else {
+      next.add(item);
+    }
+    _hiddenToolbarItems = next;
+    await _prefs?.setHiddenToolbarItems(next);
+    _notify();
+  }
+
+  Future<void> setDiffIgnoreWhitespace(bool value) async {
+    _diffIgnoreWhitespace = value;
+    await _prefs?.setDiffIgnoreWhitespace(value);
+    _notify();
+  }
+
+  Future<void> setDiffContextLines(int lines) async {
+    _diffContextLines = lines.clamp(0, 50);
+    await _prefs?.setDiffContextLines(_diffContextLines);
+    _notify();
+  }
+
+  Future<void> setDiffWordDiff(bool value) async {
+    _diffWordDiff = value;
+    await _prefs?.setDiffWordDiff(value);
+    _notify();
+  }
+
+  Future<void> setRenameDetection(bool value) async {
+    _renameDetection = value;
+    await _prefs?.setRenameDetection(value);
+    _notify();
+  }
+
+  Future<void> setUntrackedFilesMode(String mode) async {
+    _untrackedFilesMode = mode;
+    await _prefs?.setUntrackedFilesMode(mode);
+    _notify();
+    await refreshActive();
+  }
+
+  Future<void> setShowSubmoduleChanges(bool value) async {
+    _showSubmoduleChanges = value;
+    await _prefs?.setShowSubmoduleChanges(value);
+    _notify();
+  }
+
+  Future<void> setLogPageSize(int size) async {
+    _logPageSize = size.clamp(50, 2000);
+    await _prefs?.setLogPageSize(_logPageSize);
+    _notify();
+  }
+
+  Future<void> setGraphTopoOrder(bool value) async {
+    _graphTopoOrder = value;
+    await _prefs?.setGraphTopoOrder(value);
+    _notify();
+  }
+
+  Future<void> setShowRemoteBranchesInGraph(bool value) async {
+    _showRemoteBranchesInGraph = value;
+    await _prefs?.setShowRemoteBranchesInGraph(value);
+    _notify();
+  }
+
+  Future<void> setRelativeDates(bool value) async {
+    _relativeDates = value;
+    await _prefs?.setRelativeDates(value);
+    _notify();
+  }
+
+  Future<void> setSignOffDefault(bool value) async {
+    _signOffDefault = value;
+    await _prefs?.setSignOffDefault(value);
+    _notify();
+  }
+
+  Future<void> setSubjectLengthGuide(int length) async {
+    _subjectLengthGuide = length.clamp(40, 100);
+    await _prefs?.setSubjectLengthGuide(_subjectLengthGuide);
+    _notify();
+  }
+
+  Future<void> setShowCommitAndPush(bool value) async {
+    _showCommitAndPush = value;
+    await _prefs?.setShowCommitAndPush(value);
+    _notify();
+  }
+
+  Future<void> setShortcutBindings(
+    AppShortcutAction action,
+    List<KeyBinding> bindings, {
+    required bool isMacOs,
+  }) async {
+    _shortcuts = _shortcuts.withBindings(action, bindings, isMacOs: isMacOs);
+    await _prefs?.setShortcuts(_shortcuts);
+    _notify();
+  }
+
+  Future<void> resetShortcut(AppShortcutAction action) async {
+    _shortcuts = _shortcuts.reset(action);
+    await _prefs?.setShortcuts(_shortcuts);
+    _notify();
+  }
+
+  Future<void> resetAllShortcuts() async {
+    _shortcuts = const ShortcutMap();
+    await _prefs?.setShortcuts(_shortcuts);
+    _notify();
+  }
+
+  Future<void> resetSettingsToDefaults() async {
+    final recents = List<RecentRepository>.of(_recentRepositories);
+    await _prefs?.resetAll();
+    if (_prefs != null) {
+      for (final r in recents.reversed) {
+        await _prefs.addRecentRepository(r.path, r.name);
+      }
+      _loadPreferences(_prefs);
+    }
     _notify();
   }
 

@@ -47,6 +47,7 @@ import '../widgets/top_toolbar.dart';
 import '../widgets/welcome_view.dart';
 import '../widgets/window_title_bar.dart';
 import '../widgets/workspace_tab_bar.dart';
+import 'settings_window_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -628,9 +629,32 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _toastPhase(String feature) =>
-      DesktopUtils.showToast(context, feature);
+  Future<void> _openSettings({int initialPage = 0}) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final size = MediaQuery.sizeOf(ctx);
+        return Dialog(
+          insetPadding: const EdgeInsets.all(24),
+          clipBehavior: Clip.antiAlias,
+          child: SizedBox(
+            width: (size.width - 64).clamp(640.0, 980.0),
+            height: (size.height - 64).clamp(480.0, 760.0),
+            child: SettingsWindowScreen(
+              controller: controller,
+              windowService: _windowService,
+              isStandaloneWindow: false,
+              initialPage: initialPage,
+            ),
+          ),
+        );
+      },
+    );
+  }
 
+  void _showShortcuts() {
+    _openSettings(initialPage: SettingsWindowScreen.shortcutsPage);
+  }
   void _showAbout() {
     showDialog<void>(
       context: context,
@@ -653,52 +677,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _showShortcuts() {
-    final isMac =
-        _windowService.capabilities.platform == DesktopHostPlatform.macos;
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AppDialog(
-        title: 'Keyboard Shortcuts',
-        icon: Icons.keyboard_outlined,
-        width: 560,
-        height: 480,
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Close'),
-          ),
-        ],
-        child: Column(
-          children: [
-            for (final action in AppShortcutAction.values)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        action.label,
-                        style: const TextStyle(fontSize: 12.5),
-                      ),
-                    ),
-                    Text(
-                      controller.shortcuts.labelOf(action, isMacOs: isMac) ??
-                          '—',
-                      style: AppTheme.monoStyle(
-                        fontSize: 11.5,
-                        color: Theme.of(ctx).colorScheme.primary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
   AppMenuActions _menuActions() {
     final tab = controller.activeTab;
     return AppMenuActions(
@@ -708,7 +686,7 @@ class _HomeScreenState extends State<HomeScreen> {
       onInitRepository: _initRepository,
       onOpenReviewPatch: () => pickAndShowReviewPatch(context, controller),
       onCloseActiveTab: () => controller.closeTab(controller.activeIndex),
-      onSettings: () => _toastPhase('Full Settings window arrives in Phase 13.'),
+      onSettings: _openSettings,
       onQuit: () => _windowService.close(),
       onCopySelectedPaths: () {
         if (tab == null) return;
@@ -1057,10 +1035,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     bind(AppShortcutAction.searchActions, _openActionSearch);
     bind(AppShortcutAction.showShortcuts, _showShortcuts);
-    bind(
-      AppShortcutAction.settings,
-      () => _toastPhase('Full Settings window arrives in Phase 13.'),
-    );
+    bind(AppShortcutAction.settings, _openSettings);
     bind(AppShortcutAction.quit, () => _windowService.close());
     bind(AppShortcutAction.newTab, controller.openNewTab);
     bind(AppShortcutAction.openRepository, _openRepository);

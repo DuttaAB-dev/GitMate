@@ -1,0 +1,105 @@
+name: Build Linux AppImage
+
+on:
+  push:
+    branches: [main, master]
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Analyze & Test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Git
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: dart analyze lib test
+
+      - name: Run tests
+        run: flutter test --no-pub -r failures-only -j $(nproc)
+
+  build-appimage:
+    name: Build Linux AppImage (${{ matrix.arch }})
+    needs: test
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux Desktop & AppImage Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libgtk-3-dev \
+            squashfs-tools \
+            librsvg2-bin \
+            git
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Cache AppImage tooling
+        uses: actions/cache@v4
+        with:
+          path: .tooling
+          key: appimage-tooling-${{ matrix.arch }}-v1
+
+      - name: Build Linux Release & AppImage
+        run: ./scripts/build_appimage.sh
+
+      - name: Verify AppImage Extraction
+        run: |
+          APPIMAGE="$(ls dist/*.AppImage | head -n 1)"
+          test -x "${APPIMAGE}"
+          "${APPIMAGE}" --appimage-extract
+          test -x squashfs-root/AppRun
+          test -x squashfs-root/usr/bin/smart_git_client
+          rm -rf squashfs-root
+
+      - name: Upload AppImage Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smart-git-client-linux-${{ matrix.arch }}
+          path: |
+            dist/*.AppImage
+            dist/*.sha256
+
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.AppImage
+            dist/*.sha256

@@ -69,6 +69,25 @@ class WelcomeView extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 24),
+                if (ver == null) ...[
+                  const AppInlineMessage(
+                    'Git (2.30 or newer) was not found on your PATH.\n'
+                    '• Fedora: sudo dnf install git\n'
+                    '• Ubuntu / Debian: sudo apt install git\n'
+                    '• macOS: xcode-select --install  (or brew install git)\n'
+                    '• Windows: winget install --id Git.Git -e\n'
+                    'Or set a custom executable path in Settings → General.',
+                    kind: AppMessageKind.warning,
+                  ),
+                  const SizedBox(height: 12),
+                ] else if (!ver.isSupported) ...[
+                  AppInlineMessage(
+                    'Detected git ${ver.raw}, which is older than 2.30. '
+                    'Upgrade git for full switch/restore/sparse-checkout support.',
+                    kind: AppMessageKind.warning,
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 if (controller.restorableSession case final session?) ...[
                   _RestoreSessionCard(
                     session: session,

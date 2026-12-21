@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Smart Git Client
+Comment=Cross-platform Git desktop client
+Exec=smart_git_client %F
+Icon=smart-git-client
+Categories=Development;RevisionControl;
+Terminal=false
+StartupWMClass=com.smartvcs.smart_git_client
