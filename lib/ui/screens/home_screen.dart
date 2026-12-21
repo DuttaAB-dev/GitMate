@@ -5,8 +5,9 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import '../../models/git_models.dart';
 import '../../models/toolbar_models.dart';
 import '../../state/git_controller.dart';
-import '../../state/repo_tree.dart';
 import '../widgets/command_console_bar.dart';
+import '../widgets/directory_tree_pane.dart';
+import '../widgets/file_status_table.dart';
 import '../widgets/top_toolbar.dart';
 import '../widgets/welcome_view.dart';
 import '../widgets/window_title_bar.dart';
@@ -117,8 +118,6 @@ class _RepositoryWorkspace extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final files = tab.filteredFiles;
-    final tree = buildRepoTree(tab.name, tab.files);
 
     return Row(
       children: [
@@ -138,20 +137,16 @@ class _RepositoryWorkspace extends StatelessWidget {
                 ),
                 Expanded(
                   child: controller.leftPaneMode == LeftPaneMode.files
-                      ? _SimpleDirList(
-                          root: tree,
-                          selectedPath: tab.selectedDirPath,
-                          onSelect: (path) {
-                            tab.selectedDirPath = path;
-                            controller.refreshTab(tab);
-                          },
-                        )
+                      ? DirectoryTreePane(controller: controller, tab: tab)
                       : _SimpleRefsList(refs: tab.refs),
                 ),
               ],
             ),
           ),
-          VerticalDivider(width: 1, color: theme.dividerColor),
+          _PaneSplitter(
+            onDrag: (dx) =>
+                controller.setLeftPaneWidth(controller.leftPaneWidth + dx),
+          ),
         ],
         Expanded(
           child: Column(
@@ -175,54 +170,23 @@ class _RepositoryWorkspace extends StatelessWidget {
                   child: AppInlineMessage(tab.lastError!),
                 ),
               Expanded(
-                child: files.isEmpty
-                    ? Center(
-                        child: tab.isRefreshing
-                            ? const DelayedSpinner()
-                            : Text(
-                                'Working tree clean',
-                                style: TextStyle(
-                                  color: theme.colorScheme.onSurface.withValues(
-                                    alpha: 0.6,
-                                  ),
-                                ),
-                              ),
-                      )
-                    : ListView.builder(
-                        itemCount: files.length,
-                        itemBuilder: (context, i) {
-                          final f = files[i];
-                          return ListTile(
-                            dense: true,
-                            leading: StageCheckbox(
-                              value: f.stageState,
-                              onChanged: (_) =>
-                                  controller.toggleStageFile(tab, f),
-                              tooltip: f.statusTooltip,
-                            ),
-                            title: Text(
-                              f.path,
-                              style: AppTheme.monoStyle(fontSize: 12),
-                            ),
-                            trailing: Text(
-                              f.xyBadge,
-                              style: AppTheme.monoStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: f.displayKind.badgeColor(
-                                  theme.brightness,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+                child: FileStatusTable(
+                  controller: controller,
+                  tab: tab,
+                  onOpenHistory: (_) =>
+                      controller.setInspectorTab(InspectorTab.history),
+                  onOpenBlame: (_) =>
+                      controller.setInspectorTab(InspectorTab.blame),
+                ),
               ),
             ],
           ),
         ),
         if (controller.inspectorPaneVisible) ...[
-          VerticalDivider(width: 1, color: theme.dividerColor),
+          _PaneSplitter(
+            onDrag: (dx) =>
+                controller.setRightPaneWidth(controller.rightPaneWidth - dx),
+          ),
           SizedBox(
             width: controller.rightPaneWidth,
             child: Column(
@@ -260,47 +224,24 @@ class _RepositoryWorkspace extends StatelessWidget {
   }
 }
 
-class _SimpleDirList extends StatelessWidget {
-  const _SimpleDirList({
-    required this.root,
-    required this.selectedPath,
-    required this.onSelect,
-  });
+class _PaneSplitter extends StatelessWidget {
+  const _PaneSplitter({required this.onDrag});
 
-  final RepoTreeNode root;
-  final String selectedPath;
-  final ValueChanged<String> onSelect;
+  final ValueChanged<double> onDrag;
 
   @override
   Widget build(BuildContext context) {
-    final rows = <(RepoTreeNode, int)>[];
-    void walk(RepoTreeNode node, int depth) {
-      rows.add((node, depth));
-      for (final c in node.children) {
-        walk(c, depth + 1);
-      }
-    }
-
-    walk(root, 0);
-    return ListView.builder(
-      itemCount: rows.length,
-      itemBuilder: (context, i) {
-        final (node, depth) = rows[i];
-        return ListTile(
-          dense: true,
-          selected: node.relPath == selectedPath,
-          contentPadding: EdgeInsets.only(left: 10.0 + depth * 12, right: 8),
-          leading: const Icon(Icons.folder_outlined, size: 15),
-          title: Text(node.name, overflow: TextOverflow.ellipsis),
-          trailing: node.dirtyCount > 0
-              ? Text(
-                  '${node.dirtyCount}',
-                  style: const TextStyle(fontSize: 11),
-                )
-              : null,
-          onTap: () => onSelect(node.relPath),
-        );
-      },
+    final theme = Theme.of(context);
+    return MouseRegion(
+      cursor: SystemMouseCursors.resizeLeftRight,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragUpdate: (details) => onDrag(details.delta.dx),
+        child: Container(
+          width: 4,
+          color: theme.dividerColor.withValues(alpha: 0.6),
+        ),
+      ),
     );
   }
 }

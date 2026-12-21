@@ -10,6 +10,7 @@ import '../models/session_models.dart';
 import '../models/toolbar_models.dart';
 import '../services/git_runner.dart';
 import '../services/git_service.dart';
+import '../services/git_service_advanced.dart';
 import '../services/preferences_service.dart';
 
 enum LeftPaneMode { files, refs }
@@ -36,6 +37,7 @@ class RepoTabState {
     Set<String>? selectedPaths,
     this.focusedPath,
     this.isRefreshing = false,
+    this.isBusy = false,
     this.lastError,
   }) : selectedPaths = selectedPaths ?? {};
 
@@ -55,6 +57,7 @@ class RepoTabState {
   final Set<String> selectedPaths;
   String? focusedPath;
   bool isRefreshing;
+  bool isBusy;
   String? lastError;
 
   DateTime? lastIndexMtime;
@@ -363,7 +366,7 @@ class GitController extends ChangeNotifier {
   }
 
   Future<void> toggleStageFile(RepoTabState tab, GitFileStatus file) async {
-    try {
+    await runCommand(tab, () async {
       if (file.stageState == true) {
         await _gitService.unstage(
           tab.repoRoot,
@@ -373,30 +376,229 @@ class GitController extends ChangeNotifier {
       } else {
         await _gitService.stage(tab.repoRoot, [file.path]);
       }
-      await refreshTab(tab);
+    });
+  }
+
+  Future<void> runCommand(
+    RepoTabState tab,
+    Future<void> Function() action, {
+    bool refreshAfter = true,
+  }) async {
+    tab.isBusy = true;
+    tab.lastError = null;
+    _notify();
+    try {
+      await action();
+      if (refreshAfter) await refreshTab(tab);
     } catch (e) {
       tab.lastError = e.toString();
+    } finally {
+      tab.isBusy = false;
       _notify();
     }
+  }
+
+  Future<void> stageFiles(RepoTabState tab, List<String> paths) async {
+    if (paths.isEmpty) return;
+    await runCommand(tab, () => _gitService.stage(tab.repoRoot, paths));
+  }
+
+  Future<void> unstageFiles(RepoTabState tab, List<String> paths) async {
+    if (paths.isEmpty) return;
+    await runCommand(
+      tab,
+      () => _gitService.unstage(
+        tab.repoRoot,
+        paths,
+        isUnborn: tab.branchStatus.isInitial,
+      ),
+    );
   }
 
   Future<void> stageAll(RepoTabState tab) async {
-    try {
-      await _gitService.stageAll(tab.repoRoot);
-      await refreshTab(tab);
-    } catch (e) {
-      tab.lastError = e.toString();
-      _notify();
-    }
+    await runCommand(tab, () => _gitService.stageAll(tab.repoRoot));
   }
 
   Future<void> unstageAll(RepoTabState tab) async {
-    try {
-      await _gitService.unstageAll(tab.repoRoot);
-      await refreshTab(tab);
-    } catch (e) {
-      tab.lastError = e.toString();
-      _notify();
+    await runCommand(tab, () => _gitService.unstageAll(tab.repoRoot));
+  }
+
+  Future<void> discardFiles(
+    RepoTabState tab,
+    List<GitFileStatus> files,
+  ) async {
+    if (files.isEmpty) return;
+    final tracked = [
+      for (final f in files)
+        if (!f.isUntracked) f.path,
+    ];
+    final untracked = [
+      for (final f in files)
+        if (f.isUntracked) f.path,
+    ];
+    await runCommand(
+      tab,
+      () => _gitService.discard(
+        tab.repoRoot,
+        tracked,
+        untrackedPaths: untracked,
+      ),
+    );
+  }
+
+  Future<void> addToGitignore(
+    RepoTabState tab,
+    String pattern, {
+    bool localExclude = false,
+  }) async {
+    await runCommand(
+      tab,
+      () => _gitService.addToGitignore(
+        tab.repoRoot,
+        pattern,
+        localExclude: localExclude,
+      ),
+    );
+  }
+
+  Future<void> untrackFiles(RepoTabState tab, List<String> paths) async {
+    if (paths.isEmpty) return;
+    await runCommand(
+      tab,
+      () => _gitService.runner.run(
+        ['rm', '--cached', '--', ...paths],
+        workingDirectory: tab.repoRoot,
+      ),
+    );
+  }
+
+  Future<void> renameFile(
+    RepoTabState tab,
+    String oldPath,
+    String newPath,
+  ) async {
+    await runCommand(
+      tab,
+      () => _gitService.runner.run(
+        ['mv', '--', oldPath, newPath],
+        workingDirectory: tab.repoRoot,
+      ),
+    );
+  }
+
+  Future<void> deleteFiles(RepoTabState tab, List<String> paths) async {
+    if (paths.isEmpty) return;
+    await runCommand(tab, () async {
+      for (final rel in paths) {
+        final full = p.join(tab.repoRoot, rel);
+        final entity = File(full);
+        if (await entity.exists()) {
+          await entity.delete();
+        } else {
+          final dir = Directory(full);
+          if (await dir.exists()) await dir.delete(recursive: true);
+        }
+      }
+    });
+  }
+
+  void setFilter(RepoTabState tab, GitStatusFilter filter) {
+    final needsIgnoredReload =
+        filter == GitStatusFilter.ignored && !_showIgnoredFiles;
+    tab.filter = filter;
+    _saveSession();
+    _notify();
+    if (needsIgnoredReload) {
+      unawaited(refreshTab(tab));
+    }
+  }
+
+  void setSearchQuery(RepoTabState tab, String query) {
+    tab.searchQuery = query;
+    _notify();
+  }
+
+  void toggleSort(RepoTabState tab, FileSortColumn column) {
+    if (tab.sortColumn == column) {
+      tab.sortAscending = !tab.sortAscending;
+    } else {
+      tab.sortColumn = column;
+      tab.sortAscending = true;
+    }
+    _saveSession();
+    _notify();
+  }
+
+  void selectDirectory(RepoTabState tab, String relPath) {
+    tab.selectedDirPath = relPath;
+    _saveSession();
+    _notify();
+  }
+
+  void toggleIncludeSubdirectories(RepoTabState tab) {
+    tab.includeSubdirectories = !tab.includeSubdirectories;
+    _saveSession();
+    _notify();
+  }
+
+  void selectFile(
+    RepoTabState tab,
+    String path, {
+    bool toggle = false,
+    bool range = false,
+  }) {
+    if (range && tab.focusedPath != null) {
+      final list = tab.filteredFiles;
+      final a = list.indexWhere((f) => f.path == tab.focusedPath);
+      final b = list.indexWhere((f) => f.path == path);
+      if (a >= 0 && b >= 0) {
+        final start = a < b ? a : b;
+        final end = a < b ? b : a;
+        tab.selectedPaths.addAll([
+          for (var i = start; i <= end; i++) list[i].path,
+        ]);
+      } else {
+        tab.selectedPaths
+          ..clear()
+          ..add(path);
+      }
+    } else if (toggle) {
+      if (tab.selectedPaths.contains(path)) {
+        tab.selectedPaths.remove(path);
+      } else {
+        tab.selectedPaths.add(path);
+      }
+    } else {
+      tab.selectedPaths
+        ..clear()
+        ..add(path);
+    }
+    tab.focusedPath = path;
+    _notify();
+  }
+
+  void selectAllFiles(RepoTabState tab) {
+    tab.selectedPaths
+      ..clear()
+      ..addAll(tab.filteredFiles.map((f) => f.path));
+    _notify();
+  }
+
+  void clearSelection(RepoTabState tab) {
+    tab.selectedPaths.clear();
+    _notify();
+  }
+
+  Future<void> toggleStageSelection(RepoTabState tab) async {
+    final targets = tab.files
+        .where((f) => tab.selectedPaths.contains(f.path))
+        .toList();
+    if (targets.isEmpty) return;
+    final allStaged = targets.every((f) => f.stageState == true);
+    if (allStaged) {
+      await unstageFiles(tab, targets.map((f) => f.path).toList());
+    } else {
+      await stageFiles(tab, targets.map((f) => f.path).toList());
     }
   }
 
