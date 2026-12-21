@@ -1,8 +1,8 @@
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
-import '../../models/git_models.dart';
 import '../../models/toolbar_models.dart';
 import '../../state/git_controller.dart';
 import '../dialogs/stage_lines_dialog.dart';
@@ -10,6 +10,8 @@ import '../widgets/command_console_bar.dart';
 import '../widgets/directory_tree_pane.dart';
 import '../widgets/file_status_table.dart';
 import '../widgets/inspector_pane.dart';
+import '../widgets/log_graph_view.dart';
+import '../widgets/refs_sidebar_pane.dart';
 import '../widgets/top_toolbar.dart';
 import '../widgets/welcome_view.dart';
 import '../widgets/window_title_bar.dart';
@@ -52,6 +54,8 @@ class HomeScreen extends StatelessWidget {
         controller.refreshActive();
       case ToolbarItem.stageAll:
         if (tab != null) controller.stageAll(tab);
+      case ToolbarItem.graph:
+        if (tab != null) controller.toggleLogView(tab);
       default:
         DesktopUtils.showToast(
           context,
@@ -73,7 +77,13 @@ class HomeScreen extends StatelessWidget {
       listenable: controller,
       builder: (context, _) {
         final tab = controller.activeTab;
-        return Scaffold(
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.keyG, control: true): () {
+              if (tab != null) controller.toggleLogView(tab);
+            },
+          },
+          child: Scaffold(
           body: Column(
             children: [
               WindowTitleBar(
@@ -104,6 +114,7 @@ class HomeScreen extends StatelessWidget {
               ),
               CommandConsoleBar(controller: controller),
             ],
+          ),
           ),
         );
       },
@@ -138,7 +149,7 @@ class _RepositoryWorkspace extends StatelessWidget {
                 Expanded(
                   child: controller.leftPaneMode == LeftPaneMode.files
                       ? DirectoryTreePane(controller: controller, tab: tab)
-                      : _SimpleRefsList(refs: tab.refs),
+                      : RefsSidebarPane(controller: controller, tab: tab),
                 ),
               ],
             ),
@@ -149,62 +160,73 @@ class _RepositoryWorkspace extends StatelessWidget {
           ),
         ],
         Expanded(
-          child: Column(
-            children: [
-              if (tab.operationState.isInProgress)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  color: const Color(0xFFD29922).withValues(alpha: 0.16),
-                  child: Text(
-                    '${tab.operationState.label} in progress',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-              if (tab.lastError != null)
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: AppInlineMessage(tab.lastError!),
-                ),
-              Expanded(
-                child: FileStatusTable(
+          child: tab.showLogView
+              ? LogGraphView(
                   controller: controller,
                   tab: tab,
-                  onStageLines: (file) async {
-                    final diff = await controller.gitService.diffWorktree(
-                      tab.repoRoot,
-                      path: file.path,
-                    );
-                    if (context.mounted && diff.files.isNotEmpty) {
-                      await StageLinesDialog.show(
-                        context,
+                  initialCommitSha: tab.logJumpSha,
+                  onClose: () => controller.toggleLogView(tab),
+                )
+              : Column(
+                  children: [
+                    if (tab.operationState.isInProgress)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        color: const Color(0xFFD29922).withValues(alpha: 0.16),
+                        child: Text(
+                          '${tab.operationState.label} in progress',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    if (tab.lastError != null)
+                      Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: AppInlineMessage(tab.lastError!),
+                      ),
+                    Expanded(
+                      child: FileStatusTable(
                         controller: controller,
                         tab: tab,
-                        diffFile: diff.files.first,
-                        staged: false,
-                      );
-                    }
-                  },
-                  onOpenHistory: (_) =>
-                      controller.setInspectorTab(InspectorTab.history),
-                  onOpenBlame: (_) =>
-                      controller.setInspectorTab(InspectorTab.blame),
+                        onStageLines: (file) async {
+                          final diff = await controller.gitService.diffWorktree(
+                            tab.repoRoot,
+                            path: file.path,
+                          );
+                          if (context.mounted && diff.files.isNotEmpty) {
+                            await StageLinesDialog.show(
+                              context,
+                              controller: controller,
+                              tab: tab,
+                              diffFile: diff.files.first,
+                              staged: false,
+                            );
+                          }
+                        },
+                        onOpenHistory: (_) =>
+                            controller.setInspectorTab(InspectorTab.history),
+                        onOpenBlame: (_) =>
+                            controller.setInspectorTab(InspectorTab.blame),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
-          ),
         ),
-        if (controller.inspectorPaneVisible) ...[
+        if (controller.inspectorPaneVisible && !tab.showLogView) ...[
           _PaneSplitter(
             onDrag: (dx) =>
                 controller.setRightPaneWidth(controller.rightPaneWidth - dx),
           ),
           SizedBox(
             width: controller.rightPaneWidth,
-            child: InspectorPane(controller: controller, tab: tab),
+            child: InspectorPane(
+              controller: controller,
+              tab: tab,
+              onJumpToCommit: (sha) => controller.openLogAtCommit(tab, sha),
+            ),
           ),
         ],
       ],
@@ -230,39 +252,6 @@ class _PaneSplitter extends StatelessWidget {
           color: theme.dividerColor.withValues(alpha: 0.6),
         ),
       ),
-    );
-  }
-}
-
-class _SimpleRefsList extends StatelessWidget {
-  const _SimpleRefsList({required this.refs});
-
-  final List<GitRef> refs;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ListView.builder(
-      itemCount: refs.length,
-      itemBuilder: (context, i) {
-        final r = refs[i];
-        return ListTile(
-          dense: true,
-          leading: Icon(
-            r.kind == GitRefKind.tag
-                ? Icons.local_offer_outlined
-                : Icons.alt_route_outlined,
-            size: 14,
-            color: r.isHead ? theme.colorScheme.primary : null,
-          ),
-          title: Text(
-            r.shortName,
-            style: TextStyle(
-              fontWeight: r.isHead ? FontWeight.w600 : FontWeight.normal,
-            ),
-          ),
-        );
-      },
     );
   }
 }

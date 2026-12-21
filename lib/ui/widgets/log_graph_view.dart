@@ -1,0 +1,973 @@
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:smart_vcs_kit/smart_vcs_kit.dart';
+
+import '../../models/commit_graph.dart';
+import '../../models/git_models.dart';
+import '../../services/git_service_advanced.dart';
+import '../../state/git_controller.dart';
+
+/// Virtualised Log & Commit Graph view with 500-commit paging, filters,
+/// `CustomPainter` lane graph, ref chips, commit context menu, and a lower
+/// details pane (message, clickable parents, changed files, file diff).
+class LogGraphView extends StatefulWidget {
+  const LogGraphView({
+    super.key,
+    required this.controller,
+    required this.tab,
+    this.initialCommitSha,
+    this.onClose,
+  });
+
+  final GitController controller;
+  final RepoTabState tab;
+  final String? initialCommitSha;
+  final VoidCallback? onClose;
+
+  @override
+  State<LogGraphView> createState() => _LogGraphViewState();
+}
+
+class _LogGraphViewState extends State<LogGraphView> {
+  static const int _pageSize = 500;
+  static const double _rowHeight = 22.0;
+
+  final ScrollController _scrollCtrl = ScrollController();
+  final TextEditingController _searchCtrl = TextEditingController();
+  final TextEditingController _pathCtrl = TextEditingController();
+
+  List<GitCommit> _commits = [];
+  List<GraphRow> _rows = const [];
+  bool _loading = false;
+  bool _hasMore = true;
+  String? _error;
+
+  // Filters
+  String _branchScope = 'all'; // 'all', 'current', or branch shortName
+  bool _firstParent = false;
+  bool _noMerges = false;
+  String? _since;
+  String? _until;
+
+  // Selection & details
+  GitCommit? _selected;
+  GitCommit? _compareAnchor;
+  List<GitChangedFile> _changedFiles = const [];
+  String? _selectedFilePath;
+  List<DiffFile> _fileDiff = const [];
+  bool _detailsLoading = false;
+
+  static final DateFormat _dateFmt = DateFormat('yyyy-MM-dd HH:mm');
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl.addListener(_onScroll);
+    _load(reset: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant LogGraphView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tab != widget.tab) {
+      _load(reset: true);
+    } else if (widget.initialCommitSha != null &&
+        widget.initialCommitSha != oldWidget.initialCommitSha) {
+      _jumpToSha(widget.initialCommitSha!);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    _searchCtrl.dispose();
+    _pathCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_hasMore || _loading) return;
+    if (_scrollCtrl.position.pixels >=
+        _scrollCtrl.position.maxScrollExtent - 200) {
+      _load(reset: false);
+    }
+  }
+
+  Future<void> _load({required bool reset}) async {
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+      if (reset) {
+        _commits = [];
+        _rows = const [];
+        _hasMore = true;
+      }
+    });
+
+    final skip = reset ? 0 : _commits.length;
+    final query = _searchCtrl.text.trim();
+    final path = _pathCtrl.text.trim();
+    try {
+      final batch = await widget.controller.gitService.log(
+        widget.tab.repoRoot,
+        all: _branchScope == 'all',
+        refs: _branchScope == 'all' || _branchScope == 'current'
+            ? const []
+            : [_branchScope],
+        maxCount: _pageSize,
+        skip: skip,
+        path: path.isEmpty ? null : path,
+        grep: query.isEmpty ? null : query,
+        since: _since,
+        until: _until,
+        firstParent: _firstParent,
+        noMerges: _noMerges,
+        topoOrder: true,
+      );
+      if (!mounted) return;
+      final merged = reset ? batch : [..._commits, ...batch];
+      setState(() {
+        _commits = merged;
+        _rows = computeCommitGraph(merged);
+        _hasMore = batch.length >= _pageSize;
+        _loading = false;
+      });
+      if (reset && widget.initialCommitSha != null) {
+        _jumpToSha(widget.initialCommitSha!);
+      } else if (reset && merged.isNotEmpty && _selected == null) {
+        _selectCommit(merged.first);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  void _jumpToSha(String sha) {
+    final idx = _rows.indexWhere((r) => r.commit.sha.startsWith(sha));
+    if (idx < 0) return;
+    _selectCommit(_rows[idx].commit);
+    if (_scrollCtrl.hasClients) {
+      _scrollCtrl.animateTo(
+        (idx * _rowHeight).clamp(0, _scrollCtrl.position.maxScrollExtent),
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  Future<void> _selectCommit(GitCommit commit) async {
+    setState(() {
+      _selected = commit;
+      _changedFiles = const [];
+      _selectedFilePath = null;
+      _fileDiff = const [];
+      _detailsLoading = true;
+    });
+    try {
+      final files = await widget.controller.gitService.changedFiles(
+        widget.tab.repoRoot,
+        commit.sha,
+      );
+      if (mounted && _selected?.sha == commit.sha) {
+        setState(() {
+          _changedFiles = files;
+          _detailsLoading = false;
+        });
+        if (files.isNotEmpty) {
+          await _selectChangedFile(files.first);
+        }
+      }
+    } catch (_) {
+      if (mounted && _selected?.sha == commit.sha) {
+        setState(() => _detailsLoading = false);
+      }
+    }
+  }
+
+  Future<void> _selectChangedFile(GitChangedFile file) async {
+    final commit = _selected;
+    if (commit == null) return;
+    setState(() {
+      _selectedFilePath = file.path;
+      _fileDiff = const [];
+    });
+    try {
+      final diff = await widget.controller.gitService.diffCommit(
+        widget.tab.repoRoot,
+        commit.sha,
+        path: file.path,
+      );
+      if (mounted &&
+          _selected?.sha == commit.sha &&
+          _selectedFilePath == file.path) {
+        setState(() => _fileDiff = diff.files);
+      }
+    } catch (_) {}
+  }
+
+  Future<String?> _promptText(String title, String label) async {
+    final ctrl = TextEditingController();
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AppDialog(
+        title: title,
+        icon: Icons.commit_outlined,
+        width: 400,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('OK'),
+          ),
+        ],
+        child: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: AppTheme.monoStyle(fontSize: 12.5),
+          decoration: InputDecoration(labelText: label),
+          onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+        ),
+      ),
+    );
+    ctrl.dispose();
+    return (res == null || res.isEmpty) ? null : res;
+  }
+
+  Future<void> _showCommitMenu(Offset pos, GitCommit commit) async {
+    final selected = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(pos.dx, pos.dy, pos.dx, pos.dy),
+      items: [
+        const PopupMenuItem(
+          value: 'checkout',
+          child: Text('Checkout (detached HEAD)…'),
+        ),
+        const PopupMenuItem(
+          value: 'branch',
+          child: Text('Create branch here…'),
+        ),
+        const PopupMenuItem(value: 'tag', child: Text('Create tag here…')),
+        const PopupMenuDivider(),
+        const PopupMenuItem(value: 'cherry_pick', child: Text('Cherry-pick')),
+        const PopupMenuItem(value: 'revert', child: Text('Revert commit')),
+        const PopupMenuItem(
+          value: 'reset',
+          child: Text('Reset current branch to here…'),
+        ),
+        const PopupMenuDivider(),
+        const PopupMenuItem(
+          value: 'compare_wt',
+          child: Text('Compare with working tree'),
+        ),
+        PopupMenuItem(
+          value: 'compare_with',
+          child: Text(
+            _compareAnchor == null
+                ? 'Select for compare…'
+                : 'Compare with ${_compareAnchor!.shortSha}',
+          ),
+        ),
+        const PopupMenuDivider(),
+        const PopupMenuItem(value: 'copy_sha', child: Text('Copy SHA')),
+        const PopupMenuItem(value: 'copy_subject', child: Text('Copy Subject')),
+        const PopupMenuItem(value: 'patch', child: Text('Create patch…')),
+      ],
+    );
+    if (selected == null || !mounted) return;
+    await _handleCommitAction(selected, commit);
+  }
+
+  Future<void> _handleCommitAction(String action, GitCommit commit) async {
+    final tab = widget.tab;
+    final svc = widget.controller.gitService;
+    switch (action) {
+      case 'checkout':
+        final ok = await showAppConfirmDialog(
+          context,
+          title: 'Detach HEAD?',
+          message: 'Checkout ${commit.shortSha} in detached HEAD state?',
+          confirmLabel: 'Checkout',
+        );
+        if (ok) {
+          await widget.controller.runCommand(
+            tab,
+            () => svc.checkout(tab.repoRoot, commit.sha, detach: true),
+          );
+        }
+      case 'branch':
+        final name = await _promptText('Create branch', 'Branch name');
+        if (name != null) {
+          await widget.controller.runCommand(
+            tab,
+            () => svc.createBranch(
+              tab.repoRoot,
+              name,
+              startPoint: commit.sha,
+              checkout: true,
+            ),
+          );
+          await _load(reset: true);
+        }
+      case 'tag':
+        final name = await _promptText('Create tag', 'Tag name');
+        if (name != null) {
+          await widget.controller.runCommand(
+            tab,
+            () => svc.createTag(tab.repoRoot, name, sha: commit.sha),
+          );
+          await _load(reset: true);
+        }
+      case 'cherry_pick':
+        await widget.controller.runCommand(
+          tab,
+          () => svc.cherryPick(tab.repoRoot, [commit.sha]),
+        );
+        await _load(reset: true);
+      case 'revert':
+        await widget.controller.runCommand(
+          tab,
+          () => svc.revert(tab.repoRoot, [commit.sha]),
+        );
+        await _load(reset: true);
+      case 'reset':
+        await _promptReset(commit);
+      case 'compare_wt':
+        final diff = await svc.diffRange(tab.repoRoot, commit.sha, '');
+        if (!mounted) return;
+        await _showDiffDialog(
+          'Compare ${commit.shortSha} ↔ Working Tree',
+          diff.files,
+        );
+      case 'compare_with':
+        if (_compareAnchor == null) {
+          setState(() => _compareAnchor = commit);
+          DesktopUtils.showToast(
+            context,
+            'Selected ${commit.shortSha}. Right-click another commit to compare.',
+          );
+        } else {
+          final a = _compareAnchor!;
+          setState(() => _compareAnchor = null);
+          final diff = await svc.diffRange(tab.repoRoot, a.sha, commit.sha);
+          if (!mounted) return;
+          await _showDiffDialog(
+            'Compare ${a.shortSha}..${commit.shortSha}',
+            diff.files,
+          );
+        }
+      case 'copy_sha':
+        await Clipboard.setData(ClipboardData(text: commit.sha));
+      case 'copy_subject':
+        await Clipboard.setData(ClipboardData(text: commit.subject));
+      case 'patch':
+        final outDir = await getDirectoryPath(
+          confirmButtonText: 'Save Patch Here',
+        );
+        if (outDir != null) {
+          await svc.formatPatch(tab.repoRoot, '-1 ${commit.sha}', outDir);
+          if (mounted) {
+            DesktopUtils.showToast(context, 'Patch written to $outDir');
+          }
+        }
+    }
+  }
+
+  Future<void> _promptReset(GitCommit commit) async {
+    ResetMode mode = ResetMode.mixed;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AppDialog(
+          title: 'Reset to ${commit.shortSha}',
+          icon: Icons.restart_alt,
+          width: 440,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            if (mode == ResetMode.hard)
+              AppDestructiveButton(
+                label: 'Hard Reset',
+                onPressed: () => Navigator.of(ctx).pop(true),
+              )
+            else
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text('Reset (${mode.name})'),
+              ),
+          ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(commit.subject, style: const TextStyle(fontSize: 12.5)),
+              const SizedBox(height: 10),
+              RadioGroup<ResetMode>(
+                groupValue: mode,
+                onChanged: (v) {
+                  if (v != null) setDlgState(() => mode = v);
+                },
+                child: Column(
+                  children: [
+                    for (final m in const [
+                      ResetMode.soft,
+                      ResetMode.mixed,
+                      ResetMode.hard,
+                    ])
+                      RadioListTile<ResetMode>(
+                        dense: true,
+                        value: m,
+                        title: Text(m.name.toUpperCase()),
+                        subtitle: Text(switch (m) {
+                          ResetMode.soft => 'Keep staged and unstaged changes',
+                          ResetMode.mixed =>
+                            'Keep working tree changes (unstaged)',
+                          ResetMode.hard => 'Discard all uncommitted changes!',
+                          ResetMode.keep => 'Keep local changes safely',
+                        }),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirmed == true) {
+      await widget.controller.runCommand(
+        widget.tab,
+        () => widget.controller.gitService.reset(
+          widget.tab.repoRoot,
+          commit.sha,
+          mode: mode,
+        ),
+      );
+      await _load(reset: true);
+    }
+  }
+
+  Future<void> _showDiffDialog(String title, List<DiffFile> files) {
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AppDialog(
+        title: title,
+        icon: Icons.compare_arrows,
+        width: 860,
+        height: 560,
+        scrollable: false,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+        child: SvnDiffViewer(
+          diffFiles: files,
+          viewMode: DiffViewMode.sideBySide,
+          emptyMessage: 'No differences.',
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = graphLanePalette(theme);
+    final maxLanes = _rows.fold<int>(
+      1,
+      (m, r) => r.laneCount > m ? r.laneCount : m,
+    );
+    final graphWidth = (maxLanes.clamp(1, 16) * 14.0) + 12.0;
+
+    return Column(
+      children: [
+        _buildFilterBar(theme),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: AppInlineMessage(_error!),
+          ),
+        _buildHeader(theme, graphWidth),
+        Expanded(
+          flex: 3,
+          child: _rows.isEmpty && _loading
+              ? const Center(child: DelayedSpinner())
+              : ListView.builder(
+                  controller: _scrollCtrl,
+                  itemCount: _rows.length,
+                  itemExtent: _rowHeight,
+                  itemBuilder: (context, i) => _buildRow(
+                    theme,
+                    palette,
+                    _rows[i],
+                    graphWidth,
+                  ),
+                ),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          flex: 2,
+          child: _buildDetailsPane(theme),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFilterBar(ThemeData theme) {
+    final localBranches = widget.tab.refs
+        .where((r) => r.kind == GitRefKind.localBranch)
+        .map((r) => r.shortName)
+        .toList();
+
+    return Container(
+      height: 36,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        border: Border(bottom: BorderSide(color: theme.dividerColor)),
+      ),
+      child: Row(
+        children: [
+          AppDropdown<String>(
+            value: _branchScope,
+            dense: true,
+            items: [
+              const AppDropdownItem('all', 'All branches'),
+              const AppDropdownItem('current', 'Current branch'),
+              for (final b in localBranches) AppDropdownItem(b, b),
+            ],
+            onChanged: (v) {
+              setState(() => _branchScope = v);
+              _load(reset: true);
+            },
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 190,
+            height: 26,
+            child: TextField(
+              controller: _searchCtrl,
+              style: const TextStyle(fontSize: 12),
+              decoration: const InputDecoration(
+                hintText: 'Search message…',
+                prefixIcon: Icon(Icons.search, size: 14),
+                contentPadding: EdgeInsets.symmetric(horizontal: 8),
+                isDense: true,
+              ),
+              onSubmitted: (_) => _load(reset: true),
+            ),
+          ),
+          const SizedBox(width: 6),
+          SizedBox(
+            width: 140,
+            height: 26,
+            child: TextField(
+              controller: _pathCtrl,
+              style: const TextStyle(fontSize: 12),
+              decoration: const InputDecoration(
+                hintText: 'Path filter…',
+                contentPadding: EdgeInsets.symmetric(horizontal: 8),
+                isDense: true,
+              ),
+              onSubmitted: (_) => _load(reset: true),
+            ),
+          ),
+          const SizedBox(width: 6),
+          FilterChip(
+            label: const Text('First parent', style: TextStyle(fontSize: 11)),
+            selected: _firstParent,
+            visualDensity: VisualDensity.compact,
+            onSelected: (v) {
+              setState(() => _firstParent = v);
+              _load(reset: true);
+            },
+          ),
+          const SizedBox(width: 4),
+          FilterChip(
+            label: const Text('No merges', style: TextStyle(fontSize: 11)),
+            selected: _noMerges,
+            visualDensity: VisualDensity.compact,
+            onSelected: (v) {
+              setState(() => _noMerges = v);
+              _load(reset: true);
+            },
+          ),
+          const Spacer(),
+          IconButton(
+            tooltip: 'Refresh log',
+            icon: const Icon(Icons.refresh, size: 16),
+            onPressed: () => _load(reset: true),
+          ),
+          if (widget.onClose != null)
+            IconButton(
+              tooltip: 'Back to files',
+              icon: const Icon(Icons.close, size: 16),
+              onPressed: widget.onClose,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeader(ThemeData theme, double graphWidth) {
+    return Container(
+      height: 26,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        border: Border(bottom: BorderSide(color: theme.dividerColor)),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: graphWidth,
+            child: const Text(
+              'Graph',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+            ),
+          ),
+          const Expanded(
+            child: Text(
+              'Subject',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(
+            width: 140,
+            child: Text(
+              'Author',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(
+            width: 120,
+            child: Text(
+              'Date',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(
+            width: 68,
+            child: Text(
+              'SHA',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRow(
+    ThemeData theme,
+    List<Color> palette,
+    GraphRow row,
+    double graphWidth,
+  ) {
+    final c = row.commit;
+    final selected = _selected?.sha == c.sha;
+    final primary = theme.colorScheme.primary;
+    final dateStr = c.commitTime == null ? '' : _dateFmt.format(c.commitTime!);
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _selectCommit(c),
+      onSecondaryTapDown: (d) => _showCommitMenu(d.globalPosition, c),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        color: selected ? primary.withValues(alpha: 0.16) : Colors.transparent,
+        child: Row(
+          children: [
+            SizedBox(
+              width: graphWidth,
+              height: _rowHeight,
+              child: CustomPaint(
+                painter: _CommitGraphPainter(row: row, palette: palette),
+              ),
+            ),
+            Expanded(
+              child: Row(
+                children: [
+                  for (final refLabel in c.refs.take(4))
+                    _buildRefChip(theme, refLabel),
+                  Expanded(
+                    child: Text(
+                      c.subject,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.normal,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              width: 140,
+              child: Text(
+                c.authorName,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.75),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 120,
+              child: Text(
+                dateStr,
+                style: AppTheme.monoStyle(
+                  fontSize: 10.5,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 68,
+              child: Text(
+                c.shortSha,
+                style: AppTheme.monoStyle(
+                  fontSize: 11,
+                  color: primary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRefChip(ThemeData theme, String label) {
+    final isTag = label.startsWith('tag: ');
+    final isHead = label.startsWith('HEAD -> ') || label == 'HEAD';
+    final isRemote = label.contains('/') && !isTag;
+    final clean = label
+        .replaceFirst('tag: ', '')
+        .replaceFirst('HEAD -> ', '');
+
+    final Color bg;
+    final Color fg;
+    if (isTag) {
+      bg = const Color(0xFFD29922).withValues(alpha: 0.2);
+      fg = const Color(0xFFD29922);
+    } else if (isRemote) {
+      bg = const Color(0xFF9E9E9E).withValues(alpha: 0.18);
+      fg = theme.colorScheme.onSurface.withValues(alpha: 0.75);
+    } else {
+      bg = theme.colorScheme.primary.withValues(alpha: 0.18);
+      fg = theme.colorScheme.primary;
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(right: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        clean,
+        style: AppTheme.monoStyle(
+          fontSize: 10,
+          color: fg,
+          fontWeight: isHead ? FontWeight.w700 : FontWeight.w500,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDetailsPane(ThemeData theme) {
+    final c = _selected;
+    if (c == null) {
+      return const Center(
+        child: Text(
+          'Select a commit to inspect details.',
+          style: TextStyle(fontSize: 12),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        SizedBox(
+          width: 300,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableText(
+                      c.subject,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (c.body.trim().isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        c.body.trim(),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                    ],
+                    if (c.parents.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          const Text(
+                            'Parents:',
+                            style: TextStyle(fontSize: 11),
+                          ),
+                          for (final pSha in c.parents)
+                            InkWell(
+                              onTap: () => _jumpToSha(pSha),
+                              child: Text(
+                                pSha.length >= 7 ? pSha.substring(0, 7) : pSha,
+                                style: AppTheme.monoStyle(
+                                  fontSize: 11,
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: _detailsLoading
+                    ? const Center(child: DelayedSpinner())
+                    : ListView.builder(
+                        itemCount: _changedFiles.length,
+                        itemExtent: 24,
+                        itemBuilder: (context, i) {
+                          final f = _changedFiles[i];
+                          final active = _selectedFilePath == f.path;
+                          return ListTile(
+                            dense: true,
+                            selected: active,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                            ),
+                            title: Text(
+                              f.path,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTheme.monoStyle(fontSize: 11),
+                            ),
+                            leading: Text(
+                              f.status,
+                              style: AppTheme.monoStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            onTap: () => _selectChangedFile(f),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+        const VerticalDivider(width: 1),
+        Expanded(
+          child: SvnDiffViewer(
+            diffFiles: _fileDiff,
+            viewMode: DiffViewMode.unified,
+            emptyMessage: 'Select a changed file to view its diff.',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CommitGraphPainter extends CustomPainter {
+  _CommitGraphPainter({required this.row, required this.palette});
+
+  final GraphRow row;
+  final List<Color> palette;
+
+  double _laneX(int col) => 8.0 + col * 14.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final midY = size.height / 2;
+
+    for (final edge in row.edges) {
+      final paint = Paint()
+        ..color = palette[edge.colorIndex % palette.length]
+        ..strokeWidth = 1.6
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round;
+
+      final x1 = _laneX(edge.fromCol);
+      final x2 = _laneX(edge.toCol);
+
+      switch (edge.kind) {
+        case GraphEdgeKind.pass:
+          canvas.drawLine(Offset(x1, 0), Offset(x1, size.height), paint);
+        case GraphEdgeKind.mergeIn:
+          if (edge.fromCol == edge.toCol) {
+            canvas.drawLine(Offset(x1, 0), Offset(x2, midY), paint);
+          } else {
+            final path = Path()
+              ..moveTo(x1, 0)
+              ..cubicTo(x1, midY * 0.6, x2, midY * 0.4, x2, midY);
+            canvas.drawPath(path, paint);
+          }
+        case GraphEdgeKind.parent:
+          canvas.drawLine(Offset(x1, midY), Offset(x1, size.height), paint);
+        case GraphEdgeKind.branchOut:
+          if (edge.fromCol == edge.toCol) {
+            canvas.drawLine(Offset(x1, midY), Offset(x2, size.height), paint);
+          } else {
+            final path = Path()
+              ..moveTo(x1, midY)
+              ..cubicTo(
+                x1,
+                midY + (size.height - midY) * 0.5,
+                x2,
+                midY + (size.height - midY) * 0.3,
+                x2,
+                size.height,
+              );
+            canvas.drawPath(path, paint);
+          }
+      }
+    }
+
+    final nodeColor = palette[row.colorIndex % palette.length];
+    final center = Offset(_laneX(row.column), midY);
+    canvas.drawCircle(center, 3.6, Paint()..color = nodeColor);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CommitGraphPainter oldDelegate) =>
+      oldDelegate.row != row || oldDelegate.palette != palette;
+}

@@ -38,6 +38,8 @@ class RepoTabState {
     this.focusedPath,
     this.isRefreshing = false,
     this.isBusy = false,
+    this.showLogView = false,
+    this.logJumpSha,
     this.lastError,
   }) : selectedPaths = selectedPaths ?? {};
 
@@ -58,6 +60,8 @@ class RepoTabState {
   String? focusedPath;
   bool isRefreshing;
   bool isBusy;
+  bool showLogView;
+  String? logJumpSha;
   String? lastError;
 
   DateTime? lastIndexMtime;
@@ -500,6 +504,17 @@ class GitController extends ChangeNotifier {
         }
       }
     });
+  }
+
+  void toggleLogView(RepoTabState tab) {
+    tab.showLogView = !tab.showLogView;
+    _notify();
+  }
+
+  void openLogAtCommit(RepoTabState tab, String sha) {
+    tab.showLogView = true;
+    tab.logJumpSha = sha;
+    _notify();
   }
 
   void setFilter(RepoTabState tab, GitStatusFilter filter) {

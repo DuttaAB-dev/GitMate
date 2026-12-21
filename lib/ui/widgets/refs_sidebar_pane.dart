@@ -1,0 +1,456 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:smart_vcs_kit/smart_vcs_kit.dart';
+
+import '../../models/git_models.dart';
+import '../../services/git_service_advanced.dart';
+import '../../state/git_controller.dart';
+
+/// Left sidebar Refs view showing Local branches, Remotes, Tags, Stashes,
+/// Worktrees, and Submodules with context menus and double-click checkout.
+class RefsSidebarPane extends StatefulWidget {
+  const RefsSidebarPane({
+    super.key,
+    required this.controller,
+    required this.tab,
+  });
+
+  final GitController controller;
+  final RepoTabState tab;
+
+  @override
+  State<RefsSidebarPane> createState() => _RefsSidebarPaneState();
+}
+
+class _RefsSidebarPaneState extends State<RefsSidebarPane> {
+  final Set<String> _collapsedSections = {};
+  List<GitStash> _stashes = const [];
+  List<GitWorktree> _worktrees = const [];
+  List<GitSubmodule> _submodules = const [];
+  String? _loadedRepo;
+  int _loadedRefCount = -1;
+
+  Future<void> _loadExtras() async {
+    final tab = widget.tab;
+    if (_loadedRepo == tab.repoRoot && _loadedRefCount == tab.refs.length) {
+      return;
+    }
+    _loadedRepo = tab.repoRoot;
+    _loadedRefCount = tab.refs.length;
+    try {
+      final stashes = await widget.controller.gitService.stashList(tab.repoRoot);
+      final worktrees =
+          await widget.controller.gitService.worktreeList(tab.repoRoot);
+      final submodules =
+          await widget.controller.gitService.submoduleStatus(tab.repoRoot);
+      if (mounted && _loadedRepo == tab.repoRoot) {
+        setState(() {
+          _stashes = stashes;
+          _worktrees = worktrees;
+          _submodules = submodules;
+        });
+      }
+    } catch (_) {}
+  }
+
+  void _toggleSection(String key) {
+    setState(() {
+      if (_collapsedSections.contains(key)) {
+        _collapsedSections.remove(key);
+      } else {
+        _collapsedSections.add(key);
+      }
+    });
+  }
+
+  Future<String?> _promptText(
+    String title, {
+    String label = 'Name',
+    String initial = '',
+  }) async {
+    final ctrl = TextEditingController(text: initial);
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AppDialog(
+        title: title,
+        icon: Icons.alt_route_outlined,
+        width: 400,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('OK'),
+          ),
+        ],
+        child: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: AppTheme.monoStyle(fontSize: 12.5),
+          decoration: InputDecoration(labelText: label),
+          onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+        ),
+      ),
+    );
+    ctrl.dispose();
+    return (res == null || res.isEmpty) ? null : res;
+  }
+
+  Future<void> _handleBranchAction(String action, GitRef ref) async {
+    final tab = widget.tab;
+    final svc = widget.controller.gitService;
+    switch (action) {
+      case 'checkout':
+        await widget.controller.runCommand(tab, () async {
+          if (ref.kind == GitRefKind.remoteBranch) {
+            final local = ref.shortName.contains('/')
+                ? ref.shortName.split('/').skip(1).join('/')
+                : ref.shortName;
+            await svc.checkout(
+              tab.repoRoot,
+              ref.shortName,
+              createBranchFromRemote: local,
+            );
+          } else {
+            await svc.checkout(tab.repoRoot, ref.shortName);
+          }
+        });
+      case 'merge':
+        await widget.controller.runCommand(
+          tab,
+          () => svc.merge(tab.repoRoot, ref.shortName),
+        );
+      case 'rebase':
+        await widget.controller.runCommand(
+          tab,
+          () => svc.rebase(tab.repoRoot, ref.shortName),
+        );
+      case 'rename':
+        final newName = await _promptText(
+          'Rename branch',
+          label: 'New branch name',
+          initial: ref.shortName,
+        );
+        if (newName != null && newName != ref.shortName) {
+          await widget.controller.runCommand(
+            tab,
+            () => svc.renameBranch(tab.repoRoot, ref.shortName, newName),
+          );
+        }
+      case 'delete':
+        final ok = await showAppConfirmDialog(
+          context,
+          title: 'Delete branch?',
+          message: 'Delete branch "${ref.shortName}"?',
+          confirmLabel: 'Delete',
+          destructive: true,
+        );
+        if (ok) {
+          await widget.controller.runCommand(
+            tab,
+            () => svc.deleteBranch(tab.repoRoot, ref.shortName),
+          );
+        }
+      case 'upstream':
+        final upstream = await _promptText(
+          'Set upstream',
+          label: 'Upstream (e.g. origin/main)',
+          initial: ref.upstream ?? 'origin/${ref.shortName}',
+        );
+        if (upstream != null) {
+          await widget.controller.runCommand(
+            tab,
+            () => svc.setUpstream(tab.repoRoot, ref.shortName, upstream),
+          );
+        }
+      case 'push':
+        await widget.controller.runCommand(
+          tab,
+          () => svc.push(tab.repoRoot, refspec: ref.shortName),
+        );
+      case 'pull':
+        await widget.controller.runCommand(
+          tab,
+          () => svc.pull(tab.repoRoot),
+        );
+      case 'compare':
+        final diff = await svc.diffRange(tab.repoRoot, 'HEAD', ref.shortName);
+        if (!mounted) return;
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AppDialog(
+            title: 'Compare HEAD..${ref.shortName}',
+            icon: Icons.compare_arrows,
+            width: 820,
+            height: 540,
+            scrollable: false,
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Close'),
+              ),
+            ],
+            child: SvnDiffViewer(
+              diffFiles: diff.files,
+              viewMode: DiffViewMode.unified,
+              emptyMessage: 'No differences.',
+            ),
+          ),
+        );
+    }
+  }
+
+  Future<void> _showBranchMenu(Offset pos, GitRef ref) async {
+    final isLocal = ref.kind == GitRefKind.localBranch;
+    final selected = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(pos.dx, pos.dy, pos.dx, pos.dy),
+      items: [
+        if (!ref.isHead)
+          const PopupMenuItem(value: 'checkout', child: Text('Checkout')),
+        if (!ref.isHead) ...[
+          const PopupMenuItem(
+            value: 'merge',
+            child: Text('Merge into current'),
+          ),
+          const PopupMenuItem(
+            value: 'rebase',
+            child: Text('Rebase current onto'),
+          ),
+        ],
+        const PopupMenuItem(
+          value: 'compare',
+          child: Text('Compare with current'),
+        ),
+        if (isLocal) ...[
+          const PopupMenuDivider(),
+          const PopupMenuItem(value: 'rename', child: Text('Rename…')),
+          const PopupMenuItem(value: 'upstream', child: Text('Set upstream…')),
+          const PopupMenuItem(value: 'push', child: Text('Push')),
+          const PopupMenuItem(value: 'pull', child: Text('Pull')),
+          if (!ref.isHead)
+            const PopupMenuItem(value: 'delete', child: Text('Delete…')),
+        ],
+      ],
+    );
+    if (selected != null) await _handleBranchAction(selected, ref);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadExtras());
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    final refs = widget.tab.refs;
+
+    final locals = refs.where((r) => r.kind == GitRefKind.localBranch).toList();
+    final remotes =
+        refs.where((r) => r.kind == GitRefKind.remoteBranch).toList();
+    final tags = refs.where((r) => r.kind == GitRefKind.tag).toList();
+
+    final remotesByName = <String, List<GitRef>>{};
+    for (final r in remotes) {
+      final idx = r.shortName.indexOf('/');
+      final remoteName = idx > 0 ? r.shortName.substring(0, idx) : 'remote';
+      remotesByName.putIfAbsent(remoteName, () => []).add(r);
+    }
+
+    return ListView(
+      children: [
+        _sectionHeader(theme, 'branches', 'Local Branches', locals.length),
+        if (!_collapsedSections.contains('branches'))
+          for (final r in locals)
+            _buildRefRow(
+              theme,
+              r,
+              icon: Icons.alt_route_outlined,
+              iconColor: r.isHead ? primary : null,
+              showDot: r.isHead,
+              badge: (r.ahead > 0 || r.behind > 0)
+                  ? '${r.ahead > 0 ? '↑${r.ahead}' : ''}'
+                      '${r.ahead > 0 && r.behind > 0 ? ' ' : ''}'
+                      '${r.behind > 0 ? '↓${r.behind}' : ''}'
+                  : null,
+            ),
+        _sectionHeader(theme, 'remotes', 'Remotes', remotes.length),
+        if (!_collapsedSections.contains('remotes'))
+          for (final entry in remotesByName.entries) ...[
+            Padding(
+              padding: const EdgeInsets.only(left: 16, top: 4, bottom: 2),
+              child: Text(
+                entry.key,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                ),
+              ),
+            ),
+            for (final r in entry.value)
+              _buildRefRow(
+                theme,
+                r,
+                indent: 22,
+                icon: Icons.cloud_outlined,
+              ),
+          ],
+        _sectionHeader(theme, 'tags', 'Tags', tags.length),
+        if (!_collapsedSections.contains('tags'))
+          for (final r in tags)
+            _buildRefRow(
+              theme,
+              r,
+              icon: Icons.local_offer_outlined,
+              iconColor: const Color(0xFFD29922),
+            ),
+        _sectionHeader(theme, 'stashes', 'Stashes', _stashes.length),
+        if (!_collapsedSections.contains('stashes'))
+          for (final s in _stashes)
+            ListTile(
+              dense: true,
+              visualDensity: const VisualDensity(vertical: -4),
+              leading: const Icon(Icons.inventory_2_outlined, size: 13),
+              title: Text(
+                s.message,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              subtitle: Text(
+                'stash@{${s.index}}',
+                style: AppTheme.monoStyle(fontSize: 10.5),
+              ),
+            ),
+        _sectionHeader(theme, 'worktrees', 'Worktrees', _worktrees.length),
+        if (!_collapsedSections.contains('worktrees'))
+          for (final w in _worktrees)
+            ListTile(
+              dense: true,
+              visualDensity: const VisualDensity(vertical: -4),
+              leading: const Icon(Icons.work_outline, size: 13),
+              title: Text(
+                w.branch ?? w.path,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11.5),
+              ),
+            ),
+        _sectionHeader(theme, 'submodules', 'Submodules', _submodules.length),
+        if (!_collapsedSections.contains('submodules'))
+          for (final sm in _submodules)
+            ListTile(
+              dense: true,
+              visualDensity: const VisualDensity(vertical: -4),
+              leading: const Icon(Icons.extension_outlined, size: 13),
+              title: Text(
+                sm.path,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11.5),
+              ),
+            ),
+      ],
+    );
+  }
+
+  Widget _sectionHeader(
+    ThemeData theme,
+    String key,
+    String title,
+    int count,
+  ) {
+    final collapsed = _collapsedSections.contains(key);
+    return InkWell(
+      onTap: () => _toggleSection(key),
+      child: Container(
+        height: 26,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        child: Row(
+          children: [
+            Icon(
+              collapsed ? Icons.chevron_right : Icons.expand_more,
+              size: 14,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              title,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              '$count',
+              style: TextStyle(
+                fontSize: 10.5,
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRefRow(
+    ThemeData theme,
+    GitRef ref, {
+    required IconData icon,
+    Color? iconColor,
+    double indent = 12,
+    bool showDot = false,
+    String? badge,
+  }) {
+    final primary = theme.colorScheme.primary;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onDoubleTap: ref.isHead ? null : () => _handleBranchAction('checkout', ref),
+      onSecondaryTapDown: (d) => _showBranchMenu(d.globalPosition, ref),
+      child: HoverSurface(
+        child: SizedBox(
+          height: 25,
+          child: Padding(
+            padding: EdgeInsets.only(left: indent, right: 8),
+            child: Row(
+              children: [
+                if (showDot)
+                  Container(
+                    width: 6,
+                    height: 6,
+                    margin: const EdgeInsets.only(right: 5),
+                    decoration: BoxDecoration(
+                      color: primary,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                Icon(icon, size: 13, color: iconColor),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    ref.shortName,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.monoStyle(
+                      fontSize: 11.5,
+                      fontWeight:
+                          ref.isHead ? FontWeight.w700 : FontWeight.normal,
+                      color: ref.isHead ? primary : null,
+                    ),
+                  ),
+                ),
+                if (badge != null)
+                  Text(
+                    badge,
+                    style: AppTheme.monoStyle(
+                      fontSize: 10.5,
+                      color: primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

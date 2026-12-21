@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../../state/git_controller.dart';
+import 'branch_chip.dart';
 
 class WindowTitleBar extends StatelessWidget {
   const WindowTitleBar({
@@ -17,7 +18,6 @@ class WindowTitleBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tab = controller.activeTab;
-    final branch = tab?.branchStatus;
 
     return Container(
       height: 40,
@@ -34,28 +34,9 @@ class WindowTitleBar extends StatelessWidget {
             'Smart Git Client',
             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
           ),
-          if (branch != null) ...[
+          if (tab != null) ...[
             const SizedBox(width: 14),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primary.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(AppRadii.control),
-                border: Border.all(
-                  color: theme.colorScheme.primary.withValues(alpha: 0.35),
-                ),
-              ),
-              child: Text(
-                '⎇ ${branch.displayBranch}'
-                '${branch.ahead > 0 ? ' ↑${branch.ahead}' : ''}'
-                '${branch.behind > 0 ? ' ↓${branch.behind}' : ''}',
-                style: AppTheme.monoStyle(
-                  fontSize: 11.5,
-                  color: theme.colorScheme.primary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
+            BranchChip(controller: controller, tab: tab),
           ],
           const Spacer(),
           IconButton(
