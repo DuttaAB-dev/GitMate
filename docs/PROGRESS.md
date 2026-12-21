@@ -4,8 +4,8 @@
 |---|---|---|---|
 | 0 | Bootstrap both projects | done | Created `Smart-VCS-Kit` and `Smart-Git-Client`, copied configs & customized linux/macos/windows runners, `dart analyze lib` clean in both. Note: `cmake` not installed so `flutter build linux --debug` skipped. |
 | 1 | Shared kit, part 1 (theme, accent, primitives) | done | Added `AppAccent` (`svnBlue`, `gitGreen`), `AppAccentTheme`, `CheckMarkStyle`, `StageCheckbox`, ported theme/widgets/utils, `dart analyze lib test` clean. Note: `flutter test` blocked by missing `gtk+-3.0`/`x11`/`xi` dev packages required by `cnativeapi` (transitive dep of `window_manager`). |
-| 2 | Shared kit, part 2 (diff, editor, conflict, window, process) | in progress | |
-| 3 | Git runner, errors and environment | todo | |
+| 2 | Shared kit, part 2 (diff, editor, conflict, window, process) | done | Added `DiffFile`/`DiffHunk`/`DiffLine`/`SideBySideRow`/`DiffViewMode`, `UnifiedDiffParser` (SVN + Git), `KeyBinding`, `CommandRunner`/`SystemCommandRunner`/`CommandCancelToken`, ported diff/editor/conflict/window modules, `dart analyze lib test` clean. Added `unified_diff_parser_git_test.dart` and `command_runner_resolution_test.dart`. |
+| 3 | Git runner, errors and environment | in progress | |
 | 4 | Git models and parsers | todo | |
 | 5 | GitService, core commands | todo | |
 | 6 | GitService, advanced commands and credentials | todo | |
