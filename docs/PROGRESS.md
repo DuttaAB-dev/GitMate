@@ -8,9 +8,9 @@
 | 1 | Shared kit, part 1 (theme, accent, primitives) | done | Added `AppAccent` (`svnBlue`, `gitGreen`), `AppAccentTheme`, `CheckMarkStyle`, `StageCheckbox`, ported theme/widgets/utils. All tests pass in `fedora-toolbox-44`. |
 | 2 | Shared kit, part 2 (diff, editor, conflict, window, process) | done | Added `Diff*`/`DiffViewMode`, `UnifiedDiffParser` (SVN + Git), `KeyBinding`, `CommandRunner`, ported diff/editor/conflict/window modules. All 21 kit tests pass in `fedora-toolbox-44`. |
 | 3 | Git runner, errors and environment | done | Added `GitException`, `GitExecutable`/`GitVersion`, `GitRunner`, `test/git_runner_test.dart`. All 20 tests pass in `fedora-toolbox-44`. |
-| 4 | Git models and parsers | done | Added `git_models.dart`, `git_parsers.dart` (status v2, log, refs, name-status, blame, stash, worktrees, submodules, remotes, config, ls-tree, operation state), and `test/git_parsers_test.dart`. All 8 tests pass in `fedora-toolbox-44`. |
-| 5 | GitService, core commands | in progress | |
-| 6 | GitService, advanced commands and credentials | todo | |
+| 4 | Git models and parsers | done | Added `git_models.dart`, `git_parsers.dart`, `test/git_parsers_test.dart`. All 8 tests pass in `fedora-toolbox-44`. |
+| 5 | GitService, core commands | done | Added `git_service.dart` and `test/git_service_test.dart`. `dart analyze` clean; all 3 real-git tests pass in `fedora-toolbox-44`. |
+| 6 | GitService, advanced commands and credentials | in progress | |
 | 7 | App shell, controller and repo tabs | todo | |
 | 8 | File status table, staging and green-plus checkbox | todo | |
 | 9 | Inspector and partial staging | todo | |

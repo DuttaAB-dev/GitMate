@@ -1,0 +1,973 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
+import 'package:smart_vcs_kit/smart_vcs_kit.dart';
+
+import '../models/git_models.dart';
+import 'git_exception.dart';
+import 'git_parsers.dart';
+import 'git_runner.dart';
+
+enum PullMode { merge, rebase, ffOnly }
+
+class GitDiffResult {
+  const GitDiffResult({
+    required this.raw,
+    required this.files,
+  });
+
+  final String raw;
+  final List<DiffFile> files;
+}
+
+/// High-level headless Git CLI service. Every failing command throws [GitException].
+class GitService {
+  GitService({GitRunner? runner}) : runner = runner ?? GitRunner();
+
+  final GitRunner runner;
+
+  static const String _logFormat =
+      '%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%cn%x1f%ce%x1f%ct%x1f%D%x1f%s%x1f%b%x1e';
+
+  static const String _refFormat =
+      '%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream)%1f%(upstream:track)%1f%(HEAD)%1f%(committerdate:unix)%1f%(contents:subject)';
+
+  // ---------------------------------------------------------------------------
+  // Repository discovery & setup
+  // ---------------------------------------------------------------------------
+
+  Future<String?> findRepoRoot(String path) async {
+    try {
+      final res = await runner.run(
+        const ['rev-parse', '--show-toplevel'],
+        workingDirectory: path,
+        readOnly: true,
+      );
+      final trimmed = res.stdout.trim();
+      return trimmed.isEmpty ? null : trimmed;
+    } on GitException catch (e) {
+      if (e.kind == GitErrorKind.notARepository) return null;
+      rethrow;
+    }
+  }
+
+  Future<String> gitDir(String repoPath) async {
+    final res = await runner.run(
+      const ['rev-parse', '--absolute-git-dir'],
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    return res.stdout.trim();
+  }
+
+  Future<String> gitPath(String repoPath, String name) async {
+    final res = await runner.run(
+      ['rev-parse', '--git-path', name],
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    final raw = res.stdout.trim();
+    return p.isAbsolute(raw) ? raw : p.normalize(p.join(repoPath, raw));
+  }
+
+  Future<bool> isBare(String repoPath) async {
+    final res = await runner.run(
+      const ['rev-parse', '--is-bare-repository'],
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    return res.stdout.trim() == 'true';
+  }
+
+  Future<void> init(
+    String path, {
+    String? initialBranch,
+    bool bare = false,
+  }) async {
+    await Directory(path).create(recursive: true);
+    final args = <String>[
+      'init',
+      if (bare) '--bare',
+      if (initialBranch != null && initialBranch.isNotEmpty) ...[
+        '-b',
+        initialBranch,
+      ],
+    ];
+    await runner.run(args, workingDirectory: path);
+  }
+
+  Future<CommandResult> clone(
+    String url,
+    String targetDir, {
+    String? branch,
+    int? depth,
+    bool recurseSubmodules = false,
+    bool filterBlobNone = false,
+    bool sparse = false,
+    void Function(GitProgress progress)? onProgress,
+    CommandCancelToken? cancelToken,
+  }) {
+    final args = <String>[
+      'clone',
+      '--progress',
+      if (branch != null && branch.isNotEmpty) ...['--branch', branch],
+      if (depth != null && depth > 0) ...['--depth', '$depth'],
+      if (recurseSubmodules) '--recurse-submodules',
+      if (filterBlobNone) '--filter=blob:none',
+      if (sparse) '--sparse',
+      '--',
+      url,
+      targetDir,
+    ];
+    return runner.run(
+      args,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Status & operation state
+  // ---------------------------------------------------------------------------
+
+  Future<(GitBranchStatus, List<GitFileStatus>)> status(
+    String repoPath, {
+    String untrackedFiles = 'all',
+    bool showIgnored = false,
+  }) async {
+    final args = <String>[
+      'status',
+      '--porcelain=v2',
+      '--branch',
+      '--show-stash',
+      '-z',
+      '--untracked-files=$untrackedFiles',
+      if (showIgnored) '--ignored=matching',
+    ];
+    final res = await runner.run(
+      args,
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    return parseInBackground(res.stdout, GitParsers.parseStatusV2);
+  }
+
+  Future<RepoOperationState> operationState(String repoPath) async {
+    final dir = await gitDir(repoPath);
+    return GitParsers.detectOperationState(dir);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Staging & discard
+  // ---------------------------------------------------------------------------
+
+  Future<void> stage(String repoPath, List<String> paths) async {
+    if (paths.isEmpty) return;
+    if (paths.length > 50) {
+      await runner.run(
+        const [
+          'add',
+          '-A',
+          '--pathspec-from-file=-',
+          '--pathspec-file-nul',
+        ],
+        workingDirectory: repoPath,
+        stdin: paths.join('\x00'),
+      );
+    } else {
+      await runner.run(
+        ['add', '-A', '--', ...paths],
+        workingDirectory: repoPath,
+      );
+    }
+  }
+
+  Future<void> unstage(
+    String repoPath,
+    List<String> paths, {
+    bool isUnborn = false,
+  }) async {
+    if (paths.isEmpty) return;
+    if (isUnborn) {
+      await runner.run(
+        ['rm', '--cached', '-r', '-f', '--', ...paths],
+        workingDirectory: repoPath,
+      );
+      return;
+    }
+    try {
+      await runner.run(
+        ['restore', '--staged', '--', ...paths],
+        workingDirectory: repoPath,
+      );
+    } on GitException catch (e) {
+      // Fall back to `rm --cached` when HEAD does not exist yet (initial repo).
+      if (e.stderr.contains('could not resolve HEAD') ||
+          e.stderr.contains('Failed to resolve') ||
+          e.stderr.contains('ambiguous argument \'HEAD\'')) {
+        await runner.run(
+          ['rm', '--cached', '-r', '-f', '--', ...paths],
+          workingDirectory: repoPath,
+        );
+      } else {
+        rethrow;
+      }
+    }
+  }
+
+  Future<void> stageAll(String repoPath) async {
+    await runner.run(const ['add', '-A'], workingDirectory: repoPath);
+  }
+
+  Future<void> unstageAll(String repoPath) async {
+    try {
+      await runner.run(
+        const ['restore', '--staged', '.'],
+        workingDirectory: repoPath,
+      );
+    } on GitException catch (e) {
+      if (e.stderr.contains('could not resolve HEAD') ||
+          e.stderr.contains('Failed to resolve') ||
+          e.stderr.contains('ambiguous argument \'HEAD\'')) {
+        await runner.run(
+          const ['rm', '--cached', '-r', '-f', '.'],
+          workingDirectory: repoPath,
+        );
+      } else {
+        rethrow;
+      }
+    }
+  }
+
+  Future<void> applyPatch(
+    String repoPath,
+    String patch, {
+    bool cached = false,
+    bool reverse = false,
+    bool checkOnly = false,
+  }) async {
+    final args = <String>[
+      'apply',
+      '--whitespace=nowarn',
+      if (checkOnly) '--check',
+      if (cached) '--cached',
+      if (reverse) '-R',
+      '-',
+    ];
+    await runner.run(args, workingDirectory: repoPath, stdin: patch);
+  }
+
+  Future<void> discard(
+    String repoPath,
+    List<String> paths, {
+    List<String> untrackedPaths = const [],
+  }) async {
+    if (paths.isNotEmpty) {
+      await runner.run(
+        ['restore', '--worktree', '--source=HEAD', '--', ...paths],
+        workingDirectory: repoPath,
+      );
+    }
+    if (untrackedPaths.isNotEmpty) {
+      await runner.run(
+        ['clean', '-f', '-d', '--', ...untrackedPaths],
+        workingDirectory: repoPath,
+      );
+    }
+  }
+
+  Future<void> checkoutFileAt(
+    String repoPath,
+    String rev,
+    String path,
+  ) async {
+    await runner.run(
+      ['restore', '--source=$rev', '--worktree', '--', path],
+      workingDirectory: repoPath,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Diff & show
+  // ---------------------------------------------------------------------------
+
+  List<String> _diffOptions({
+    bool ignoreWhitespace = false,
+    int? contextLines,
+    bool wordDiff = false,
+  }) => [
+    if (ignoreWhitespace) '-w',
+    if (contextLines != null) '-U$contextLines',
+    if (wordDiff) '--word-diff=plain',
+  ];
+
+  Future<GitDiffResult> _runDiff(
+    String repoPath,
+    List<String> args, {
+    Set<int> allowedExitCodes = const {0},
+  }) async {
+    final res = await runner.run(
+      args,
+      workingDirectory: repoPath,
+      readOnly: true,
+      isDiff: true,
+      allowedExitCodes: allowedExitCodes,
+    );
+    final files = await parseInBackground(res.stdout, UnifiedDiffParser.parse);
+    return GitDiffResult(raw: res.stdout, files: files);
+  }
+
+  Future<GitDiffResult> diffWorktree(
+    String repoPath, {
+    String? path,
+    bool ignoreWhitespace = false,
+    int? contextLines,
+    bool wordDiff = false,
+  }) {
+    return _runDiff(repoPath, [
+      'diff',
+      ..._diffOptions(
+        ignoreWhitespace: ignoreWhitespace,
+        contextLines: contextLines,
+        wordDiff: wordDiff,
+      ),
+      if (path != null) ...['--', path],
+    ]);
+  }
+
+  Future<GitDiffResult> diffStaged(
+    String repoPath, {
+    String? path,
+    bool ignoreWhitespace = false,
+    int? contextLines,
+    bool wordDiff = false,
+  }) {
+    return _runDiff(repoPath, [
+      'diff',
+      '--cached',
+      ..._diffOptions(
+        ignoreWhitespace: ignoreWhitespace,
+        contextLines: contextLines,
+        wordDiff: wordDiff,
+      ),
+      if (path != null) ...['--', path],
+    ]);
+  }
+
+  Future<GitDiffResult> diffCommit(
+    String repoPath,
+    String sha, {
+    String? path,
+    bool ignoreWhitespace = false,
+    int? contextLines,
+    bool wordDiff = false,
+  }) {
+    return _runDiff(repoPath, [
+      'show',
+      '--format=',
+      '-M',
+      ..._diffOptions(
+        ignoreWhitespace: ignoreWhitespace,
+        contextLines: contextLines,
+        wordDiff: wordDiff,
+      ),
+      sha,
+      if (path != null) ...['--', path],
+    ]);
+  }
+
+  Future<GitDiffResult> diffRange(
+    String repoPath,
+    String revA,
+    String revB, {
+    String? path,
+    bool ignoreWhitespace = false,
+    int? contextLines,
+    bool wordDiff = false,
+  }) {
+    return _runDiff(repoPath, [
+      'diff',
+      '-M',
+      ..._diffOptions(
+        ignoreWhitespace: ignoreWhitespace,
+        contextLines: contextLines,
+        wordDiff: wordDiff,
+      ),
+      revA,
+      revB,
+      if (path != null) ...['--', path],
+    ]);
+  }
+
+  Future<GitDiffResult> diffUntracked(
+    String repoPath,
+    String path, {
+    int? contextLines,
+  }) {
+    final nullDevice = Platform.isWindows ? 'NUL' : '/dev/null';
+    return _runDiff(
+      repoPath,
+      [
+        'diff',
+        '--no-index',
+        if (contextLines != null) '-U$contextLines',
+        '--',
+        nullDevice,
+        path,
+      ],
+      // `git diff --no-index` returns exit code 1 when files differ.
+      allowedExitCodes: const {0, 1},
+    );
+  }
+
+  Future<String> showFile(String repoPath, String rev, String path) async {
+    final res = await runner.run(
+      ['show', '$rev:$path'],
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    return res.stdout;
+  }
+
+  Future<Uint8List> catBlobAsBytes(
+    String repoPath,
+    String rev,
+    String path,
+  ) async {
+    final proc = await Process.run(
+      'git',
+      [...GitRunner.baseFlags, 'show', '$rev:$path'],
+      workingDirectory: repoPath,
+      stdoutEncoding: null,
+    );
+    if (proc.exitCode != 0) {
+      throw GitException.fromResult(
+        stderr: proc.stderr is String
+            ? proc.stderr as String
+            : String.fromCharCodes(proc.stderr as List<int>),
+        stdout: '',
+        exitCode: proc.exitCode,
+        commandLine: 'git show $rev:$path',
+      );
+    }
+    return Uint8List.fromList(proc.stdout as List<int>);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Commit
+  // ---------------------------------------------------------------------------
+
+  Future<CommandResult> commit(
+    String repoPath, {
+    required String message,
+    bool amend = false,
+    bool signoff = false,
+    bool gpgSign = false,
+    bool noVerify = false,
+    String? author,
+    bool allowEmpty = false,
+    List<String>? onlyPaths,
+  }) {
+    final args = <String>[
+      'commit',
+      '-F',
+      '-',
+      if (amend) '--amend',
+      if (signoff) '--signoff',
+      if (gpgSign) '-S',
+      if (noVerify) '--no-verify',
+      if (author != null && author.isNotEmpty) '--author=$author',
+      if (allowEmpty) '--allow-empty',
+      if (onlyPaths != null && onlyPaths.isNotEmpty) ...['--', ...onlyPaths],
+    ];
+    return runner.run(args, workingDirectory: repoPath, stdin: message);
+  }
+
+  Future<String> lastCommitMessage(String repoPath) async {
+    final res = await runner.run(
+      const ['log', '-1', '--format=%B'],
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    return res.stdout.trimRight();
+  }
+
+  Future<String?> commitTemplate(String repoPath) async {
+    final path = await getConfig(repoPath, 'commit.template');
+    if (path == null || path.isEmpty) return null;
+    final resolved = p.isAbsolute(path) ? path : p.join(repoPath, path);
+    final f = File(resolved);
+    if (!await f.exists()) return null;
+    return f.readAsString();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Log, reflog, blame
+  // ---------------------------------------------------------------------------
+
+  Future<List<GitCommit>> log(
+    String repoPath, {
+    List<String> refs = const [],
+    bool all = false,
+    int maxCount = 500,
+    int skip = 0,
+    String? path,
+    bool follow = false,
+    String? author,
+    String? grep,
+    String? pickaxe,
+    String? since,
+    String? until,
+    bool firstParent = false,
+    bool noMerges = false,
+    bool topoOrder = true,
+  }) async {
+    final args = <String>[
+      'log',
+      '--format=$_logFormat',
+      if (topoOrder) '--topo-order' else '--date-order',
+      if (all) '--all',
+      if (maxCount > 0) '--max-count=$maxCount',
+      if (skip > 0) '--skip=$skip',
+      if (follow) '--follow',
+      if (author != null && author.isNotEmpty) '--author=$author',
+      if (grep != null && grep.isNotEmpty) '--grep=$grep',
+      if (pickaxe != null && pickaxe.isNotEmpty) '-S$pickaxe',
+      if (since != null && since.isNotEmpty) '--since=$since',
+      if (until != null && until.isNotEmpty) '--until=$until',
+      if (firstParent) '--first-parent',
+      if (noMerges) '--no-merges',
+      ...refs,
+      if (path != null && path.isNotEmpty) ...['--', path],
+    ];
+    final res = await runner.run(
+      args,
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    return parseInBackground(res.stdout, GitParsers.parseLog);
+  }
+
+  Future<List<GitChangedFile>> changedFiles(String repoPath, String sha) async {
+    final res = await runner.run(
+      [
+        'diff-tree',
+        '--root',
+        '-r',
+        '-z',
+        '-M',
+        '--name-status',
+        '--no-commit-id',
+        sha,
+      ],
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    return parseInBackground(res.stdout, GitParsers.parseNameStatusZ);
+  }
+
+  Future<List<GitCommit>> reflog(
+    String repoPath, {
+    String ref = 'HEAD',
+    int maxCount = 200,
+  }) async {
+    final res = await runner.run(
+      [
+        'reflog',
+        'show',
+        '--format=$_logFormat',
+        '--max-count=$maxCount',
+        ref,
+      ],
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    return parseInBackground(res.stdout, GitParsers.parseLog);
+  }
+
+  Future<List<GitCommit>> fileHistory(
+    String repoPath,
+    String path, {
+    int maxCount = 200,
+  }) {
+    return log(repoPath, path: path, follow: true, maxCount: maxCount);
+  }
+
+  Future<List<GitBlameLine>> blame(
+    String repoPath,
+    String path, {
+    String? rev,
+    bool ignoreWhitespace = false,
+  }) async {
+    final args = <String>[
+      'blame',
+      '--line-porcelain',
+      if (ignoreWhitespace) '-w',
+      if (rev != null && rev.isNotEmpty) rev,
+      '--',
+      path,
+    ];
+    final res = await runner.run(
+      args,
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    return parseInBackground(res.stdout, GitParsers.parseBlamePorcelain);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Refs & tags
+  // ---------------------------------------------------------------------------
+
+  Future<List<GitRef>> refs(String repoPath) async {
+    final res = await runner.run(
+      [
+        'for-each-ref',
+        '--format=$_refFormat',
+        'refs/heads',
+        'refs/remotes',
+        'refs/tags',
+      ],
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    return parseInBackground(res.stdout, GitParsers.parseRefs);
+  }
+
+  Future<String?> currentBranch(String repoPath) async {
+    final res = await runner.run(
+      const ['branch', '--show-current'],
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    final b = res.stdout.trim();
+    return b.isEmpty ? null : b;
+  }
+
+  Future<void> createBranch(
+    String repoPath,
+    String name, {
+    String? startPoint,
+    bool checkout = false,
+    bool track = false,
+  }) async {
+    final args = <String>[
+      if (checkout) ...['switch', '-c', name] else ...['branch', name],
+      if (track) '--track',
+      if (startPoint != null && startPoint.isNotEmpty) startPoint,
+    ];
+    await runner.run(args, workingDirectory: repoPath);
+  }
+
+  Future<void> renameBranch(
+    String repoPath,
+    String oldName,
+    String newName,
+  ) async {
+    await runner.run(
+      ['branch', '-m', oldName, newName],
+      workingDirectory: repoPath,
+    );
+  }
+
+  Future<void> deleteBranch(
+    String repoPath,
+    String name, {
+    bool force = false,
+  }) async {
+    await runner.run(
+      ['branch', force ? '-D' : '-d', name],
+      workingDirectory: repoPath,
+    );
+  }
+
+  Future<void> checkout(
+    String repoPath,
+    String ref, {
+    bool detach = false,
+    String? createBranchFromRemote,
+  }) async {
+    final args = <String>[
+      'switch',
+      if (detach)
+        '--detach'
+      else if (createBranchFromRemote != null) ...[
+        '-c',
+        createBranchFromRemote,
+        '--track',
+      ],
+      ref,
+    ];
+    await runner.run(args, workingDirectory: repoPath);
+  }
+
+  Future<void> setUpstream(
+    String repoPath,
+    String branch,
+    String upstream,
+  ) async {
+    await runner.run(
+      ['branch', '--set-upstream-to=$upstream', branch],
+      workingDirectory: repoPath,
+    );
+  }
+
+  Future<void> unsetUpstream(String repoPath, String branch) async {
+    await runner.run(
+      ['branch', '--unset-upstream', branch],
+      workingDirectory: repoPath,
+    );
+  }
+
+  Future<void> createTag(
+    String repoPath,
+    String name, {
+    String? sha,
+    String? message,
+    bool sign = false,
+  }) async {
+    final args = <String>[
+      'tag',
+      if (sign) '-s' else if (message != null) '-a',
+      if (message != null) ...['-m', message],
+      name,
+      if (sha != null && sha.isNotEmpty) sha,
+    ];
+    await runner.run(args, workingDirectory: repoPath);
+  }
+
+  Future<void> deleteTag(String repoPath, String name) async {
+    await runner.run(['tag', '-d', name], workingDirectory: repoPath);
+  }
+
+  Future<void> pushTag(
+    String repoPath,
+    String remote,
+    String name,
+  ) async {
+    await runner.run(
+      ['push', remote, 'refs/tags/$name'],
+      workingDirectory: repoPath,
+    );
+  }
+
+  Future<void> deleteRemoteTag(
+    String repoPath,
+    String remote,
+    String name,
+  ) async {
+    await runner.run(
+      ['push', '--delete', remote, 'refs/tags/$name'],
+      workingDirectory: repoPath,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Remotes
+  // ---------------------------------------------------------------------------
+
+  Future<List<GitRemote>> remotes(String repoPath) async {
+    final res = await runner.run(
+      const ['remote', '-v'],
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    return GitParsers.parseRemotes(res.stdout);
+  }
+
+  Future<void> addRemote(String repoPath, String name, String url) async {
+    await runner.run(
+      ['remote', 'add', name, url],
+      workingDirectory: repoPath,
+    );
+  }
+
+  Future<void> renameRemote(
+    String repoPath,
+    String oldName,
+    String newName,
+  ) async {
+    await runner.run(
+      ['remote', 'rename', oldName, newName],
+      workingDirectory: repoPath,
+    );
+  }
+
+  Future<void> removeRemote(String repoPath, String name) async {
+    await runner.run(['remote', 'remove', name], workingDirectory: repoPath);
+  }
+
+  Future<void> setRemoteUrl(
+    String repoPath,
+    String name,
+    String url, {
+    bool pushOnly = false,
+  }) async {
+    await runner.run(
+      ['remote', 'set-url', if (pushOnly) '--push', name, url],
+      workingDirectory: repoPath,
+    );
+  }
+
+  Future<void> prune(String repoPath, String remote) async {
+    await runner.run(['remote', 'prune', remote], workingDirectory: repoPath);
+  }
+
+  Future<CommandResult> fetch(
+    String repoPath, {
+    String? remote,
+    bool all = false,
+    bool prune = false,
+    bool tags = false,
+    void Function(GitProgress progress)? onProgress,
+    CommandCancelToken? cancelToken,
+    Map<String, String>? environment,
+  }) {
+    final args = <String>[
+      'fetch',
+      '--progress',
+      if (all) '--all',
+      if (prune) '--prune',
+      if (tags) '--tags',
+      if (!all && remote != null && remote.isNotEmpty) remote,
+    ];
+    return runner.run(
+      args,
+      workingDirectory: repoPath,
+      environment: environment,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+  }
+
+  Future<CommandResult> pull(
+    String repoPath, {
+    PullMode mode = PullMode.merge,
+    bool autostash = false,
+    String? remote,
+    String? branch,
+    void Function(GitProgress progress)? onProgress,
+    CommandCancelToken? cancelToken,
+    Map<String, String>? environment,
+  }) {
+    final args = <String>[
+      'pull',
+      '--progress',
+      switch (mode) {
+        PullMode.merge => '--no-rebase',
+        PullMode.rebase => '--rebase',
+        PullMode.ffOnly => '--ff-only',
+      },
+      if (autostash) '--autostash',
+      if (remote != null && remote.isNotEmpty) remote,
+      if (branch != null && branch.isNotEmpty) branch,
+    ];
+    return runner.run(
+      args,
+      workingDirectory: repoPath,
+      environment: environment,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+  }
+
+  Future<CommandResult> push(
+    String repoPath, {
+    String? remote,
+    String? refspec,
+    bool setUpstream = false,
+    bool forceWithLease = false,
+    bool forceIfIncludes = false,
+    bool tags = false,
+    void Function(GitProgress progress)? onProgress,
+    CommandCancelToken? cancelToken,
+    Map<String, String>? environment,
+  }) {
+    final args = <String>[
+      'push',
+      '--progress',
+      if (setUpstream) '--set-upstream',
+      if (forceWithLease) '--force-with-lease',
+      if (forceIfIncludes) '--force-if-includes',
+      if (tags) '--tags',
+      if (remote != null && remote.isNotEmpty) remote,
+      if (refspec != null && refspec.isNotEmpty) refspec,
+    ];
+    return runner.run(
+      args,
+      workingDirectory: repoPath,
+      environment: environment,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Config
+  // ---------------------------------------------------------------------------
+
+  Future<String?> getConfig(
+    String repoPath,
+    String key, {
+    String? scope,
+  }) async {
+    final args = <String>[
+      'config',
+      if (scope != null && scope.isNotEmpty) '--$scope',
+      '--get',
+      key,
+    ];
+    final res = await runner.run(
+      args,
+      workingDirectory: repoPath,
+      readOnly: true,
+      allowedExitCodes: const {0, 1},
+    );
+    if (res.exitCode == 1) return null;
+    return res.stdout.trimRight();
+  }
+
+  Future<void> setConfig(
+    String repoPath,
+    String key,
+    String value, {
+    String? scope,
+  }) async {
+    await runner.run(
+      [
+        'config',
+        if (scope != null && scope.isNotEmpty) '--$scope',
+        key,
+        value,
+      ],
+      workingDirectory: repoPath,
+    );
+  }
+
+  Future<void> unsetConfig(
+    String repoPath,
+    String key, {
+    String? scope,
+  }) async {
+    await runner.run(
+      [
+        'config',
+        if (scope != null && scope.isNotEmpty) '--$scope',
+        '--unset',
+        key,
+      ],
+      workingDirectory: repoPath,
+      allowedExitCodes: const {0, 5},
+    );
+  }
+
+  Future<List<GitConfigEntry>> listConfig(String repoPath) async {
+    final res = await runner.run(
+      const ['config', '--list', '--show-scope', '-z'],
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    return GitParsers.parseConfigList(res.stdout);
+  }
+}
