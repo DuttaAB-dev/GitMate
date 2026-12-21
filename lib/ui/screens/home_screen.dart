@@ -5,9 +5,11 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import '../../models/git_models.dart';
 import '../../models/toolbar_models.dart';
 import '../../state/git_controller.dart';
+import '../dialogs/stage_lines_dialog.dart';
 import '../widgets/command_console_bar.dart';
 import '../widgets/directory_tree_pane.dart';
 import '../widgets/file_status_table.dart';
+import '../widgets/inspector_pane.dart';
 import '../widgets/top_toolbar.dart';
 import '../widgets/welcome_view.dart';
 import '../widgets/window_title_bar.dart';
@@ -117,8 +119,6 @@ class _RepositoryWorkspace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
     return Row(
       children: [
         if (controller.leftPaneVisible) ...[
@@ -173,6 +173,21 @@ class _RepositoryWorkspace extends StatelessWidget {
                 child: FileStatusTable(
                   controller: controller,
                   tab: tab,
+                  onStageLines: (file) async {
+                    final diff = await controller.gitService.diffWorktree(
+                      tab.repoRoot,
+                      path: file.path,
+                    );
+                    if (context.mounted && diff.files.isNotEmpty) {
+                      await StageLinesDialog.show(
+                        context,
+                        controller: controller,
+                        tab: tab,
+                        diffFile: diff.files.first,
+                        staged: false,
+                      );
+                    }
+                  },
                   onOpenHistory: (_) =>
                       controller.setInspectorTab(InspectorTab.history),
                   onOpenBlame: (_) =>
@@ -189,34 +204,7 @@ class _RepositoryWorkspace extends StatelessWidget {
           ),
           SizedBox(
             width: controller.rightPaneWidth,
-            child: Column(
-              children: [
-                AppTabStrip(
-                  tabs: const [
-                    AppTabItem('Diff'),
-                    AppTabItem('Commit'),
-                    AppTabItem('History'),
-                    AppTabItem('Blame'),
-                  ],
-                  selectedIndex: controller.inspectorTab.index,
-                  onSelected: (i) =>
-                      controller.setInspectorTab(InspectorTab.values[i]),
-                ),
-                Expanded(
-                  child: Center(
-                    child: Text(
-                      '${controller.inspectorTab.name.toUpperCase()} view (Phase 9)',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: theme.colorScheme.onSurface.withValues(
-                          alpha: 0.6,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            child: InspectorPane(controller: controller, tab: tab),
           ),
         ],
       ],

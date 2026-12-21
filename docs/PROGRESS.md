@@ -13,7 +13,7 @@
 | 6 | GitService, advanced commands and credentials | done | Added `git_credentials.dart`, `git_service_advanced.dart`, `test/git_service_advanced_test.dart`. `dart analyze` clean; all 6 tests pass in `fedora-toolbox-44`. **Backend complete.** |
 | 7 | App shell, controller and repo tabs | done | Added `session_models`, `toolbar_models`, `shortcut_models`, `preferences_service` (`smart_git_*`), `repo_tree`, `git_controller`, `welcome_view`, `workspace_tab_bar`, `top_toolbar`, `window_title_bar`, `command_console_bar`, `home_screen`, `main.dart` (green accent). All 40 tests in `Smart-Git-Client` pass in `fedora-toolbox-44` (3/3 Phase 7 tests + 37/37 backend tests); `dart analyze lib test` clean. |
 | 8 | File status table, staging and green-plus checkbox | done | Added `file_status_table.dart` (tri-state green-plus `StageCheckbox`, `XY` badge, filter/search/sort, context menu, keyboard Space/Ctrl+A), `directory_tree_pane.dart`, draggable splitters, and `test/file_status_table_test.dart` (passed). |
-| 9 | Inspector and partial staging | todo | |
+| 9 | Inspector and partial staging | done | Added `patch_builder.dart`, `stage_lines_dialog.dart`, `inspector_pane.dart` (Diff/Commit/History/Blame, hunk actions, image preview, commit options), and `test/patch_builder_test.dart` (5/5 passed). |
 | 10 | Log and commit graph, branches and refs sidebar | todo | |
 | 11 | Remote operations, progress, credentials UI, clone | todo | |
 | 12 | Merge, rebase, conflicts, stash, worktrees and other features | todo | |
