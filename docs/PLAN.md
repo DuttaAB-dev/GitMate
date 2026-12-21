@@ -33,18 +33,29 @@ Decisions made with the user:
 
 ## Ground rules for the executing agent (read before every phase)
 
-1. **Do one phase per session.** At the start, read `Smart-Git-Client/docs/PLAN.md` (this file) and `docs/PROGRESS.md`. Do only the next unfinished phase. At the end, update `PROGRESS.md` (what was done, deviations, open issues), commit, and **STOP**.
-2. **Never edit `~/MyProjects/Smart-SVN-Client`** (other agents edit it concurrently, and it is not under git). Copy files out of it, but don't modify it. The only exception is Phase 16.
-3. Copy, then adapt. When the plan says "port X", copy the SVN file, rename `Svn*` identifiers to `Git*` or to neutral names, then change behaviour. Keep the existing code style: `material_ui` import, `AppRadii`, `AppTheme.monoStyle`, `AppDialog`, `AppFormWidgets`.
-4. **Static checks**: run `dart analyze <explicit paths>`. Do **not** run `flutter analyze` (it fails on this machine because inotify instances are exhausted). Tests: `flutter test test/<file>.dart`.
-5. Tests that call real `git` create throwaway repos under `Directory.systemTemp.createTemp()`. Set `GIT_CONFIG_GLOBAL=/dev/null` (`NUL` on Windows) and `GIT_CONFIG_NOSYSTEM=1`, and pass `-c user.name=Test -c user.email=t@e.st`, so the user's config never leaks in. Widget tests that run real processes need `tester.runAsync` plus repeated pumps until a condition holds (see `Smart-SVN-Client/test/conflict_resolver_widget_test.dart`, function `settle`).
-6. Commit at the end of each phase in **both** new repos: `git commit -m "Phase N: <title>"`.
-7. If a CLI flag in this plan doesn't match the installed `git`/`gh`/`glab` version, check `<tool> <cmd> --help`, use what works, and note it in `PROGRESS.md`.
-8. Network/remote servers may be offline. Every remote operation must fail gracefully: show a clear message and never hang. Background operations (auto-fetch) must never pop up an auth prompt.
-9. **Every UI phase must follow the "Design & UI specification" section below.** When a phase adds a screen, dialog, menu entry, toolbar button, shortcut or setting, check it against sections D1–D7. Anything not listed there must still match the existing SVN app's look and behaviour.
+1. **Do one phase per session, in strict order.** At the start, read `Smart-Git-Client/docs/PLAN.md`, `docs/PROGRESS.md`, and `AGENTS.md`. Find the first phase whose status is not `done`. If the user asks for a **later** phase while earlier phases are still `todo` or `in_progress`, **STOP and ask** before proceeding — never silently skip phases. At the end of the phase, update `PROGRESS.md` (files ported, line counts vs SVN source, deviations, open issues), commit, and **STOP**.
+2. **Never edit `~/MyProjects/Smart-SVN-Client`** (other agents edit it concurrently, and it is not under git). Copy files out of it, never modify it. The only exception is Phase 16.
+3. **Copy, THEN adapt — NEVER write UI files from scratch.** Whenever a phase says "port X" (or maps to an existing SVN screen, widget, dialog, service, or model):
+   - **First run `cp`** from `~/MyProjects/Smart-SVN-Client/lib/...` to `Smart-Git-Client/lib/...` (do NOT hand-rewrite a shorter lookalike!).
+   - **Then edit** the copied file: replace duplicated kit imports with `package:smart_vcs_kit/smart_vcs_kit.dart`, rename `Svn*`/`WorkingCopy*` to `Git*`/`Repo*`, swap include/stage `Checkbox` widgets for `StageCheckbox`, keep `AppAccent.gitGreen`, and wire Git behaviour.
+   - **If you need to write a new file**, check whether a related SVN file exists first. Never replace a 500–1,800-line SVN widget/dialog with a 100-line minimal stub.
+4. **Read APIs before calling them.** Before using a kit widget, service, or model you haven't read in the current session, inspect its constructor/method signature with `read_file` or `grep` (for example: `AppDialog` uses `child:`, `AppDropdown` uses `AppDropdownItem` + `dense: true`, `FileEditorState` exposes `load()`/`save()`/`text.text`, `GitVersion.parse(...)`, `WindowControlService.close()`). Do not guess parameter names.
+5. **Reuse `Smart-VCS-Kit` and keep shared invariants.** Do not re-implement widgets that already live in `Smart-VCS-Kit`. Never add a placeholder button/stub for a feature listed in the **current** phase's bullet list. Check `AppTheme`'s desktop menu constraints (`maxHeight: 26`).
+6. **Mandatory Parity Gate before marking a phase `done`.** Before updating `PROGRESS.md`:
+   - Run `wc -l` on every file you ported alongside its SVN source file. **If a ported file is under ~70% of the SVN source's line count**, explain specifically why (e.g., code moved to `smart_vcs_kit` or SVN-only feature dropped per D7) — otherwise finish porting the missing parts first.
+   - Confirm **every** bullet point and **every** named file in that phase's section actually exists and is wired into the UI (not merely created and unused).
+   - Check D1–D7 (accent green, green-plus `StageCheckbox`, `AppDialog`, `ContextMenuHost`, `AppRadii`, `AppTheme.monoStyle`).
+7. **Static checks, tests, and build (exact commands on this Fedora immutable host):**
+   - Static analysis: `dart analyze lib test` (or explicit changed paths; **never** run `flutter analyze` — inotify limits break it). Must report **0 errors** (fix warnings/infos in files you touch).
+   - Tests: `toolbox run -c fedora-toolbox-44 flutter test` (runs inside the toolbox where `cmake` and GTK/X11/Xi dev libraries live). For real-process widget tests, use `tester.runAsync` and repeated pumps (see `Smart-SVN-Client/test/conflict_resolver_widget_test.dart`, function `settle`). For unit tests touching `git`, create temp repos with `GIT_CONFIG_GLOBAL=/dev/null` (`NUL` on Windows), `GIT_CONFIG_NOSYSTEM=1`, and `-c user.name=Test -c user.email=t@e.st`.
+   - Build check (every UI phase, Phases 7–15): `toolbox run -c fedora-toolbox-44 flutter build linux --debug` must succeed.
+8. **Commit at the end of each phase** in **every** modified repo (`Smart-VCS-Kit` and/or `Smart-Git-Client`): `git commit -m "Phase N: <title>"`.
+9. If a CLI flag in this plan doesn't match the installed `git`/`gh`/`glab` version, check `<tool> <cmd> --help`, use what works, and note it in `PROGRESS.md`.
+10. Network/remote servers may be offline. Every remote operation must fail gracefully: show a clear message and never hang. Background operations (auto-fetch) must never pop up an auth prompt.
+11. **Every UI phase must follow the "Design & UI specification" section below (D1–D7).** Anything not listed there must still match the existing SVN app's look and behaviour.
 
 **Handoff prompt to start each session:**
-> Read ~/MyProjects/Smart-Git-Client/docs/PLAN.md and docs/PROGRESS.md. Execute only the next unfinished phase exactly as described, following the Ground rules. When its exit checklist passes, update PROGRESS.md, commit, and stop.
+> Read ~/MyProjects/Smart-Git-Client/AGENTS.md, docs/PLAN.md, and docs/PROGRESS.md. Execute only the next unfinished phase in strict order using copy-then-adapt from Smart-SVN-Client. Do not skip phases or write minimal stubs. Pass the Parity Gate (line-count comparison vs SVN source, dart analyze lib test, toolbox flutter test, and toolbox flutter build linux --debug for UI phases), update PROGRESS.md with actual file counts and results, commit, and stop.
 
 ---
 
@@ -607,10 +618,16 @@ Parse large output on a background isolate, reusing the `parseInBackground` patt
 
 ## Phase 11: Remote operations, progress, credentials UI, clone (UI 5/6)
 
-- **Toolbar Fetch / Pull / Push**, each with a dropdown:
+**SVN source files to copy-then-adapt (do NOT stub):**
+- `Smart-SVN-Client/lib/ui/dialogs/auth_dialog.dart` (128 lines) → `lib/ui/dialogs/auth_dialog.dart`
+- `Smart-SVN-Client/lib/ui/dialogs/checkout_dialog.dart` (209 lines) → `lib/ui/dialogs/clone_dialog.dart`
+- `Smart-SVN-Client/lib/ui/dialogs/update_options_dialog.dart` (143 lines) → reference for Fetch/Pull/Push option popovers/dialogs
+
+**Requirements:**
+- **Toolbar Fetch / Pull / Push**, each with a split dropdown:
   - Fetch: all remotes, prune
   - Pull: merge / rebase / ff-only, autostash
-  - Push: set upstream automatically on first push, force-with-lease (confirm), push tags
+  - Push: set upstream automatically on first push, force-with-lease (red confirm), push tags
 - **Progress dialog/strip**: driven by the runner's progress stream, showing phase, percent and a Cancel button.
 - **Errors**: `nonFastForward` on push offers "Pull then push" or "Force with lease". `localChangesWouldBeOverwritten` offers "Stash and retry".
 - **Auth**: port `auth_dialog.dart` (username/password or token, "Remember in credential helper") and wire the Phase 6 retry flow. Add a host-key confirmation dialog and an SSH passphrase dialog.
@@ -620,16 +637,28 @@ Parse large output on a background isolate, reusing the `parseInBackground` patt
 - **Auto-fetch**: a per-repo timer (default 10 min, set in Settings). It is silent and non-interactive; failures only show a small warning icon on the branch chip.
 - **Offline**: network errors show "Remote unreachable", and local features keep working.
 
-**Exit**: clone from a local bare repo and from a public HTTPS repo. Push to the bare repo. Cancelling a clone mid-way works and leaves no partial directory (delete it after confirming).
+**Tests**: port `Smart-SVN-Client/test/auth_retry_test.dart` (259 lines) adapted for Git credentials/retry flow.
+
+**Exit**: clone from a local bare repo and from a public HTTPS repo. Push to the bare repo. Cancelling a clone mid-way works and leaves no partial directory (delete it after confirming). Parity Gate passes.
 
 ---
 
 ## Phase 12: Merge, rebase, conflicts, stash, worktrees and other features (UI 6/6)
 
+**SVN source files to copy-then-adapt (do NOT stub):**
+- `Smart-SVN-Client/lib/ui/widgets/conflict_banner.dart` (155 lines) → `lib/ui/widgets/operation_banner.dart`
+- `Smart-SVN-Client/lib/ui/dialogs/branch_merge_dialog.dart` (502 lines) → `lib/ui/dialogs/merge_dialog.dart`
+- `Smart-SVN-Client/lib/ui/dialogs/conflict_resolver_dialog.dart` (1,872 lines) → `lib/ui/dialogs/conflict_resolver_dialog.dart`
+- `Smart-SVN-Client/lib/ui/dialogs/resolve_conflict_dialog.dart` (180 lines) → `lib/ui/dialogs/resolve_conflict_dialog.dart`
+- `Smart-SVN-Client/lib/ui/dialogs/merge_tool_dialog.dart` (114 lines) → `lib/ui/dialogs/merge_tool_dialog.dart`
+- `Smart-SVN-Client/lib/models/conflict_models.dart` (490 lines) → `lib/models/conflict_models.dart`
+- `Smart-SVN-Client/lib/ui/dialogs/cleanup_dialog.dart` (77 lines) → `lib/ui/dialogs/clean_dialog.dart`
+
+**Requirements:**
 - **Operation banner**: port `conflict_banner.dart`. When `operationState != none`, show e.g. "Rebasing 3/7 onto main: 2 conflicts" with **Continue / Skip / Abort**. The same pattern serves merge, cherry-pick, revert, am and bisect.
 - **Merge dialog**: port `branch_merge_dialog.dart` as `merge_dialog.dart`. Pick a ref. Strategy options: ff (default), `--no-ff`, `--ff-only`, `--squash`, "commit immediately". Shows a preview count of incoming commits (`log HEAD..ref`).
 - **Rebase dialog** (simple), plus an **Interactive rebase editor**: a reorderable list (drag) of commits with an action dropdown (pick/reword/edit/squash/fixup/drop) and inline message editing for reword. It calls `interactiveRebase`.
-- **Conflict resolver**: port `conflict_resolver_dialog.dart`, `resolve_conflict_dialog.dart`, `merge_tool_dialog.dart` and `conflict_models.dart` (with Git kinds: both modified, both added, deleted by us/them, added by us/them). Base/ours/theirs come from `conflictVersions`. The 3-way hunk picker reuses the kit `conflict_markers.dart`. Add buttons for "Use ours", "Use theirs", "Mark resolved", and "External merge tool" (kit `merge_tool.dart` presets, or `git mergetool --tool=<x> -- path`).
+- **Conflict resolver**: port `conflict_resolver_dialog.dart`, `resolve_conflict_dialog.dart`, `merge_tool_dialog.dart` and `conflict_models.dart` (with Git kinds: both modified, both added, deleted by us/them, added by us/them). Base/ours/theirs come from `conflictVersions`. The 3-way hunk picker reuses the kit `conflict_markers.dart`. Add buttons for "Use ours", "Use theirs", "Mark resolved", and "External merge tool" (kit `merge_tool.dart` presets, or `git mergetool --tool=<x> -- path`). Wire into `file_editor_view.dart`, `inspector_pane.dart`, and `file_status_table.dart`.
 - **Stash**: a Stash dialog (message, include untracked, keep index, only selected files). The stashes section in the sidebar offers apply/pop/drop/show diff/branch.
 - **Worktrees**: list, add (new branch or existing), open in a new tab, remove, prune.
 - **Submodules**: status in the sidebar with update/init/sync actions. Double-click opens the submodule as a tab.
@@ -639,12 +668,20 @@ Parse large output on a background isolate, reusing the `parseInBackground` patt
 - **Other**: `git grep` search dialog (results open the file in the editor), Archive export, Apply patch / `am`, Format-patch export, LFS panel (only when LFS is installed), Sparse-checkout dialog, Repository config editor (user.name/email per repo and global, signing settings), `.gitignore` editor (opens in the built-in editor).
 - **Menus and actions**: complete the Phase 12 menu entries (merge, rebase, conflicts, stash, worktrees, submodules, bisect, clean, tags, grep, archive, patches, LFS, sparse checkout, repo config) in the `app_menu_bar.dart` and `action_search_dialog.dart` already ported in Phase 7. Every action is reachable from Ctrl+Shift+P.
 
-**Exit**: a scripted manual run-through in a temp repo covers a merge conflict resolved in the UI, an interactive rebase squash, and stash round-trip.
+**Tests**: port `Smart-SVN-Client/test/conflict_resolver_widget_test.dart` (322 lines) and `conflict_handling_test.dart` (323 lines) adapted for Git conflicts.
+
+**Exit**: a scripted manual run-through in a temp repo covers a merge conflict resolved in the UI, an interactive rebase squash, and stash round-trip. Parity Gate passes.
 
 ---
 
 ## Phase 13: Settings, polish and packaging
 
+**SVN source files to copy-then-adapt (do NOT stub):**
+- `Smart-SVN-Client/lib/ui/screens/settings_window_screen.dart` (1,439 lines) → `lib/ui/screens/settings_window_screen.dart` (wire into `main.dart` `--window=settings` AND `home_screen.dart` Settings button/shortcut)
+- `Smart-SVN-Client/lib/ui/dialogs/shortcut_editor_dialog.dart` (299 lines) → `lib/ui/dialogs/shortcut_editor_dialog.dart`
+- `Smart-SVN-Client/scripts/build_appimage.sh`, `Makefile`, `.github/workflows/build-appimage.yml`
+
+**Requirements:**
 - Port `settings_window_screen.dart` and `shortcut_editor_dialog.dart`. **Implement every tab and option in D5 exactly**, and audit the menus, toolbar and shortcuts against D6. The summary below is a reminder only:
   - **General**: git executable path plus a version check; default clone directory
   - **Appearance**: theme, fonts, toolbar placement (existing)
@@ -657,7 +694,7 @@ Parse large output on a background isolate, reusing the `parseInBackground` patt
   - `grep -rni "svn\|subversion" lib` must return nothing user-facing.
   - `grep -rn "0xFF4C9AFF\|0xFF0969DA\|0xFF58A6FF" lib` should only hit status semantics such as "modified".
 
-**Exit**: `make appimage` produces `dist/Smart-Git-Client-<ver>-x86_64.AppImage`, which runs.
+**Exit**: `make appimage` produces `dist/Smart-Git-Client-<ver>-x86_64.AppImage`, which runs. Parity Gate passes.
 
 ---
 

@@ -1,6 +1,8 @@
 # Smart Git Client — Progress Log
 
-> **Dev environment:** Run `flutter build` / `flutter test` inside the `fedora-toolbox-44` container (`toolbox run -c fedora-toolbox-44 ...`).
+> **Dev environment:** Run `flutter build` / `flutter test` inside the `fedora-toolbox-44` container (`toolbox run -c fedora-toolbox-44 ...`). Use `dart analyze lib test` (never `flutter analyze`).
+> **Before editing:** Read [AGENTS.md](../AGENTS.md) and [PLAN.md](PLAN.md). Never skip ahead past the first unfinished phase without asking. Never stub SVN-equivalent UI files — run `cp` from `Smart-SVN-Client`, then adapt.
+> **Before marking a phase `done`:** Pass the 5-point Parity Gate in `AGENTS.md` (line-count comparison vs SVN source, every bullet wired, `dart analyze lib test` clean, `toolbox run -c fedora-toolbox-44 flutter test` passing with count logged, and `toolbox run -c fedora-toolbox-44 flutter build linux --debug` succeeding for UI phases).
 
 | Phase | Title | Status | Notes |
 |---|---|---|---|
