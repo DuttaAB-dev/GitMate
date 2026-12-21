@@ -6,6 +6,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
+import '../hosting/github/gh_provider.dart';
+import '../hosting/hosting_provider.dart';
+import '../hosting/provider_registry.dart';
+import '../hosting/remote_url.dart';
 import '../models/conflict_models.dart';
 import '../models/git_models.dart';
 import '../models/session_models.dart';
@@ -131,6 +135,17 @@ class RepoTabState {
   /// True while the background focus/file watcher should reload the diff.
   bool focusedDiffStale = false;
 
+  /// Hosting integration state for this repository (Phase 14).
+  RemoteUrl? remoteUrl;
+  HostingProvider? hostingProvider;
+  AuthStatus? hostingAuthStatus;
+  CliAvailability? hostingCli;
+  CiCheckState headCiState = CiCheckState.unknown;
+  bool showPullRequestsView = false;
+  bool pullRequestsInitialIssues = false;
+  List<ChangeRequest> cachedChangeRequests = const [];
+  String? hostingOfflineNotice;
+
   DateTime? lastIndexMtime;
   DateTime? lastHeadMtime;
 
@@ -194,12 +209,19 @@ class GitController extends ChangeNotifier {
     GitService? gitService,
     PreferencesService? prefs,
     this._credentials,
-  }) : _prefs = prefs {
+    ProviderRegistry? hostingRegistry,
+  }) : _prefs = prefs,
+       hostingRegistry = hostingRegistry ?? ProviderRegistry() {
     _gitService =
         gitService ??
         GitService(
           runner: GitRunner(onCommandLogged: addCommandLog),
         );
+    if (this.hostingRegistry.providers.isEmpty) {
+      this.hostingRegistry.register(
+        GhProvider(onCommandLogged: addCommandLog),
+      );
+    }
     if (prefs != null) {
       _loadPreferences(prefs);
     }
@@ -208,6 +230,8 @@ class GitController extends ChangeNotifier {
 
   late final GitService _gitService;
   GitService get gitService => _gitService;
+
+  final ProviderRegistry hostingRegistry;
 
   final PreferencesService? _prefs;
   GitCredentials? _credentials;
@@ -471,6 +495,24 @@ class GitController extends ChangeNotifier {
   bool _showCommitAndPush = true;
   bool get showCommitAndPush => _showCommitAndPush;
 
+  MergeMethod _hostingDefaultMergeMethod = MergeMethod.squash;
+  MergeMethod get hostingDefaultMergeMethod => _hostingDefaultMergeMethod;
+
+  bool _hostingDeleteBranchAfterMerge = false;
+  bool get hostingDeleteBranchAfterMerge => _hostingDeleteBranchAfterMerge;
+
+  bool _hostingDraftByDefault = false;
+  bool get hostingDraftByDefault => _hostingDraftByDefault;
+
+  bool _hostingShowCiOnBranchChip = true;
+  bool get hostingShowCiOnBranchChip => _hostingShowCiOnBranchChip;
+
+  String? _customGhPath;
+  String? get customGhPath => _customGhPath;
+
+  List<String> _gheHosts = const [];
+  List<String> get gheHosts => List.unmodifiable(_gheHosts);
+
   String? get customGitExecutable => _gitService.runner.customExecutablePath;
   String get systemUiFont => _systemUiFont ?? '';
   String get systemMonospaceFont => _systemMonospaceFont ?? '';
@@ -594,6 +636,20 @@ class GitController extends ChangeNotifier {
     _signOffDefault = prefs.getSignOffDefault();
     _subjectLengthGuide = prefs.getSubjectLengthGuide();
     _showCommitAndPush = prefs.getShowCommitAndPush();
+    _customGhPath = prefs.getCustomGhPath();
+    _gheHosts = prefs.getGheHosts();
+    _hostingDefaultMergeMethod = MergeMethod.values.firstWhere(
+      (m) => m.name == prefs.getHostingDefaultMergeMethod(),
+      orElse: () => MergeMethod.squash,
+    );
+    _hostingDeleteBranchAfterMerge = prefs.getHostingDeleteBranchAfterMerge();
+    _hostingDraftByDefault = prefs.getHostingDraftByDefault();
+    _hostingShowCiOnBranchChip = prefs.getHostingShowCiOnBranchChip();
+    final gh = hostingRegistry.byId('github');
+    if (gh != null) {
+      gh.customExecutablePath = _customGhPath;
+      gh.selfManagedHosts = _gheHosts;
+    }
     _restorableSession = prefs.getLastSession();
     _themeMode = prefs.getThemeMode();
     _diffViewMode = prefs.getDiffViewMode();
@@ -1120,6 +1176,9 @@ class GitController extends ChangeNotifier {
         tab.lastHeadMtime =
             headFile.existsSync() ? headFile.lastModifiedSync() : null;
       }
+      if (Directory(tab.repoRoot).existsSync()) {
+        unawaited(refreshHostingInfo(tab));
+      }
     } catch (e) {
       tab.lastError = e.toString();
     } finally {
@@ -1503,6 +1562,121 @@ class GitController extends ChangeNotifier {
     _showCommitAndPush = value;
     await _prefs?.setShowCommitAndPush(value);
     _notify();
+  }
+
+  Future<void> setCustomGhPath(String? path) async {
+    final clean = (path == null || path.trim().isEmpty) ? null : path.trim();
+    _customGhPath = clean;
+    hostingRegistry.byId('github')?.customExecutablePath = clean;
+    await _prefs?.setCustomGhPath(clean);
+    _notify();
+  }
+
+  Future<void> setGheHosts(List<String> hosts) async {
+    _gheHosts = [
+      for (final h in hosts)
+        if (h.trim().isNotEmpty) h.trim().toLowerCase(),
+    ];
+    hostingRegistry.byId('github')?.selfManagedHosts = _gheHosts;
+    await _prefs?.setGheHosts(_gheHosts);
+    _notify();
+  }
+
+  Future<void> setHostingDefaultMergeMethod(MergeMethod method) async {
+    _hostingDefaultMergeMethod = method;
+    await _prefs?.setHostingDefaultMergeMethod(method.name);
+    _notify();
+  }
+
+  Future<void> setHostingDeleteBranchAfterMerge(bool value) async {
+    _hostingDeleteBranchAfterMerge = value;
+    await _prefs?.setHostingDeleteBranchAfterMerge(value);
+    _notify();
+  }
+
+  Future<void> setHostingDraftByDefault(bool value) async {
+    _hostingDraftByDefault = value;
+    await _prefs?.setHostingDraftByDefault(value);
+    _notify();
+  }
+
+  Future<void> setHostingShowCiOnBranchChip(bool value) async {
+    _hostingShowCiOnBranchChip = value;
+    await _prefs?.setHostingShowCiOnBranchChip(value);
+    _notify();
+  }
+
+  void togglePullRequestsView(RepoTabState tab, {bool issues = false}) {
+    if (tab.showPullRequestsView && tab.pullRequestsInitialIssues == issues) {
+      tab.showPullRequestsView = false;
+    } else {
+      tab.showPullRequestsView = true;
+      tab.pullRequestsInitialIssues = issues;
+      tab.showLogView = false;
+    }
+    _notify();
+  }
+
+  /// Refreshes detected hosting provider, auth state, and HEAD CI status.
+  /// Always fails gracefully so offline/missing CLI never disturbs local work.
+  Future<void> refreshHostingInfo(RepoTabState tab) async {
+    if (_isDisposed) return;
+    try {
+      final remotes = await _gitService.remotes(tab.repoRoot);
+      final target =
+          remotes.where((r) => r.name == 'origin').firstOrNull ??
+          remotes.firstOrNull;
+      final parsed =
+          target != null ? RemoteUrl.tryParse(target.fetchUrl) : null;
+      tab.remoteUrl = parsed;
+      final provider = hostingRegistry.providerFor(parsed);
+      tab.hostingProvider = provider;
+      if (provider == null || parsed == null) {
+        tab.hostingAuthStatus = null;
+        tab.hostingCli = null;
+        tab.headCiState = CiCheckState.unknown;
+        _notify();
+        return;
+      }
+      final cli = await provider.checkCli();
+      tab.hostingCli = cli;
+      if (!cli.installed) {
+        tab.hostingAuthStatus = null;
+        tab.headCiState = CiCheckState.unknown;
+        _notify();
+        return;
+      }
+      final auth = await provider.authStatus(parsed.host);
+      tab.hostingAuthStatus = auth;
+      if (auth.authenticated &&
+          _hostingShowCiOnBranchChip &&
+          tab.branchStatus.oid.isNotEmpty) {
+        try {
+          final checks = await provider.checksForRef(
+            parsed.toRepoRef(),
+            tab.branchStatus.oid,
+          );
+          tab.headCiState = summarizeCiChecks(checks);
+        } catch (_) {
+          tab.headCiState = CiCheckState.unknown;
+        }
+      } else {
+        tab.headCiState = CiCheckState.unknown;
+      }
+      _notify();
+    } catch (_) {}
+  }
+
+  Future<void> openUrlInBrowser(Uri uri) async {
+    try {
+      if (Platform.isMacOS) {
+        await Process.start('open', [uri.toString()]);
+      } else if (Platform.isWindows) {
+        await Process.start('cmd', ['/c', 'start', '', uri.toString()]);
+      } else {
+        await Process.start('xdg-open', [uri.toString()]);
+      }
+    } catch (_) {}
   }
 
   Future<void> setShortcutBindings(

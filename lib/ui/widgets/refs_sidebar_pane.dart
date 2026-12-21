@@ -5,6 +5,7 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import '../../models/git_models.dart';
 import '../../services/git_service_advanced.dart';
 import '../../state/git_controller.dart';
+import '../dialogs/hosting_dialogs.dart';
 
 /// Left sidebar Refs view showing Local branches, Remotes, Tags, Stashes,
 /// Worktrees, and Submodules with header bar, search filter, context menus,
@@ -234,6 +235,29 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
         label: 'Compare with current',
         onPressed: () => _handleBranchAction('compare', ref),
       ),
+      if (widget.tab.hostingProvider != null && widget.tab.remoteUrl != null) ...[
+        ContextMenuItem(
+          icon: Icons.merge_type,
+          label:
+              'Create ${widget.tab.hostingProvider!.capabilities.changeRequestShortNoun}',
+          onPressed: () => CreatePullRequestDialog.show(
+            context,
+            controller: widget.controller,
+            tab: widget.tab,
+          ),
+        ),
+        ContextMenuItem(
+          icon: Icons.open_in_browser,
+          label: 'Open on ${widget.tab.hostingProvider!.displayName}',
+          onPressed: () {
+            final url = widget.tab.hostingProvider!.webUrl(
+              widget.tab.remoteUrl!.toRepoRef(),
+              branch: ref.shortName,
+            );
+            widget.controller.openUrlInBrowser(url);
+          },
+        ),
+      ],
       if (isLocal) ...[
         const MenuSeparator(),
         ContextMenuItem(

@@ -590,6 +590,21 @@ class FileStatusTable extends StatelessWidget {
             reveal(InspectorTab.blame);
           }),
         ],
+        if (tab.hostingProvider != null && tab.remoteUrl != null && !multi)
+          item(
+            Icons.open_in_browser,
+            'Open on ${tab.hostingProvider!.displayName}',
+            () {
+              final url = tab.hostingProvider!.webUrl(
+                tab.remoteUrl!.toRepoRef(),
+                branch: tab.branchStatus.head.isEmpty
+                    ? null
+                    : tab.branchStatus.head,
+                path: entry.path,
+              );
+              controller.openUrlInBrowser(url);
+            },
+          ),
         item(
           Icons.folder_open_outlined,
           'Reveal in File Manager',

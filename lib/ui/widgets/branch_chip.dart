@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
+import '../../hosting/hosting_provider.dart';
 import '../../models/git_models.dart';
 import '../../state/git_controller.dart';
 
@@ -60,6 +61,26 @@ class BranchChip extends StatelessWidget {
                 fontWeight: FontWeight.w600,
               ),
             ),
+            if (controller.hostingShowCiOnBranchChip &&
+                tab.headCiState != CiCheckState.unknown) ...[
+              const SizedBox(width: 5),
+              Tooltip(
+                message: 'CI: ${tab.headCiState.name}',
+                child: Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: switch (tab.headCiState) {
+                      CiCheckState.pass => const Color(0xFF3FB950),
+                      CiCheckState.fail => const Color(0xFFF85149),
+                      CiCheckState.pending => const Color(0xFFD29922),
+                      _ => theme.disabledColor,
+                    },
+                  ),
+                ),
+              ),
+            ],
             if (hasWarning) ...[
               const SizedBox(width: 4),
               Tooltip(

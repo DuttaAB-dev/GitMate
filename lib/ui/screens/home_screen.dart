@@ -20,6 +20,7 @@ import '../dialogs/clone_dialog.dart';
 import '../dialogs/conflict_resolver_dialog.dart';
 import '../dialogs/export_review_dialog.dart';
 import '../dialogs/git_progress_dialog.dart';
+import '../dialogs/hosting_dialogs.dart';
 import '../dialogs/init_repo_dialog.dart';
 import '../dialogs/merge_dialog.dart';
 import '../dialogs/merge_tool_dialog.dart';
@@ -39,9 +40,11 @@ import '../widgets/diff_tab_view.dart';
 import '../widgets/directory_tree_pane.dart';
 import '../widgets/file_editor_view.dart';
 import '../widgets/file_status_table.dart';
+import '../widgets/hosting_settings_page.dart';
 import '../widgets/inspector_pane.dart';
 import '../widgets/log_graph_view.dart';
 import '../widgets/operation_banner.dart';
+import '../widgets/pull_requests_view.dart';
 import '../widgets/refs_sidebar_pane.dart';
 import '../widgets/top_toolbar.dart';
 import '../widgets/welcome_view.dart';
@@ -177,7 +180,23 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openClone() async {
-    await CloneDialog.show(context, controller: controller);
+    final gh = controller.hostingRegistry.byId('github');
+    final tabs = <CloneDialogTab>[
+      if (gh != null)
+        CloneDialogTab(
+          label: 'From GitHub',
+          icon: Icons.hub_outlined,
+          builder: (_, onPickUrl) => HostedReposCloneTab(
+            provider: gh,
+            onPickUrl: onPickUrl,
+          ),
+        ),
+    ];
+    await CloneDialog.show(
+      context,
+      controller: controller,
+      hostingTabs: tabs,
+    );
   }
 
   Future<void> _openRemotes(RepoTabState tab) async {
@@ -645,6 +664,8 @@ class _HomeScreenState extends State<HomeScreen> {
               windowService: _windowService,
               isStandaloneWindow: false,
               initialPage: initialPage,
+              hostingPageBuilder: (_) =>
+                  HostingSettingsPage(controller: controller),
             ),
           ),
         );
@@ -912,6 +933,43 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       },
       onMergeToolConfig: () => showMergeToolDialog(context, controller),
+      onPullRequests: () {
+        if (tab != null) controller.togglePullRequestsView(tab);
+      },
+      onCreatePullRequest: () {
+        if (tab != null) {
+          CreatePullRequestDialog.show(
+            context,
+            controller: controller,
+            tab: tab,
+          );
+        }
+      },
+      onHostingIssues: () {
+        if (tab != null) {
+          controller.togglePullRequestsView(tab, issues: true);
+        }
+      },
+      onOpenRepoInBrowser: () {
+        final p = tab?.hostingProvider;
+        final r = tab?.remoteUrl;
+        if (p != null && r != null) {
+          controller.openUrlInBrowser(p.webUrl(r.toRepoRef()));
+        }
+      },
+      onHostingAccount: () {
+        final p = tab?.hostingProvider;
+        final r = tab?.remoteUrl;
+        if (p != null && r != null) {
+          HostingAccountDialog.show(
+            context,
+            controller: controller,
+            provider: p,
+            host: r.host,
+            tab: tab,
+          );
+        }
+      },
       onToggleGraph: () {
         if (tab != null) controller.toggleLogView(tab);
       },
@@ -1199,6 +1257,19 @@ class _RepositoryWorkspace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (tab.showPullRequestsView) {
+      return PullRequestsView(
+        key: ValueKey('prs_${tab.repoRoot}_${tab.pullRequestsInitialIssues}'),
+        controller: controller,
+        tab: tab,
+        initialShowIssues: tab.pullRequestsInitialIssues,
+        onClose: () => controller.togglePullRequestsView(
+          tab,
+          issues: tab.pullRequestsInitialIssues,
+        ),
+      );
+    }
+
     if (tab.showLogView) {
       return LogGraphView(
         controller: controller,

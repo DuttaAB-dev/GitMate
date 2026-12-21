@@ -7,6 +7,7 @@ import 'services/preferences_service.dart';
 import 'state/git_controller.dart';
 import 'ui/screens/home_screen.dart';
 import 'ui/screens/settings_window_screen.dart';
+import 'ui/widgets/hosting_settings_page.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -133,6 +134,8 @@ class _SmartGitAppState extends State<SmartGitApp> {
               controller: widget.controller,
               windowService: widget.windowService,
               isStandaloneWindow: true,
+              hostingPageBuilder: (_) =>
+                  HostingSettingsPage(controller: widget.controller),
             )
           : HomeScreen(
               controller: widget.controller,

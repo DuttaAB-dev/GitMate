@@ -73,6 +73,11 @@ class AppMenuActions {
     this.onRepoSettings,
     this.onEditGitignore,
     this.onMergeToolConfig,
+    this.onPullRequests,
+    this.onCreatePullRequest,
+    this.onHostingIssues,
+    this.onOpenRepoInBrowser,
+    this.onHostingAccount,
   });
 
   final VoidCallback onOpenRepository;
@@ -139,6 +144,11 @@ class AppMenuActions {
   final VoidCallback? onRepoSettings;
   final VoidCallback? onEditGitignore;
   final VoidCallback? onMergeToolConfig;
+  final VoidCallback? onPullRequests;
+  final VoidCallback? onCreatePullRequest;
+  final VoidCallback? onHostingIssues;
+  final VoidCallback? onOpenRepoInBrowser;
+  final VoidCallback? onHostingAccount;
 }
 
 sealed class AppMenuEntry {
@@ -768,6 +778,42 @@ List<AppSubmenu> buildAppMenuModel({
         ],
       ],
     ),
+    if (tab?.hostingProvider != null)
+      AppSubmenu(
+        label: 'Hosting',
+        children: [
+          AppMenuCommand(
+            label:
+                '${tab!.hostingProvider!.capabilities.changeRequestNoun}s',
+            icon: Icons.merge_type,
+            checked: tab.showPullRequestsView,
+            onPressed: actions.onPullRequests,
+          ),
+          AppMenuCommand(
+            label:
+                'Create ${tab.hostingProvider!.capabilities.changeRequestNoun}…',
+            icon: Icons.add,
+            onPressed: actions.onCreatePullRequest,
+          ),
+          AppMenuCommand(
+            label: 'Issues',
+            icon: Icons.bug_report_outlined,
+            onPressed: actions.onHostingIssues,
+          ),
+          const AppMenuSeparator(),
+          AppMenuCommand(
+            label:
+                'Open Repository on ${tab.hostingProvider!.displayName}',
+            icon: Icons.open_in_browser,
+            onPressed: actions.onOpenRepoInBrowser,
+          ),
+          AppMenuCommand(
+            label: 'Account…',
+            icon: Icons.hub_outlined,
+            onPressed: actions.onHostingAccount,
+          ),
+        ],
+      ),
     if (editor != null)
       AppSubmenu(
         label: 'Editor',

@@ -65,6 +65,16 @@ class PreferencesService {
   static const _keyShortcuts = '${_prefix}keyboard_shortcuts';
   static const _keyLastSession = '${_prefix}last_session';
   static const _keyEditorSettings = '${_prefix}editor_settings';
+  static const _keyCustomGhPath = '${_prefix}hosting_custom_gh_path';
+  static const _keyCustomGlabPath = '${_prefix}hosting_custom_glab_path';
+  static const _keyGheHosts = '${_prefix}hosting_ghe_hosts';
+  static const _keyGitlabHosts = '${_prefix}hosting_gitlab_hosts';
+  static const _keyHostingMergeMethod = '${_prefix}hosting_default_merge_method';
+  static const _keyHostingDeleteBranch =
+      '${_prefix}hosting_delete_branch_after_merge';
+  static const _keyHostingDraftDefault = '${_prefix}hosting_draft_by_default';
+  static const _keyHostingShowCiDot =
+      '${_prefix}hosting_show_ci_on_branch_chip';
 
   static Future<PreferencesService> create() async {
     final prefs = await SharedPreferences.getInstance();
@@ -463,4 +473,51 @@ class PreferencesService {
       await _prefs.setString(_keyEditorSettings, jsonEncode(settings.toJson()));
     }
   }
+
+  String? getCustomGhPath() => _prefs.getString(_keyCustomGhPath);
+  Future<void> setCustomGhPath(String? path) async {
+    if (path == null || path.trim().isEmpty) {
+      await _prefs.remove(_keyCustomGhPath);
+    } else {
+      await _prefs.setString(_keyCustomGhPath, path.trim());
+    }
+  }
+
+  String? getCustomGlabPath() => _prefs.getString(_keyCustomGlabPath);
+  Future<void> setCustomGlabPath(String? path) async {
+    if (path == null || path.trim().isEmpty) {
+      await _prefs.remove(_keyCustomGlabPath);
+    } else {
+      await _prefs.setString(_keyCustomGlabPath, path.trim());
+    }
+  }
+
+  List<String> getGheHosts() => _prefs.getStringList(_keyGheHosts) ?? const [];
+  Future<void> setGheHosts(List<String> hosts) =>
+      _prefs.setStringList(_keyGheHosts, hosts);
+
+  List<String> getGitlabHosts() =>
+      _prefs.getStringList(_keyGitlabHosts) ?? const [];
+  Future<void> setGitlabHosts(List<String> hosts) =>
+      _prefs.setStringList(_keyGitlabHosts, hosts);
+
+  String getHostingDefaultMergeMethod() =>
+      _prefs.getString(_keyHostingMergeMethod) ?? 'squash';
+  Future<void> setHostingDefaultMergeMethod(String method) =>
+      _prefs.setString(_keyHostingMergeMethod, method);
+
+  bool getHostingDeleteBranchAfterMerge() =>
+      _prefs.getBool(_keyHostingDeleteBranch) ?? false;
+  Future<void> setHostingDeleteBranchAfterMerge(bool value) =>
+      _prefs.setBool(_keyHostingDeleteBranch, value);
+
+  bool getHostingDraftByDefault() =>
+      _prefs.getBool(_keyHostingDraftDefault) ?? false;
+  Future<void> setHostingDraftByDefault(bool value) =>
+      _prefs.setBool(_keyHostingDraftDefault, value);
+
+  bool getHostingShowCiOnBranchChip() =>
+      _prefs.getBool(_keyHostingShowCiDot) ?? true;
+  Future<void> setHostingShowCiOnBranchChip(bool value) =>
+      _prefs.setBool(_keyHostingShowCiDot, value);
 }

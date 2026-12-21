@@ -350,6 +350,20 @@ class _LogGraphViewState extends State<LogGraphView> {
         label: 'Create patch…',
         onPressed: () => _handleCommitAction('patch', commit),
       ),
+      if (widget.tab.hostingProvider != null && widget.tab.remoteUrl != null) ...[
+        const MenuSeparator(),
+        ContextMenuItem(
+          icon: Icons.open_in_browser,
+          label: 'Open on ${widget.tab.hostingProvider!.displayName}',
+          onPressed: () {
+            final url = widget.tab.hostingProvider!.webUrl(
+              widget.tab.remoteUrl!.toRepoRef(),
+              commit: commit.sha,
+            );
+            widget.controller.openUrlInBrowser(url);
+          },
+        ),
+      ],
     ]);
   }
 

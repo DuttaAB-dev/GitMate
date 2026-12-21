@@ -7,6 +7,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../state/git_controller.dart';
 import 'app_menu_bar.dart';
 import 'branch_chip.dart';
+import 'hosting_status_chip.dart';
 import 'top_toolbar.dart';
 
 /// Client-Side Decorated (CSD) window title bar with OS/DE-aware controls and
@@ -176,6 +177,14 @@ class WindowTitleBar extends StatelessWidget {
                       )
                     : titleArea,
               ),
+              if (activeTab != null && activeTab.hostingProvider != null)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: HostingStatusChip(
+                    controller: controller,
+                    tab: activeTab,
+                  ),
+                ),
               if (showBranchInTitle)
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
