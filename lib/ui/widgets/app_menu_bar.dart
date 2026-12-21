@@ -50,6 +50,29 @@ class AppMenuActions {
     this.onPushTags,
     this.onPushOptions,
     this.onManageRemotes,
+    this.onStashPop,
+    this.onClean,
+    this.onResolveConflicts,
+    this.onInteractiveRebase,
+    this.onCherryPick,
+    this.onRevert,
+    this.onTags,
+    this.onBisect,
+    this.onOperationContinue,
+    this.onOperationSkip,
+    this.onOperationAbort,
+    this.onWorktrees,
+    this.onSubmodulesUpdate,
+    this.onSubmodulesInit,
+    this.onSubmodulesSync,
+    this.onPatchTools,
+    this.onArchive,
+    this.onGrep,
+    this.onLfs,
+    this.onSparseCheckout,
+    this.onRepoSettings,
+    this.onEditGitignore,
+    this.onMergeToolConfig,
   });
 
   final VoidCallback onOpenRepository;
@@ -93,6 +116,29 @@ class AppMenuActions {
   final VoidCallback? onPushTags;
   final VoidCallback? onPushOptions;
   final VoidCallback? onManageRemotes;
+  final VoidCallback? onStashPop;
+  final VoidCallback? onClean;
+  final VoidCallback? onResolveConflicts;
+  final VoidCallback? onInteractiveRebase;
+  final VoidCallback? onCherryPick;
+  final VoidCallback? onRevert;
+  final VoidCallback? onTags;
+  final VoidCallback? onBisect;
+  final VoidCallback? onOperationContinue;
+  final VoidCallback? onOperationSkip;
+  final VoidCallback? onOperationAbort;
+  final VoidCallback? onWorktrees;
+  final VoidCallback? onSubmodulesUpdate;
+  final VoidCallback? onSubmodulesInit;
+  final VoidCallback? onSubmodulesSync;
+  final VoidCallback? onPatchTools;
+  final VoidCallback? onArchive;
+  final VoidCallback? onGrep;
+  final VoidCallback? onLfs;
+  final VoidCallback? onSparseCheckout;
+  final VoidCallback? onRepoSettings;
+  final VoidCallback? onEditGitignore;
+  final VoidCallback? onMergeToolConfig;
 }
 
 sealed class AppMenuEntry {
@@ -541,11 +587,36 @@ List<AppSubmenu> buildAppMenuModel({
           onPressed: ready && hasSel ? actions.onDiscardSelected : null,
         ),
         const AppMenuSeparator(),
-        AppMenuCommand(
-          label: 'Stash…',
+        AppSubmenu(
+          label: 'Stash',
           icon: Icons.inventory_2_outlined,
-          shortcut: keys(AppShortcutAction.stash),
-          onPressed: ready ? actions.onStash : null,
+          children: [
+            AppMenuCommand(
+              label: 'Stash Changes…',
+              shortcut: keys(AppShortcutAction.stash),
+              onPressed: ready ? actions.onStash : null,
+            ),
+            AppMenuCommand(
+              label: 'Pop Latest Stash',
+              onPressed: ready ? actions.onStashPop : null,
+            ),
+          ],
+        ),
+        AppMenuCommand(
+          label: 'Clean Untracked Files…',
+          icon: Icons.cleaning_services_outlined,
+          onPressed: ready ? actions.onClean : null,
+        ),
+        AppMenuCommand(
+          label: 'Resolve Conflicts…',
+          icon: Icons.call_merge,
+          onPressed: ready ? actions.onResolveConflicts : null,
+        ),
+        const AppMenuSeparator(),
+        AppMenuCommand(
+          label: 'Search in Repository (grep)…',
+          icon: Icons.manage_search,
+          onPressed: tab != null ? actions.onGrep : null,
         ),
         AppMenuCommand(
           label: 'Export Changes for Review…',
@@ -555,10 +626,70 @@ List<AppSubmenu> buildAppMenuModel({
           description: 'Export a .patch, .html, or .md review package',
         ),
         AppMenuCommand(
+          label: 'Patches & Mailbox (am / format-patch)…',
+          icon: Icons.description_outlined,
+          onPressed: ready ? actions.onPatchTools : null,
+        ),
+        AppMenuCommand(
+          label: 'Archive…',
+          icon: Icons.archive_outlined,
+          onPressed: tab != null ? actions.onArchive : null,
+        ),
+        const AppMenuSeparator(),
+        AppMenuCommand(
           label: 'Remotes…',
           icon: Icons.cloud_outlined,
           onPressed: tab != null ? actions.onManageRemotes : null,
           description: 'Add, edit, rename, remove, or prune remotes',
+        ),
+        AppSubmenu(
+          label: 'Submodules',
+          icon: Icons.extension_outlined,
+          children: [
+            AppMenuCommand(
+              label: 'Init Submodules',
+              onPressed: ready ? actions.onSubmodulesInit : null,
+            ),
+            AppMenuCommand(
+              label: 'Update Submodules (Recursive)',
+              onPressed: ready ? actions.onSubmodulesUpdate : null,
+            ),
+            AppMenuCommand(
+              label: 'Sync Submodules',
+              onPressed: ready ? actions.onSubmodulesSync : null,
+            ),
+          ],
+        ),
+        AppMenuCommand(
+          label: 'Worktrees…',
+          icon: Icons.work_outline,
+          onPressed: tab != null ? actions.onWorktrees : null,
+        ),
+        AppMenuCommand(
+          label: 'Git LFS…',
+          icon: Icons.storage_outlined,
+          onPressed: tab != null ? actions.onLfs : null,
+        ),
+        AppMenuCommand(
+          label: 'Sparse Checkout…',
+          icon: Icons.filter_alt_outlined,
+          onPressed: ready ? actions.onSparseCheckout : null,
+        ),
+        const AppMenuSeparator(),
+        AppMenuCommand(
+          label: 'Repository Settings…',
+          icon: Icons.tune,
+          onPressed: tab != null ? actions.onRepoSettings : null,
+        ),
+        AppMenuCommand(
+          label: 'Edit .gitignore',
+          icon: Icons.edit_note,
+          onPressed: tab != null ? actions.onEditGitignore : null,
+        ),
+        AppMenuCommand(
+          label: 'Configure External Merge Tool…',
+          icon: Icons.handyman_outlined,
+          onPressed: actions.onMergeToolConfig,
         ),
         AppMenuCommand(
           label: 'Open in Terminal',
@@ -589,6 +720,29 @@ List<AppSubmenu> buildAppMenuModel({
           label: 'Rebase…',
           onPressed: ready ? actions.onRebase : null,
         ),
+        AppMenuCommand(
+          label: 'Interactive Rebase…',
+          onPressed: ready ? actions.onInteractiveRebase : null,
+        ),
+        AppMenuCommand(
+          label: 'Cherry-pick…',
+          onPressed: ready ? actions.onCherryPick : null,
+        ),
+        AppMenuCommand(
+          label: 'Revert Commit…',
+          onPressed: ready ? actions.onRevert : null,
+        ),
+        const AppMenuSeparator(),
+        AppMenuCommand(
+          label: 'Tags…',
+          icon: Icons.local_offer_outlined,
+          onPressed: tab != null ? actions.onTags : null,
+        ),
+        AppMenuCommand(
+          label: 'Bisect…',
+          icon: Icons.biotech_outlined,
+          onPressed: ready ? actions.onBisect : null,
+        ),
         const AppMenuSeparator(),
         AppMenuCommand(
           label: 'Log / Graph',
@@ -597,6 +751,21 @@ List<AppSubmenu> buildAppMenuModel({
           checked: tab?.showLogView ?? false,
           onPressed: tab != null ? actions.onToggleGraph : null,
         ),
+        if (tab != null && tab.operationState.isInProgress) ...[
+          const AppMenuSeparator(),
+          AppMenuCommand(
+            label: 'Continue ${tab.operationState.label}',
+            onPressed: ready ? actions.onOperationContinue : null,
+          ),
+          AppMenuCommand(
+            label: 'Skip Current Step',
+            onPressed: ready ? actions.onOperationSkip : null,
+          ),
+          AppMenuCommand(
+            label: 'Abort ${tab.operationState.label}',
+            onPressed: ready ? actions.onOperationAbort : null,
+          ),
+        ],
       ],
     ),
     if (editor != null)

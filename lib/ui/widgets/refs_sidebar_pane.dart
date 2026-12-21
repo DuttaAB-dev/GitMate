@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../../models/git_models.dart';
@@ -404,18 +405,25 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
                 _sectionHeader(theme, 'stashes', 'Stashes', stashes.length),
                 if (!_collapsedSections.contains('stashes'))
                   for (final s in stashes)
-                    ListTile(
-                      dense: true,
-                      visualDensity: const VisualDensity(vertical: -4),
-                      leading: const Icon(Icons.inventory_2_outlined, size: 13),
-                      title: Text(
-                        s.message,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11.5),
-                      ),
-                      subtitle: Text(
-                        'stash@{${s.index}}',
-                        style: AppTheme.monoStyle(fontSize: 10.5),
+                    GestureDetector(
+                      onSecondaryTapDown: (d) =>
+                          _showStashMenu(d.globalPosition, s),
+                      child: ListTile(
+                        dense: true,
+                        visualDensity: const VisualDensity(vertical: -4),
+                        leading: const Icon(
+                          Icons.inventory_2_outlined,
+                          size: 13,
+                        ),
+                        title: Text(
+                          s.message,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        subtitle: Text(
+                          'stash@{${s.index}}',
+                          style: AppTheme.monoStyle(fontSize: 10.5),
+                        ),
                       ),
                     ),
                 _sectionHeader(
@@ -426,14 +434,22 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
                 ),
                 if (!_collapsedSections.contains('worktrees'))
                   for (final w in worktrees)
-                    ListTile(
-                      dense: true,
-                      visualDensity: const VisualDensity(vertical: -4),
-                      leading: const Icon(Icons.work_outline, size: 13),
-                      title: Text(
-                        w.branch ?? w.path,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11.5),
+                    GestureDetector(
+                      onDoubleTap: () => widget.controller.openRepository(w.path),
+                      onSecondaryTapDown: (d) =>
+                          _showWorktreeMenu(d.globalPosition, w),
+                      child: ListTile(
+                        dense: true,
+                        visualDensity: const VisualDensity(vertical: -4),
+                        leading: Icon(
+                          w.isLocked ? Icons.lock_outline : Icons.work_outline,
+                          size: 13,
+                        ),
+                        title: Text(
+                          w.branch ?? w.path,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
                       ),
                     ),
                 _sectionHeader(
@@ -444,14 +460,21 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
                 ),
                 if (!_collapsedSections.contains('submodules'))
                   for (final sm in submodules)
-                    ListTile(
-                      dense: true,
-                      visualDensity: const VisualDensity(vertical: -4),
-                      leading: const Icon(Icons.extension_outlined, size: 13),
-                      title: Text(
-                        sm.path,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11.5),
+                    GestureDetector(
+                      onDoubleTap: () => widget.controller.openRepository(
+                        p.join(widget.tab.repoRoot, sm.path),
+                      ),
+                      onSecondaryTapDown: (d) =>
+                          _showSubmoduleMenu(d.globalPosition, sm),
+                      child: ListTile(
+                        dense: true,
+                        visualDensity: const VisualDensity(vertical: -4),
+                        leading: const Icon(Icons.extension_outlined, size: 13),
+                        title: Text(
+                          sm.path,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
                       ),
                     ),
               ],
@@ -460,6 +483,177 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
         ],
       ),
     );
+  }
+
+  void _showStashMenu(Offset pos, GitStash stash) {
+    final tab = widget.tab;
+    final svc = widget.controller.gitService;
+    ContextMenuHost.maybeOf(context)?.show(pos, [
+      ContextMenuItem(
+        label: 'Apply stash@{${stash.index}}',
+        icon: Icons.unarchive_outlined,
+        onPressed: () async {
+          await widget.controller.runCommand(
+            tab,
+            () => svc.stashApply(tab.repoRoot, stash.index),
+          );
+          _loadedRefCount = -1;
+          await _loadExtras();
+        },
+      ),
+      ContextMenuItem(
+        label: 'Pop stash@{${stash.index}}',
+        icon: Icons.move_to_inbox_outlined,
+        onPressed: () async {
+          await widget.controller.runCommand(
+            tab,
+            () => svc.stashPop(tab.repoRoot, index: stash.index),
+          );
+          _loadedRefCount = -1;
+          await _loadExtras();
+        },
+      ),
+      ContextMenuItem(
+        label: 'Show Diff',
+        icon: Icons.difference_outlined,
+        onPressed: () async {
+          final diff = await svc.stashShow(tab.repoRoot, stash.index);
+          await widget.controller.openDiffTab(
+            DiffTabState(
+              key: 'stash:${tab.repoRoot}:${stash.index}',
+              title: 'stash@{${stash.index}}',
+              description: stash.message,
+              repoRoot: tab.repoRoot,
+              content: (
+                files: diff.files,
+                newFileText: null,
+                unversionedPreview: null,
+                error: null,
+              ),
+            ),
+          );
+        },
+      ),
+      ContextMenuItem(
+        label: 'Create Branch from Stash…',
+        icon: Icons.alt_route_outlined,
+        onPressed: () async {
+          final name = await _promptText(
+            'Branch from stash@{${stash.index}}',
+            label: 'New branch name',
+          );
+          if (name == null) return;
+          await widget.controller.runCommand(
+            tab,
+            () => svc.stashBranch(tab.repoRoot, name, stash.index),
+          );
+          _loadedRefCount = -1;
+          await _loadExtras();
+        },
+      ),
+      const MenuSeparator(),
+      ContextMenuItem(
+        label: 'Drop stash@{${stash.index}}…',
+        icon: Icons.delete_outline,
+        onPressed: () async {
+          final ok = await showAppConfirmDialog(
+            context,
+            title: 'Drop stash@{${stash.index}}?',
+            message: 'Permanently drops "${stash.message}".',
+            confirmLabel: 'Drop',
+            destructive: true,
+          );
+          if (!ok) return;
+          await widget.controller.runCommand(
+            tab,
+            () => svc.stashDrop(tab.repoRoot, stash.index),
+          );
+          _loadedRefCount = -1;
+          await _loadExtras();
+        },
+      ),
+    ]);
+  }
+
+  void _showWorktreeMenu(Offset pos, GitWorktree wt) {
+    final tab = widget.tab;
+    final svc = widget.controller.gitService;
+    final isMain = wt.path == tab.repoRoot;
+    ContextMenuHost.maybeOf(context)?.show(pos, [
+      ContextMenuItem(
+        label: 'Open in New Tab',
+        icon: Icons.open_in_new,
+        onPressed: () => widget.controller.openRepository(wt.path),
+      ),
+      if (!isMain) ...[
+        ContextMenuItem(
+          label: wt.isLocked ? 'Unlock Worktree' : 'Lock Worktree',
+          icon: wt.isLocked ? Icons.lock_open_outlined : Icons.lock_outline,
+          onPressed: () async {
+            if (wt.isLocked) {
+              await svc.worktreeUnlock(tab.repoRoot, wt.path);
+            } else {
+              await svc.worktreeLock(tab.repoRoot, wt.path);
+            }
+            _loadedRefCount = -1;
+            await _loadExtras();
+          },
+        ),
+        const MenuSeparator(),
+        ContextMenuItem(
+          label: 'Remove Worktree…',
+          icon: Icons.delete_outline,
+          onPressed: () async {
+            final ok = await showAppConfirmDialog(
+              context,
+              title: 'Remove worktree?',
+              message: 'Remove worktree at:\n${wt.path}',
+              confirmLabel: 'Remove',
+              destructive: true,
+            );
+            if (!ok) return;
+            await svc.worktreeRemove(tab.repoRoot, wt.path, force: true);
+            _loadedRefCount = -1;
+            await _loadExtras();
+          },
+        ),
+      ],
+    ]);
+  }
+
+  void _showSubmoduleMenu(Offset pos, GitSubmodule sm) {
+    final tab = widget.tab;
+    final svc = widget.controller.gitService;
+    ContextMenuHost.maybeOf(context)?.show(pos, [
+      ContextMenuItem(
+        label: 'Open Submodule Tab',
+        icon: Icons.open_in_new,
+        onPressed: () =>
+            widget.controller.openRepository(p.join(tab.repoRoot, sm.path)),
+      ),
+      const MenuSeparator(),
+      ContextMenuItem(
+        label: 'Submodule Init',
+        onPressed: () => widget.controller.runCommand(
+          tab,
+          () => svc.submoduleInit(tab.repoRoot),
+        ),
+      ),
+      ContextMenuItem(
+        label: 'Submodule Update (Recursive)',
+        onPressed: () => widget.controller.runCommand(
+          tab,
+          () => svc.submoduleUpdate(tab.repoRoot, init: true, recursive: true),
+        ),
+      ),
+      ContextMenuItem(
+        label: 'Submodule Sync',
+        onPressed: () => widget.controller.runCommand(
+          tab,
+          () => svc.submoduleSync(tab.repoRoot),
+        ),
+      ),
+    ]);
   }
 
   Widget _sectionHeader(

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
+import '../models/conflict_models.dart';
 import '../models/git_models.dart';
 import '../models/session_models.dart';
 import '../models/shortcut_models.dart';
@@ -419,6 +420,18 @@ class GitController extends ChangeNotifier {
   bool _confirmBeforePush = false;
   bool get confirmBeforePush => _confirmBeforePush;
 
+  String? _mergeToolCommand;
+  String? get mergeToolCommand => _mergeToolCommand;
+
+  String _mergeConflictStyle = 'zdiff3';
+  String get mergeConflictStyle => _mergeConflictStyle;
+
+  bool _rerereEnabled = false;
+  bool get rerereEnabled => _rerereEnabled;
+
+  bool _autoOpenConflictResolver = true;
+  bool get autoOpenConflictResolver => _autoOpenConflictResolver;
+
   SessionSnapshot? _restorableSession;
   SessionSnapshot? get restorableSession => _restorableSession;
   SessionSnapshot? get pendingSession => _restorableSession;
@@ -521,6 +534,10 @@ class GitController extends ChangeNotifier {
     _fetchTags = prefs.getFetchTags();
     _pushAutoSetupRemote = prefs.getPushAutoSetupRemote();
     _confirmBeforePush = prefs.getConfirmBeforePush();
+    _mergeToolCommand = prefs.getMergeToolCommand();
+    _mergeConflictStyle = prefs.getMergeConflictStyle();
+    _rerereEnabled = prefs.getRerereEnabled();
+    _autoOpenConflictResolver = prefs.getAutoOpenConflictResolver();
     _restorableSession = prefs.getLastSession();
     _themeMode = prefs.getThemeMode();
     _diffViewMode = prefs.getDiffViewMode();
@@ -1260,6 +1277,84 @@ class GitController extends ChangeNotifier {
     _confirmBeforePush = value;
     unawaited(_prefs?.setConfirmBeforePush(value));
     _notify();
+  }
+
+  void setMergeToolCommand(String? cmd) {
+    _mergeToolCommand = (cmd == null || cmd.trim().isEmpty) ? null : cmd.trim();
+    unawaited(_prefs?.setMergeToolCommand(_mergeToolCommand));
+    _notify();
+  }
+
+  void setMergeConflictStyle(String style) {
+    _mergeConflictStyle = style;
+    unawaited(_prefs?.setMergeConflictStyle(style));
+    _notify();
+  }
+
+  void setRerereEnabled(bool value) {
+    _rerereEnabled = value;
+    unawaited(_prefs?.setRerereEnabled(value));
+    _notify();
+  }
+
+  void setAutoOpenConflictResolver(bool value) {
+    _autoOpenConflictResolver = value;
+    unawaited(_prefs?.setAutoOpenConflictResolver(value));
+    _notify();
+  }
+
+  /// Resolves conflicted [paths] using [accept] and refreshes [tab].
+  Future<void> resolveConflictPaths(
+    RepoTabState tab,
+    List<String> paths,
+    GitConflictAccept accept,
+  ) async {
+    if (paths.isEmpty) return;
+    await runCommand(tab, () async {
+      for (final rel in paths) {
+        switch (accept) {
+          case GitConflictAccept.working:
+            await _gitService.markResolved(tab.repoRoot, rel);
+          case GitConflictAccept.ours:
+            await _gitService.resolveUseOurs(tab.repoRoot, rel);
+          case GitConflictAccept.theirs:
+            await _gitService.resolveUseTheirs(tab.repoRoot, rel);
+          case GitConflictAccept.base:
+            final versions = await _gitService.conflictVersions(
+              tab.repoRoot,
+              rel,
+            );
+            if (versions.base == null) {
+              throw GitException(
+                kind: GitErrorKind.unknown,
+                message: 'No common ancestor (:1:) recorded for $rel.',
+                stderr: '',
+                exitCode: 1,
+                commandLine: 'git show :1:$rel',
+              );
+            }
+            await File(p.join(tab.repoRoot, rel)).writeAsString(versions.base!);
+            await _gitService.markResolved(tab.repoRoot, rel);
+        }
+      }
+    });
+  }
+
+  /// Writes merged conflict text to disk and optionally stages it as resolved.
+  Future<void> saveMergedFile(
+    RepoTabState tab,
+    String relPath,
+    String text, {
+    required Encoding encoding,
+    bool markResolved = true,
+  }) async {
+    await runCommand(tab, () async {
+      final full = p.join(tab.repoRoot, relPath);
+      await File(full).writeAsBytes(encodeConflictText(text, encoding));
+      if (markResolved) {
+        await _gitService.markResolved(tab.repoRoot, relPath);
+      }
+    });
   }
 
   void _scheduleAutoFetchForTab(RepoTabState tab) {

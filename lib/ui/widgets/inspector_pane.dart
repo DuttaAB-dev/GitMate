@@ -8,6 +8,7 @@ import '../../models/git_models.dart';
 import '../../services/patch_builder.dart';
 import '../../state/git_controller.dart';
 import '../dialogs/export_review_dialog.dart';
+import '../dialogs/conflict_resolver_dialog.dart';
 import '../dialogs/stage_lines_dialog.dart';
 
 enum _DiffSource { unstaged, staged, head }
@@ -470,6 +471,15 @@ class _InspectorPaneState extends State<InspectorPane> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12),
                   ),
+                ),
+                TextButton(
+                  onPressed: () => showConflictResolver(
+                    context,
+                    controller: widget.controller,
+                    tab: widget.tab,
+                    focusPath: file.path,
+                  ),
+                  child: const Text('Resolve…'),
                 ),
                 TextButton(
                   onPressed: () =>

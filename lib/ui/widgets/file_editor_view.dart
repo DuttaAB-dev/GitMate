@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../../state/git_controller.dart';
+import '../dialogs/conflict_resolver_dialog.dart';
 
 /// Quick-edit text editor for one repository file, shown in its own
 /// workspace tab (see [GitController.openFileEditor]).
@@ -793,12 +794,13 @@ class _FileEditorViewState extends State<FileEditorView> {
 
   Future<void> _openResolver(RepoTabState repo) async {
     if (!await _saveBeforeResolving() || !mounted) return;
-    if (mounted) {
-      DesktopUtils.showToast(
-        context,
-        'Three-way conflict resolver arrives in Phase 12.',
-      );
-    }
+    await showConflictResolver(
+      context,
+      controller: widget.controller,
+      tab: repo,
+      paths: [_editor.relPath],
+      focusPath: _editor.relPath,
+    );
   }
 
   Widget _buildConflictNotice(ThemeData theme, RepoTabState repo) {

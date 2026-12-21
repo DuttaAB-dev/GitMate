@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
+import '../../models/git_models.dart';
 import '../../models/shortcut_models.dart';
 import '../../services/git_exception.dart';
 import '../../services/git_service.dart';
@@ -13,14 +14,25 @@ import '../../services/git_service_advanced.dart';
 import '../../state/git_controller.dart';
 import '../dialogs/action_search_dialog.dart';
 import '../dialogs/auth_dialog.dart';
+import '../dialogs/bisect_dialog.dart';
+import '../dialogs/clean_dialog.dart';
 import '../dialogs/clone_dialog.dart';
+import '../dialogs/conflict_resolver_dialog.dart';
 import '../dialogs/export_review_dialog.dart';
 import '../dialogs/git_progress_dialog.dart';
 import '../dialogs/init_repo_dialog.dart';
+import '../dialogs/merge_dialog.dart';
+import '../dialogs/merge_tool_dialog.dart';
+import '../dialogs/rebase_dialog.dart';
 import '../dialogs/remote_options_dialog.dart';
 import '../dialogs/remotes_dialog.dart';
+import '../dialogs/resolve_conflict_dialog.dart';
 import '../dialogs/review_patch_viewer_dialog.dart';
 import '../dialogs/stage_lines_dialog.dart';
+import '../dialogs/stash_dialog.dart';
+import '../dialogs/tags_dialog.dart';
+import '../dialogs/tools_dialogs.dart';
+import '../dialogs/worktrees_dialog.dart';
 import '../widgets/app_menu_bar.dart';
 import '../widgets/command_console_bar.dart';
 import '../widgets/diff_tab_view.dart';
@@ -29,6 +41,7 @@ import '../widgets/file_editor_view.dart';
 import '../widgets/file_status_table.dart';
 import '../widgets/inspector_pane.dart';
 import '../widgets/log_graph_view.dart';
+import '../widgets/operation_banner.dart';
 import '../widgets/refs_sidebar_pane.dart';
 import '../widgets/top_toolbar.dart';
 import '../widgets/welcome_view.dart';
@@ -168,6 +181,121 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openRemotes(RepoTabState tab) async {
     await RemotesDialog.show(context, controller: controller, tab: tab);
+  }
+
+  Future<void> _openResolveConflicts(
+    RepoTabState tab, {
+    List<String>? paths,
+  }) async {
+    final conflicted = tab.files.where((f) => f.isConflicted).toList();
+    if (conflicted.isEmpty) {
+      DesktopUtils.showToast(context, 'No unresolved conflicts.');
+      return;
+    }
+    if (paths != null && paths.length == 1) {
+      final targets = conflicted.where((f) => f.path == paths.first).toList();
+      if (targets.isNotEmpty) {
+        final quick = await ResolveConflictDialog.show(
+          context,
+          repoRoot: tab.repoRoot,
+          entries: targets,
+        );
+        if (quick == null || !mounted) return;
+        if (quick.accept != null) {
+          await controller.resolveConflictPaths(tab, paths, quick.accept!);
+          return;
+        }
+      }
+    }
+    await showConflictResolver(
+      context,
+      controller: controller,
+      tab: tab,
+      paths: paths,
+    );
+  }
+
+  Future<String?> _promptCommitRef(String title, String label) async {
+    final ctrl = TextEditingController();
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AppDialog(
+        title: title,
+        icon: Icons.commit,
+        width: 440,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Continue'),
+          ),
+        ],
+        child: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: AppTheme.monoStyle(fontSize: 12.5),
+          decoration: InputDecoration(labelText: label),
+          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+        ),
+      ),
+    );
+    ctrl.dispose();
+    return (res == null || res.isEmpty) ? null : res;
+  }
+
+  Future<void> _operationAction(RepoTabState tab, String action) async {
+    final svc = controller.gitService;
+    final op = tab.operationState.kind;
+    try {
+      await controller.runCommand(tab, () async {
+        switch (action) {
+          case 'continue':
+            switch (op) {
+              case RepoOperationKind.rebasing:
+                await svc.rebaseContinue(tab.repoRoot);
+              case RepoOperationKind.cherryPicking:
+                await svc.cherryPickContinue(tab.repoRoot);
+              case RepoOperationKind.reverting:
+                await svc.revertContinue(tab.repoRoot);
+              case RepoOperationKind.applyingMailbox:
+                await svc.amContinue(tab.repoRoot);
+              default:
+                break;
+            }
+          case 'skip':
+            switch (op) {
+              case RepoOperationKind.rebasing:
+                await svc.rebaseSkip(tab.repoRoot);
+              case RepoOperationKind.cherryPicking:
+                await svc.cherryPickSkip(tab.repoRoot);
+              default:
+                break;
+            }
+          case 'abort':
+            switch (op) {
+              case RepoOperationKind.merging:
+                await svc.abortMerge(tab.repoRoot);
+              case RepoOperationKind.rebasing:
+                await svc.rebaseAbort(tab.repoRoot);
+              case RepoOperationKind.cherryPicking:
+                await svc.cherryPickAbort(tab.repoRoot);
+              case RepoOperationKind.reverting:
+                await svc.revertAbort(tab.repoRoot);
+              case RepoOperationKind.applyingMailbox:
+                await svc.amAbort(tab.repoRoot);
+              case RepoOperationKind.bisecting:
+                await svc.bisectReset(tab.repoRoot);
+              case RepoOperationKind.none:
+                break;
+            }
+        }
+      });
+    } catch (e) {
+      if (mounted) DesktopUtils.showToast(context, '$e', isError: true);
+    }
   }
 
   Future<List<String>> _remoteNames(RepoTabState tab) async {
@@ -668,13 +796,144 @@ class _HomeScreenState extends State<HomeScreen> {
         );
         if (ok) await controller.discardFiles(tab, files);
       },
-      onStash: () => _toastPhase('Stash dialog arrives in Phase 12.'),
+      onStash: () {
+        if (tab != null) StashDialog.show(context, controller: controller, tab: tab);
+      },
+      onStashPop: () {
+        if (tab != null) {
+          controller.runCommand(
+            tab,
+            () => controller.gitService.stashPop(tab.repoRoot),
+          );
+        }
+      },
+      onClean: () {
+        if (tab != null) CleanDialog.show(context, controller: controller, tab: tab);
+      },
+      onResolveConflicts: () {
+        if (tab != null) _openResolveConflicts(tab);
+      },
       onSwitchBranch: () =>
           controller.setLeftPaneMode(LeftPaneMode.refs),
       onNewBranch: () =>
           controller.setLeftPaneMode(LeftPaneMode.refs),
-      onMerge: () => _toastPhase('Merge dialog arrives in Phase 12.'),
-      onRebase: () => _toastPhase('Rebase dialog arrives in Phase 12.'),
+      onMerge: () {
+        if (tab != null) MergeDialog.show(context, controller: controller, tab: tab);
+      },
+      onRebase: () {
+        if (tab != null) RebaseDialog.show(context, controller: controller, tab: tab);
+      },
+      onInteractiveRebase: () async {
+        if (tab == null) return;
+        final base = await _promptCommitRef(
+          'Interactive Rebase',
+          'Base commit/ref (e.g. HEAD~5 or main)',
+        );
+        if (base != null && mounted) {
+          await InteractiveRebaseDialog.show(
+            context,
+            controller: controller,
+            tab: tab,
+            baseSha: base,
+          );
+        }
+      },
+      onCherryPick: () async {
+        if (tab == null) return;
+        final sha = await _promptCommitRef('Cherry-pick Commit', 'Commit SHA or ref');
+        if (sha != null && mounted) {
+          await controller.runCommand(
+            tab,
+            () => controller.gitService.cherryPick(tab.repoRoot, [sha]),
+          );
+        }
+      },
+      onRevert: () async {
+        if (tab == null) return;
+        final sha = await _promptCommitRef('Revert Commit', 'Commit SHA or ref');
+        if (sha != null && mounted) {
+          await controller.runCommand(
+            tab,
+            () => controller.gitService.revert(tab.repoRoot, [sha]),
+          );
+        }
+      },
+      onTags: () {
+        if (tab != null) TagsDialog.show(context, controller: controller, tab: tab);
+      },
+      onBisect: () {
+        if (tab != null) BisectDialog.show(context, controller: controller, tab: tab);
+      },
+      onOperationContinue: () {
+        if (tab != null) _operationAction(tab, 'continue');
+      },
+      onOperationSkip: () {
+        if (tab != null) _operationAction(tab, 'skip');
+      },
+      onOperationAbort: () {
+        if (tab != null) _operationAction(tab, 'abort');
+      },
+      onWorktrees: () {
+        if (tab != null) WorktreesDialog.show(context, controller: controller, tab: tab);
+      },
+      onSubmodulesInit: () {
+        if (tab != null) {
+          controller.runCommand(
+            tab,
+            () => controller.gitService.submoduleInit(tab.repoRoot),
+          );
+        }
+      },
+      onSubmodulesUpdate: () {
+        if (tab != null) {
+          controller.runCommand(
+            tab,
+            () => controller.gitService.submoduleUpdate(
+              tab.repoRoot,
+              init: true,
+              recursive: true,
+            ),
+          );
+        }
+      },
+      onSubmodulesSync: () {
+        if (tab != null) {
+          controller.runCommand(
+            tab,
+            () => controller.gitService.submoduleSync(tab.repoRoot),
+          );
+        }
+      },
+      onPatchTools: () {
+        if (tab != null) PatchToolsDialog.show(context, controller: controller, tab: tab);
+      },
+      onArchive: () {
+        if (tab != null) ArchiveDialog.show(context, controller: controller, tab: tab);
+      },
+      onGrep: () {
+        if (tab != null) GrepDialog.show(context, controller: controller, tab: tab);
+      },
+      onLfs: () {
+        if (tab != null) LfsDialog.show(context, controller: controller, tab: tab);
+      },
+      onSparseCheckout: () {
+        if (tab != null) {
+          SparseCheckoutDialog.show(context, controller: controller, tab: tab);
+        }
+      },
+      onRepoSettings: () {
+        if (tab != null) RepoConfigDialog.show(context, controller: controller, tab: tab);
+      },
+      onEditGitignore: () async {
+        if (tab == null) return;
+        final exists = await File('${tab.repoRoot}/.gitignore').exists();
+        await controller.openFileEditor(
+          tab,
+          '.gitignore',
+          initialText: exists ? null : '# Add ignore patterns\n',
+        );
+      },
+      onMergeToolConfig: () => showMergeToolDialog(context, controller),
       onToggleGraph: () {
         if (tab != null) controller.toggleLogView(tab);
       },
@@ -757,9 +1016,15 @@ class _HomeScreenState extends State<HomeScreen> {
         if (ok) await controller.discardFiles(tab, files);
       },
       onBranch: () => controller.setLeftPaneMode(LeftPaneMode.refs),
-      onMerge: () => _toastPhase('Merge dialog arrives in Phase 12.'),
-      onRebase: () => _toastPhase('Rebase dialog arrives in Phase 12.'),
-      onStash: () => _toastPhase('Stash dialog arrives in Phase 12.'),
+      onMerge: () {
+        if (tab != null) MergeDialog.show(context, controller: controller, tab: tab);
+      },
+      onRebase: () {
+        if (tab != null) RebaseDialog.show(context, controller: controller, tab: tab);
+      },
+      onStash: () {
+        if (tab != null) StashDialog.show(context, controller: controller, tab: tab);
+      },
       onGraph: () {
         if (tab != null) controller.toggleLogView(tab);
       },
@@ -815,6 +1080,14 @@ class _HomeScreenState extends State<HomeScreen> {
       bind(AppShortcutAction.fetch, () => _runFetch(tab));
       bind(AppShortcutAction.pull, () => _runPull(tab));
       bind(AppShortcutAction.push, () => _runPush(tab));
+      bind(
+        AppShortcutAction.merge,
+        () => MergeDialog.show(context, controller: controller, tab: tab),
+      );
+      bind(
+        AppShortcutAction.stash,
+        () => StashDialog.show(context, controller: controller, tab: tab),
+      );
       bind(AppShortcutAction.graph, () => controller.toggleLogView(tab));
       bind(AppShortcutAction.log, () => controller.toggleLogView(tab));
       bind(AppShortcutAction.commit, () {
@@ -912,16 +1185,42 @@ class _HomeScreenState extends State<HomeScreen> {
       RepoTabEntry(:final repo) => _RepositoryWorkspace(
         controller: controller,
         tab: repo,
+        onResolveConflicts: (paths) => _openResolveConflicts(repo, paths: paths),
+        onOperationAction: (action) => _operationAction(repo, action),
+        onBisectAction: (action) async {
+          final svc = controller.gitService;
+          await controller.runCommand(repo, () async {
+            switch (action) {
+              case 'good':
+                await svc.bisectGood(repo.repoRoot);
+              case 'bad':
+                await svc.bisectBad(repo.repoRoot);
+              case 'skip':
+                await svc.bisectSkip(repo.repoRoot);
+              case 'reset':
+                await svc.bisectReset(repo.repoRoot);
+            }
+          });
+        },
       ),
     };
   }
 }
 
 class _RepositoryWorkspace extends StatelessWidget {
-  const _RepositoryWorkspace({required this.controller, required this.tab});
+  const _RepositoryWorkspace({
+    required this.controller,
+    required this.tab,
+    required this.onResolveConflicts,
+    required this.onOperationAction,
+    required this.onBisectAction,
+  });
 
   final GitController controller;
   final RepoTabState tab;
+  final ValueChanged<List<String>?> onResolveConflicts;
+  final ValueChanged<String> onOperationAction;
+  final ValueChanged<String> onBisectAction;
 
   @override
   Widget build(BuildContext context) {
@@ -989,19 +1288,18 @@ class _RepositoryWorkspace extends StatelessWidget {
             Expanded(
               child: Column(
                 children: [
-                  if (tab.operationState.isInProgress)
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      color: const Color(0xFFD29922).withValues(alpha: 0.16),
-                      child: Text(
-                        '${tab.operationState.label} in progress',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
+                  OperationBanner(
+                    controller: controller,
+                    tab: tab,
+                    onResolveAll: () => onResolveConflicts(null),
+                    onContinue: () => onOperationAction('continue'),
+                    onSkip: () => onOperationAction('skip'),
+                    onAbort: () => onOperationAction('abort'),
+                    onBisectGood: () => onBisectAction('good'),
+                    onBisectBad: () => onBisectAction('bad'),
+                    onBisectSkip: () => onBisectAction('skip'),
+                    onBisectReset: () => onBisectAction('reset'),
+                  ),
                   if (tab.offlineNotice != null)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
@@ -1034,6 +1332,7 @@ class _RepositoryWorkspace extends StatelessWidget {
                           );
                         }
                       },
+                      onResolveConflict: (paths) => onResolveConflicts(paths),
                       onShowDiffFullScreen: (file) =>
                           controller.openWorkingCopyDiffTab(tab, file.path),
                     ),
