@@ -7,9 +7,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../../models/shortcut_models.dart';
+import '../../services/git_exception.dart';
+import '../../services/git_service.dart';
+import '../../services/git_service_advanced.dart';
 import '../../state/git_controller.dart';
 import '../dialogs/action_search_dialog.dart';
+import '../dialogs/auth_dialog.dart';
+import '../dialogs/clone_dialog.dart';
 import '../dialogs/export_review_dialog.dart';
+import '../dialogs/git_progress_dialog.dart';
+import '../dialogs/init_repo_dialog.dart';
+import '../dialogs/remote_options_dialog.dart';
+import '../dialogs/remotes_dialog.dart';
 import '../dialogs/review_patch_viewer_dialog.dart';
 import '../dialogs/stage_lines_dialog.dart';
 import '../widgets/app_menu_bar.dart';
@@ -66,6 +75,31 @@ class _HomeScreenState extends State<HomeScreen> {
       _windowService.onSettingsChanged = () => controller.reloadPreferences();
     }
     controller.confirmDiscardEditors = _confirmDiscardEditors;
+    controller.authPromptCallback = (remoteKey, error) async {
+      if (!mounted) return null;
+      return AuthDialog.show(
+        context,
+        errorMessage: error.message,
+        remoteHost: remoteKey,
+      );
+    };
+    controller.sshPassphrasePromptCallback = (remoteKey, error) async {
+      if (!mounted) return null;
+      return SshPassphraseDialog.show(
+        context,
+        errorMessage: error.message,
+        remoteHost: remoteKey,
+      );
+    };
+    controller.hostKeyPromptCallback = (host, knownHostsLines, error) async {
+      if (!mounted) return false;
+      return HostKeyDialog.show(
+        context,
+        host: host,
+        knownHostsLines: knownHostsLines,
+        errorMessage: error.message,
+      );
+    };
     controller.initialize();
   }
 
@@ -125,9 +159,311 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _initRepository() async {
-    final dir = await getDirectoryPath(confirmButtonText: 'Initialize Here');
-    if (dir == null) return;
-    await controller.initRepository(dir);
+    await InitRepoDialog.show(context, controller: controller);
+  }
+
+  Future<void> _openClone() async {
+    await CloneDialog.show(context, controller: controller);
+  }
+
+  Future<void> _openRemotes(RepoTabState tab) async {
+    await RemotesDialog.show(context, controller: controller, tab: tab);
+  }
+
+  Future<List<String>> _remoteNames(RepoTabState tab) async {
+    try {
+      final list = await controller.gitService.remotes(tab.repoRoot);
+      return list.map((r) => r.name).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _handleRemoteError(
+    RepoTabState tab,
+    Object error, {
+    required Future<void> Function() retry,
+    bool isPush = false,
+  }) async {
+    if (!mounted) return;
+    if (error is GitException) {
+      if (error.isNetworkError) {
+        DesktopUtils.showToast(context, error.message, isError: true);
+        return;
+      }
+      if (isPush && error.kind == GitErrorKind.nonFastForward) {
+        final choice = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AppDialog(
+            title: 'Push Rejected (Non-Fast-Forward)',
+            subtitle: 'Remote contains commits you do not have locally.',
+            icon: Icons.warning_amber_rounded,
+            width: 500,
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(ctx, 'pull_push'),
+                child: const Text('Pull then Push'),
+              ),
+              AppDestructiveButton(
+                label: 'Force with Lease…',
+                onPressed: () => Navigator.pop(ctx, 'force'),
+              ),
+            ],
+            child: AppInlineMessage(error.message, kind: AppMessageKind.warning),
+          ),
+        );
+        if (!mounted) return;
+        if (choice == 'pull_push') {
+          await _runPull(tab);
+          await _runPush(tab);
+        } else if (choice == 'force') {
+          await _confirmAndForcePush(tab);
+        }
+        return;
+      }
+      if (error.kind == GitErrorKind.localChangesWouldBeOverwritten) {
+        final stashAndRetry = await showAppConfirmDialog(
+          context,
+          title: 'Local Changes Would Be Overwritten',
+          message:
+              '${error.message}\n\nStash your local changes, retry the '
+              'operation, and pop the stash afterward?',
+          confirmLabel: 'Stash and Retry',
+        );
+        if (stashAndRetry && mounted) {
+          await controller.gitService.stashPush(
+            tab.repoRoot,
+            message: 'Smart Git Client auto-stash',
+          );
+          try {
+            await retry();
+          } finally {
+            try {
+              await controller.gitService.stashPop(tab.repoRoot);
+            } catch (_) {}
+            await controller.refreshTab(tab);
+          }
+        }
+        return;
+      }
+      DesktopUtils.showToast(context, error.message, isError: true);
+      return;
+    }
+    DesktopUtils.showToast(context, error.toString(), isError: true);
+  }
+
+  Future<void> _runFetch(
+    RepoTabState tab, {
+    String? remote,
+    bool all = false,
+    bool? prune,
+    bool? tags,
+  }) async {
+    final res = await runWithProgressDialog(
+      context,
+      title: 'Fetching…',
+      subtitle: tab.name,
+      icon: Icons.sync_outlined,
+      task: (onProgress, cancel) => controller.fetchTab(
+        tab,
+        remote: remote,
+        all: all,
+        prune: prune,
+        tags: tags,
+        onProgress: onProgress,
+        cancelToken: cancel,
+      ),
+    );
+    if (!mounted) return;
+    if (res.cancelled) {
+      DesktopUtils.showToast(context, 'Fetch cancelled.');
+    } else if (res.error != null) {
+      await _handleRemoteError(
+        tab,
+        res.error!,
+        retry: () => _runFetch(tab, remote: remote, all: all, prune: prune, tags: tags),
+      );
+    } else {
+      DesktopUtils.showToast(context, 'Fetch complete.');
+    }
+  }
+
+  Future<void> _runPull(
+    RepoTabState tab, {
+    PullMode? mode,
+    bool? autostash,
+    String? remote,
+    String? branch,
+  }) async {
+    final res = await runWithProgressDialog(
+      context,
+      title: 'Pulling…',
+      subtitle: tab.name,
+      icon: Icons.download_outlined,
+      task: (onProgress, cancel) => controller.pullTab(
+        tab,
+        mode: mode,
+        autostash: autostash,
+        remote: remote,
+        branch: branch,
+        onProgress: onProgress,
+        cancelToken: cancel,
+      ),
+    );
+    if (!mounted) return;
+    if (res.cancelled) {
+      DesktopUtils.showToast(context, 'Pull cancelled.');
+    } else if (res.error != null) {
+      await _handleRemoteError(
+        tab,
+        res.error!,
+        retry: () => _runPull(
+          tab,
+          mode: mode,
+          autostash: autostash,
+          remote: remote,
+          branch: branch,
+        ),
+      );
+    } else {
+      DesktopUtils.showToast(context, 'Pull complete.');
+    }
+  }
+
+  Future<void> _confirmAndForcePush(
+    RepoTabState tab, {
+    String? remote,
+    bool tags = false,
+  }) async {
+    final ok = await showAppConfirmDialog(
+      context,
+      title: 'Force Push with Lease?',
+      message:
+          'Force pushing "${tab.branchStatus.displayBranch}" rewrites remote '
+          'history using --force-with-lease --force-if-includes.\n\n'
+          'Remote commits you have not fetched will be protected.',
+      confirmLabel: 'Force Push with Lease',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    await _runPush(tab, remote: remote, forceWithLease: true, tags: tags);
+  }
+
+  Future<void> _runPush(
+    RepoTabState tab, {
+    String? remote,
+    bool? setUpstream,
+    bool forceWithLease = false,
+    bool tags = false,
+  }) async {
+    if (controller.confirmBeforePush && !forceWithLease) {
+      final ok = await showAppConfirmDialog(
+        context,
+        title: 'Push commits?',
+        message: 'Push "${tab.branchStatus.displayBranch}" to remote?',
+        confirmLabel: 'Push',
+      );
+      if (!ok || !mounted) return;
+    }
+    final res = await runWithProgressDialog(
+      context,
+      title: forceWithLease ? 'Force Pushing with Lease…' : 'Pushing…',
+      subtitle: tab.name,
+      icon: Icons.upload_outlined,
+      task: (onProgress, cancel) => controller.pushTab(
+        tab,
+        remote: remote,
+        setUpstream: setUpstream,
+        forceWithLease: forceWithLease,
+        tags: tags,
+        onProgress: onProgress,
+        cancelToken: cancel,
+      ),
+    );
+    if (!mounted) return;
+    if (res.cancelled) {
+      DesktopUtils.showToast(context, 'Push cancelled.');
+    } else if (res.error != null) {
+      await _handleRemoteError(
+        tab,
+        res.error!,
+        isPush: true,
+        retry: () => _runPush(
+          tab,
+          remote: remote,
+          setUpstream: setUpstream,
+          forceWithLease: forceWithLease,
+          tags: tags,
+        ),
+      );
+    } else {
+      DesktopUtils.showToast(context, 'Push complete.');
+    }
+  }
+
+  Future<void> _openFetchOptions(RepoTabState tab) async {
+    final remotes = await _remoteNames(tab);
+    if (!mounted) return;
+    final opts = await showFetchOptionsDialog(
+      context,
+      tab: tab,
+      remotes: remotes,
+      initialPrune: controller.pruneOnFetch,
+      initialTags: controller.fetchTags,
+    );
+    if (opts != null && mounted) {
+      await _runFetch(
+        tab,
+        remote: opts.remote,
+        all: opts.all,
+        prune: opts.prune,
+        tags: opts.tags,
+      );
+    }
+  }
+
+  Future<void> _openPullOptions(RepoTabState tab) async {
+    final remotes = await _remoteNames(tab);
+    if (!mounted) return;
+    final opts = await showPullOptionsDialog(
+      context,
+      tab: tab,
+      remotes: remotes,
+      initialMode: controller.pullMode,
+      initialAutostash: controller.autostash,
+    );
+    if (opts != null && mounted) {
+      await _runPull(
+        tab,
+        mode: opts.mode,
+        autostash: opts.autostash,
+        remote: opts.remote,
+        branch: opts.branch,
+      );
+    }
+  }
+
+  Future<void> _openPushOptions(RepoTabState tab) async {
+    final remotes = await _remoteNames(tab);
+    if (!mounted) return;
+    final opts = await showPushOptionsDialog(
+      context,
+      tab: tab,
+      remotes: remotes,
+    );
+    if (opts != null && mounted) {
+      await _runPush(
+        tab,
+        remote: opts.remote,
+        setUpstream: opts.setUpstream,
+        forceWithLease: opts.forceWithLease,
+        tags: opts.tags,
+      );
+    }
   }
 
   Future<void> _openInTerminal(String dir) async {
@@ -240,7 +576,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return AppMenuActions(
       onOpenRepository: _openRepository,
       onOpenRecentRepository: (path) => controller.openRepository(path),
-      onClone: () => _toastPhase('Clone dialog arrives in Phase 11.'),
+      onClone: _openClone,
       onInitRepository: _initRepository,
       onOpenReviewPatch: () => pickAndShowReviewPatch(context, controller),
       onCloseActiveTab: () => controller.closeTab(controller.activeIndex),
@@ -257,9 +593,45 @@ class _HomeScreenState extends State<HomeScreen> {
       onRevealInFileManager: () {
         if (tab != null) DesktopUtils.revealInFileManager(tab.repoRoot);
       },
-      onFetch: () => _toastPhase('Fetch dialog arrives in Phase 11.'),
-      onPull: () => _toastPhase('Pull dialog arrives in Phase 11.'),
-      onPush: () => _toastPhase('Push dialog arrives in Phase 11.'),
+      onFetch: () {
+        if (tab != null) _runFetch(tab);
+      },
+      onFetchAll: () {
+        if (tab != null) _runFetch(tab, all: true);
+      },
+      onFetchPrune: () {
+        if (tab != null) _runFetch(tab, prune: true);
+      },
+      onFetchOptions: () {
+        if (tab != null) _openFetchOptions(tab);
+      },
+      onPull: () {
+        if (tab != null) _runPull(tab);
+      },
+      onPullRebase: () {
+        if (tab != null) _runPull(tab, mode: PullMode.rebase);
+      },
+      onPullFfOnly: () {
+        if (tab != null) _runPull(tab, mode: PullMode.ffOnly);
+      },
+      onPullOptions: () {
+        if (tab != null) _openPullOptions(tab);
+      },
+      onPush: () {
+        if (tab != null) _runPush(tab);
+      },
+      onPushForceWithLease: () {
+        if (tab != null) _confirmAndForcePush(tab);
+      },
+      onPushTags: () {
+        if (tab != null) _runPush(tab, tags: true);
+      },
+      onPushOptions: () {
+        if (tab != null) _openPushOptions(tab);
+      },
+      onManageRemotes: () {
+        if (tab != null) _openRemotes(tab);
+      },
       onCommit: () {
         if (tab == null) return;
         tab.showLogView = false;
@@ -324,10 +696,43 @@ class _HomeScreenState extends State<HomeScreen> {
     final tab = controller.activeTab;
     return ToolbarActions(
       onOpenRepository: _openRepository,
-      onClone: () => _toastPhase('Clone dialog arrives in Phase 11.'),
-      onFetch: () => _toastPhase('Fetch dialog arrives in Phase 11.'),
-      onPull: () => _toastPhase('Pull dialog arrives in Phase 11.'),
-      onPush: () => _toastPhase('Push dialog arrives in Phase 11.'),
+      onClone: _openClone,
+      onFetch: () {
+        if (tab != null) _runFetch(tab);
+      },
+      onFetchAll: () {
+        if (tab != null) _runFetch(tab, all: true);
+      },
+      onFetchPrune: () {
+        if (tab != null) _runFetch(tab, prune: true);
+      },
+      onFetchOptions: () {
+        if (tab != null) _openFetchOptions(tab);
+      },
+      onPull: () {
+        if (tab != null) _runPull(tab);
+      },
+      onPullRebase: () {
+        if (tab != null) _runPull(tab, mode: PullMode.rebase);
+      },
+      onPullFfOnly: () {
+        if (tab != null) _runPull(tab, mode: PullMode.ffOnly);
+      },
+      onPullOptions: () {
+        if (tab != null) _openPullOptions(tab);
+      },
+      onPush: () {
+        if (tab != null) _runPush(tab);
+      },
+      onPushForceWithLease: () {
+        if (tab != null) _confirmAndForcePush(tab);
+      },
+      onPushTags: () {
+        if (tab != null) _runPush(tab, tags: true);
+      },
+      onPushOptions: () {
+        if (tab != null) _openPushOptions(tab);
+      },
       onCommit: () {
         if (tab == null) return;
         tab.showLogView = false;
@@ -394,6 +799,7 @@ class _HomeScreenState extends State<HomeScreen> {
     bind(AppShortcutAction.quit, () => _windowService.close());
     bind(AppShortcutAction.newTab, controller.openNewTab);
     bind(AppShortcutAction.openRepository, _openRepository);
+    bind(AppShortcutAction.clone, _openClone);
     bind(
       AppShortcutAction.closeTab,
       () => controller.closeTab(controller.activeIndex),
@@ -406,6 +812,9 @@ class _HomeScreenState extends State<HomeScreen> {
     bind(AppShortcutAction.toggleExpandedDiff, controller.toggleDiffExpanded);
     bind(AppShortcutAction.toggleConsole, controller.toggleConsole);
     if (tab != null) {
+      bind(AppShortcutAction.fetch, () => _runFetch(tab));
+      bind(AppShortcutAction.pull, () => _runPull(tab));
+      bind(AppShortcutAction.push, () => _runPush(tab));
       bind(AppShortcutAction.graph, () => controller.toggleLogView(tab));
       bind(AppShortcutAction.log, () => controller.toggleLogView(tab));
       bind(AppShortcutAction.commit, () {
@@ -487,8 +896,7 @@ class _HomeScreenState extends State<HomeScreen> {
       null || WelcomeTabEntry() => WelcomeView(
         controller: controller,
         onOpenRepository: _openRepository,
-        onCloneRepository: () =>
-            _toastPhase('Clone dialog arrives in Phase 11.'),
+        onCloneRepository: _openClone,
         onInitRepository: _initRepository,
       ),
       EditorTabEntry(:final editor) => FileEditorView(
@@ -592,6 +1000,14 @@ class _RepositoryWorkspace extends StatelessWidget {
                       child: Text(
                         '${tab.operationState.label} in progress',
                         style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  if (tab.offlineNotice != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                      child: AppInlineMessage(
+                        tab.offlineNotice!,
+                        kind: AppMessageKind.warning,
                       ),
                     ),
                   if (tab.lastError != null)

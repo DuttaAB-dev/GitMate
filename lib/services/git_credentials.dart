@@ -4,6 +4,80 @@ import 'package:path/path.dart' as p;
 
 import 'git_runner.dart';
 
+/// User-supplied credentials for retrying an authenticated Git operation.
+class GitAuthCredential {
+  const GitAuthCredential({
+    required this.username,
+    required this.password,
+    this.remember = true,
+    this.isPassphrase = false,
+  });
+
+  final String username;
+  final String password;
+  final bool remember;
+  final bool isPassphrase;
+}
+
+/// Extracted remote endpoint information (`protocol`, `host`, optional `port`).
+class RemoteEndpoint {
+  const RemoteEndpoint({
+    required this.protocol,
+    required this.host,
+    this.port,
+  });
+
+  final String protocol;
+  final String host;
+  final int? port;
+
+  String get key => port == null ? '$protocol://$host' : '$protocol://$host:$port';
+
+  /// Parses an HTTPS, SSH, or SCP-style remote URL (`git@host:org/repo.git`).
+  static RemoteEndpoint? tryParse(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+      return RemoteEndpoint(
+        protocol: uri.scheme.toLowerCase(),
+        host: uri.host,
+        port: uri.hasPort ? uri.port : null,
+      );
+    }
+
+    final scp = RegExp(r'^(?:[^@/\s]+@)?([A-Za-z0-9.\-]+):').firstMatch(trimmed);
+    if (scp != null) {
+      return RemoteEndpoint(
+        protocol: 'ssh',
+        host: scp.group(1)!,
+      );
+    }
+    return null;
+  }
+
+  /// Extracts a remote endpoint from a Git stderr message if possible.
+  static RemoteEndpoint? fromStderr(String stderr) {
+    final urlMatch = RegExp(
+      r"'((?:https?|ssh|git)://[^']+)'",
+    ).firstMatch(stderr);
+    if (urlMatch != null) return tryParse(urlMatch.group(1)!);
+
+    final sshMatch = RegExp(
+      r'(?:git@|ssh://[^@\s]+@)([A-Za-z0-9.\-]+)(?::(\d+))?',
+    ).firstMatch(stderr);
+    if (sshMatch != null) {
+      return RemoteEndpoint(
+        protocol: 'ssh',
+        host: sshMatch.group(1)!,
+        port: sshMatch.group(2) != null ? int.tryParse(sshMatch.group(2)!) : null,
+      );
+    }
+    return null;
+  }
+}
+
 /// Manages askpass helper scripts, credential storage, and SSH host keys.
 class GitCredentials {
   GitCredentials({required this.supportDir});

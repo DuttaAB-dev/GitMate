@@ -105,6 +105,7 @@ class GitService {
     bool recurseSubmodules = false,
     bool filterBlobNone = false,
     bool sparse = false,
+    Map<String, String>? environment,
     void Function(GitProgress progress)? onProgress,
     CommandCancelToken? cancelToken,
   }) {
@@ -122,6 +123,7 @@ class GitService {
     ];
     return runner.run(
       args,
+      environment: environment,
       onProgress: onProgress,
       cancelToken: cancelToken,
     );
@@ -906,6 +908,25 @@ class GitService {
   // ---------------------------------------------------------------------------
   // Config
   // ---------------------------------------------------------------------------
+
+  Future<String?> globalConfig(String key) async {
+    final res = await runner.run(
+      ['config', '--global', '--get', key],
+      readOnly: true,
+      allowedExitCodes: const {0, 1},
+    );
+    if (res.exitCode == 1) return null;
+    final val = res.stdout.trimRight();
+    return val.isEmpty ? null : val;
+  }
+
+  Future<String> defaultBranchName() async {
+    try {
+      return await globalConfig('init.defaultBranch') ?? 'main';
+    } catch (_) {
+      return 'main';
+    }
+  }
 
   Future<String?> getConfig(
     String repoPath,

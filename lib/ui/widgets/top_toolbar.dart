@@ -23,6 +23,15 @@ class ToolbarActions {
     required this.onStash,
     required this.onGraph,
     required this.onOpenTerminal,
+    this.onFetchAll,
+    this.onFetchPrune,
+    this.onFetchOptions,
+    this.onPullRebase,
+    this.onPullFfOnly,
+    this.onPullOptions,
+    this.onPushForceWithLease,
+    this.onPushTags,
+    this.onPushOptions,
   });
 
   final VoidCallback onOpenRepository;
@@ -39,6 +48,15 @@ class ToolbarActions {
   final VoidCallback onStash;
   final VoidCallback onGraph;
   final VoidCallback onOpenTerminal;
+  final VoidCallback? onFetchAll;
+  final VoidCallback? onFetchPrune;
+  final VoidCallback? onFetchOptions;
+  final VoidCallback? onPullRebase;
+  final VoidCallback? onPullFfOnly;
+  final VoidCallback? onPullOptions;
+  final VoidCallback? onPushForceWithLease;
+  final VoidCallback? onPushTags;
+  final VoidCallback? onPushOptions;
 }
 
 /// Tooltip and (possibly disabled) action for a toolbar [item].
@@ -91,10 +109,97 @@ class ToolbarActions {
   };
 }
 
-Color? _accent(ToolbarItem item) => switch (item) {
-  ToolbarItem.pull || ToolbarItem.fetch => const Color(0xFF58A6FF),
-  ToolbarItem.commit || ToolbarItem.push => const Color(0xFF3FB950),
+Color? _accent(ToolbarItem item, ThemeData theme) => switch (item) {
+  ToolbarItem.commit || ToolbarItem.push => theme.colorScheme.primary,
   _ => null,
+};
+
+List<Widget> _splitMenuItems(
+  ToolbarItem item,
+  ToolbarActions a,
+) => switch (item) {
+  ToolbarItem.fetch => [
+    ContextMenuItem(
+      label: 'Fetch Default',
+      icon: Icons.sync_outlined,
+      onPressed: a.onFetch,
+    ),
+    if (a.onFetchAll != null)
+      ContextMenuItem(
+        label: 'Fetch All Remotes',
+        icon: Icons.cloud_sync_outlined,
+        onPressed: a.onFetchAll,
+      ),
+    if (a.onFetchPrune != null)
+      ContextMenuItem(
+        label: 'Fetch & Prune',
+        icon: Icons.cleaning_services_outlined,
+        onPressed: a.onFetchPrune,
+      ),
+    if (a.onFetchOptions != null) ...[
+      const MenuSeparator(),
+      ContextMenuItem(
+        label: 'Fetch Options…',
+        icon: Icons.tune,
+        onPressed: a.onFetchOptions,
+      ),
+    ],
+  ],
+  ToolbarItem.pull => [
+    ContextMenuItem(
+      label: 'Pull (Default)',
+      icon: Icons.download_outlined,
+      onPressed: a.onPull,
+    ),
+    if (a.onPullRebase != null)
+      ContextMenuItem(
+        label: 'Pull with Rebase',
+        icon: Icons.linear_scale,
+        onPressed: a.onPullRebase,
+      ),
+    if (a.onPullFfOnly != null)
+      ContextMenuItem(
+        label: 'Pull Fast-Forward Only',
+        icon: Icons.fast_forward_outlined,
+        onPressed: a.onPullFfOnly,
+      ),
+    if (a.onPullOptions != null) ...[
+      const MenuSeparator(),
+      ContextMenuItem(
+        label: 'Pull Options…',
+        icon: Icons.tune,
+        onPressed: a.onPullOptions,
+      ),
+    ],
+  ],
+  ToolbarItem.push => [
+    ContextMenuItem(
+      label: 'Push (Default)',
+      icon: Icons.upload_outlined,
+      onPressed: a.onPush,
+    ),
+    if (a.onPushTags != null)
+      ContextMenuItem(
+        label: 'Push Tags',
+        icon: Icons.local_offer_outlined,
+        onPressed: a.onPushTags,
+      ),
+    if (a.onPushForceWithLease != null)
+      ContextMenuItem(
+        label: 'Force Push with Lease…',
+        icon: Icons.warning_amber_rounded,
+        onPressed: a.onPushForceWithLease,
+      ),
+    if (a.onPushOptions != null) ...[
+      const MenuSeparator(),
+      ContextMenuItem(
+        label: 'Push Options…',
+        icon: Icons.tune,
+        onPressed: a.onPushOptions,
+      ),
+    ],
+  ],
+  _ => const [],
 };
 
 /// Main action toolbar shown as its own row. Which buttons appear, and
@@ -130,14 +235,18 @@ class TopToolbar extends StatelessWidget {
         controller,
         actions,
       );
+      final menuItems = onPressed == null
+          ? const <Widget>[]
+          : _splitMenuItems(item, actions);
       children.add(
         _ToolbarButton(
           icon: item.icon,
           label: item.label,
           tooltip: tooltip,
           showLabel: !iconsOnly,
-          accentColor: _accent(item),
+          accentColor: _accent(item, theme),
           onPressed: onPressed,
+          dropdownItems: menuItems,
         ),
       );
     }
@@ -262,7 +371,7 @@ class MenuBarToolbarStrip extends StatelessWidget {
               size: buttonSize,
               icon: item.icon,
               tooltip: '${item.menuLabel} — $tooltip',
-              accentColor: _accent(item),
+              accentColor: _accent(item, Theme.of(context)),
               onPressed: onPressed,
             ),
           );
@@ -499,6 +608,7 @@ class _ToolbarButton extends StatelessWidget {
     required this.onPressed,
     required this.showLabel,
     this.accentColor,
+    this.dropdownItems = const [],
   });
 
   final IconData icon;
@@ -507,6 +617,7 @@ class _ToolbarButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final bool showLabel;
   final Color? accentColor;
+  final List<Widget> dropdownItems;
 
   @override
   Widget build(BuildContext context) {
@@ -516,7 +627,7 @@ class _ToolbarButton extends StatelessWidget {
         ? theme.disabledColor
         : (accentColor ?? theme.colorScheme.onSurface);
 
-    return Tooltip(
+    final mainButton = Tooltip(
       message: showLabel ? tooltip : '$label — $tooltip',
       child: HoverSurface(
         onTap: onPressed,
@@ -546,6 +657,37 @@ class _ToolbarButton extends StatelessWidget {
               : Icon(icon, size: 18, color: color),
         ),
       ),
+    );
+
+    if (dropdownItems.isEmpty) return mainButton;
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        mainButton,
+        Builder(
+          builder: (arrowCtx) => HoverSurface(
+            onTap: enabled
+                ? () {
+                    final box = arrowCtx.findRenderObject() as RenderBox;
+                    final pos = box.localToGlobal(Offset(0, box.size.height));
+                    ContextMenuHost.maybeOf(arrowCtx)?.show(pos, dropdownItems);
+                  }
+                : null,
+            child: SizedBox(
+              width: 16,
+              height: showLabel ? 42 : 28,
+              child: Icon(
+                Icons.arrow_drop_down,
+                size: 14,
+                color: enabled
+                    ? theme.colorScheme.onSurface.withValues(alpha: 0.75)
+                    : theme.disabledColor,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

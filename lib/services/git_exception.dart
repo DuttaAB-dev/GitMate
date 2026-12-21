@@ -52,11 +52,16 @@ class GitException implements Exception {
 
   bool get isAuthError => kind == GitErrorKind.authFailed;
   bool get isNetworkError => kind == GitErrorKind.network;
+  bool get isHostKeyError => kind == GitErrorKind.hostKeyUnknown;
+  bool get isSshPassphraseError =>
+      stderr.toLowerCase().contains('passphrase') ||
+      stderr.toLowerCase().contains('permission denied (publickey)');
 
   /// Classifies a failed `git` command from stderr/stdout and exit code.
   ///
-  /// Network errors are intentionally checked before auth errors so an
-  /// offline server never triggers a login prompt.
+  /// Explicit network errors are checked before auth errors so an offline
+  /// server never triggers a login prompt, while HTTP 401/403 ("unable to
+  /// access ... returned error: 403") is still classified as [authFailed].
   static GitErrorKind classify({
     required String stderr,
     String stdout = '',
@@ -73,24 +78,31 @@ class GitException implements Exception {
       return GitErrorKind.hostKeyUnknown;
     }
 
-    // Check network failures BEFORE auth failures.
+    // Check explicit network failures BEFORE auth failures.
     if (lower.contains('could not resolve host') ||
         lower.contains('connection refused') ||
         lower.contains('timed out') ||
-        lower.contains('unable to access') ||
         lower.contains('no route to host') ||
         lower.contains('network is unreachable') ||
-        lower.contains('connection reset')) {
+        lower.contains('connection reset') ||
+        lower.contains('could not connect to server') ||
+        lower.contains('failed to connect to')) {
       return GitErrorKind.network;
     }
 
     if (lower.contains('authentication failed') ||
         lower.contains('could not read username') ||
+        lower.contains('could not read password') ||
+        lower.contains('enter passphrase') ||
         lower.contains('permission denied (publickey)') ||
         RegExp(r'\b40[13]\b').hasMatch(lower) ||
         lower.contains('invalid username or password') ||
-        lower.contains('repository not found') && lower.contains('fatal:')) {
+        (lower.contains('repository not found') && lower.contains('fatal:'))) {
       return GitErrorKind.authFailed;
+    }
+
+    if (lower.contains('unable to access')) {
+      return GitErrorKind.network;
     }
 
     if (lower.contains('[rejected]') ||
@@ -142,8 +154,19 @@ class GitException implements Exception {
       case GitErrorKind.notARepository:
         return 'This folder is not a Git repository.';
       case GitErrorKind.network:
-        return 'Remote unreachable.\n'
-            'Check your network/VPN connection or try again later.';
+        final hostMatch = RegExp(
+          r"unable to access '([^']+)'|Could not resolve host:\s*(\S+)",
+          caseSensitive: false,
+        ).firstMatch(stderr);
+        final target = hostMatch?.group(1) ?? hostMatch?.group(2);
+        final header = target != null
+            ? 'Remote unreachable ($target).'
+            : 'Remote unreachable.';
+        final firstLine = trimmed.split('\n').firstWhere(
+          (l) => l.trim().isNotEmpty,
+          orElse: () => 'Check your network/VPN connection or try again later.',
+        );
+        return '$header\n$firstLine';
       case GitErrorKind.authFailed:
         return 'Authentication failed for the remote repository.';
       case GitErrorKind.hostKeyUnknown:

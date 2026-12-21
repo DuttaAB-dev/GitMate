@@ -10,6 +10,8 @@ import '../models/git_models.dart';
 import '../models/session_models.dart';
 import '../models/shortcut_models.dart';
 import '../models/toolbar_models.dart';
+import '../services/git_credentials.dart';
+import '../services/git_exception.dart';
 import '../services/git_executable.dart';
 import '../services/git_runner.dart';
 import '../services/git_service.dart';
@@ -20,7 +22,19 @@ import 'diff_tab_state.dart';
 import 'repo_tree.dart';
 
 export '../models/session_models.dart';
+export '../services/git_credentials.dart' show GitAuthCredential, RemoteEndpoint;
 export 'diff_tab_state.dart';
+
+typedef GitAuthPromptCallback = Future<GitAuthCredential?> Function(
+  String remoteKey,
+  GitException error,
+);
+
+typedef GitHostKeyPromptCallback = Future<bool> Function(
+  String host,
+  String? knownHostsLines,
+  GitException error,
+);
 
 enum LeftPaneMode { files, refs }
 
@@ -178,6 +192,7 @@ class GitController extends ChangeNotifier {
   GitController({
     GitService? gitService,
     PreferencesService? prefs,
+    this._credentials,
   }) : _prefs = prefs {
     _gitService =
         gitService ??
@@ -194,13 +209,47 @@ class GitController extends ChangeNotifier {
   GitService get gitService => _gitService;
 
   final PreferencesService? _prefs;
+  GitCredentials? _credentials;
+  GitCredentials get credentials => _credentials ??= GitCredentials(
+    supportDir: _defaultSupportDir(),
+  );
   Timer? _pollTimer;
   Timer? _sessionSaveTimer;
+  final Map<String, Timer> _autoFetchTimers = {};
+  final Map<String, GitAuthCredential> _sessionCredentials = {};
+  final Map<String, Future<GitAuthCredential?>> _pendingAuthPrompts = {};
   bool _sessionTrackingEnabled = false;
   bool _isDisposed = false;
 
   /// Optional callback invoked before closing dirty editor tabs.
   DiscardEditorsCallback? confirmDiscardEditors;
+
+  /// Interactive prompt shown when a user-initiated remote command fails auth.
+  GitAuthPromptCallback? authPromptCallback;
+
+  /// Interactive prompt shown when an SSH key requires a passphrase.
+  GitAuthPromptCallback? sshPassphrasePromptCallback;
+
+  /// Interactive prompt shown when an SSH host key is unknown.
+  GitHostKeyPromptCallback? hostKeyPromptCallback;
+
+  static String _defaultSupportDir() {
+    if (Platform.isWindows) {
+      final base =
+          Platform.environment['APPDATA'] ?? Directory.systemTemp.path;
+      return p.join(base, 'SmartGitClient');
+    }
+    if (Platform.isMacOS) {
+      final home = Platform.environment['HOME'] ?? Directory.systemTemp.path;
+      return p.join(home, 'Library', 'Application Support', 'SmartGitClient');
+    }
+    final xdg = Platform.environment['XDG_CONFIG_HOME'];
+    final home = Platform.environment['HOME'] ?? Directory.systemTemp.path;
+    return p.join(
+      (xdg != null && xdg.isNotEmpty) ? xdg : p.join(home, '.config'),
+      'smart_git_client',
+    );
+  }
 
   // ---------------------------------------------------------------------------
   // Workspace tabs
@@ -340,6 +389,36 @@ class GitController extends ChangeNotifier {
   List<String> get recentCommitMessages =>
       List.unmodifiable(_recentCommitMessages);
 
+  List<String> _recentCloneUrls = [];
+  List<String> get recentCloneUrls => List.unmodifiable(_recentCloneUrls);
+
+  String? _defaultCloneDir;
+  String? get defaultCloneDir => _defaultCloneDir;
+
+  bool _autoFetchEnabled = true;
+  bool get autoFetchEnabled => _autoFetchEnabled;
+
+  int _autoFetchIntervalMinutes = 10;
+  int get autoFetchIntervalMinutes => _autoFetchIntervalMinutes;
+
+  PullMode _pullMode = PullMode.merge;
+  PullMode get pullMode => _pullMode;
+
+  bool _autostash = false;
+  bool get autostash => _autostash;
+
+  bool _pruneOnFetch = true;
+  bool get pruneOnFetch => _pruneOnFetch;
+
+  bool _fetchTags = true;
+  bool get fetchTags => _fetchTags;
+
+  bool _pushAutoSetupRemote = true;
+  bool get pushAutoSetupRemote => _pushAutoSetupRemote;
+
+  bool _confirmBeforePush = false;
+  bool get confirmBeforePush => _confirmBeforePush;
+
   SessionSnapshot? _restorableSession;
   SessionSnapshot? get restorableSession => _restorableSession;
   SessionSnapshot? get pendingSession => _restorableSession;
@@ -427,7 +506,21 @@ class GitController extends ChangeNotifier {
 
   void _loadPreferences(PreferencesService prefs) {
     _recentRepositories = prefs.getRecentRepositories();
+    _recentCloneUrls = prefs.getRecentCloneUrls();
     _recentCommitMessages = prefs.getRecentCommitMessages();
+    _defaultCloneDir = prefs.getDefaultCloneDir();
+    _autoFetchEnabled = prefs.getAutoFetchEnabled();
+    _autoFetchIntervalMinutes = prefs.getAutoFetchIntervalMinutes();
+    _pullMode = switch (prefs.getPullMode()) {
+      'rebase' => PullMode.rebase,
+      'ffOnly' => PullMode.ffOnly,
+      _ => PullMode.merge,
+    };
+    _autostash = prefs.getAutostash();
+    _pruneOnFetch = prefs.getPruneOnFetch();
+    _fetchTags = prefs.getFetchTags();
+    _pushAutoSetupRemote = prefs.getPushAutoSetupRemote();
+    _confirmBeforePush = prefs.getConfirmBeforePush();
     _restorableSession = prefs.getLastSession();
     _themeMode = prefs.getThemeMode();
     _diffViewMode = prefs.getDiffViewMode();
@@ -556,6 +649,7 @@ class GitController extends ChangeNotifier {
     _notify();
 
     await refreshTab(tab);
+    _scheduleAutoFetchForTab(tab);
     return true;
   }
 
@@ -633,6 +727,8 @@ class GitController extends ChangeNotifier {
     if (entry is EditorTabEntry) {
       entry.editor.text.removeListener(_onEditorChanged);
       entry.editor.dispose();
+    } else if (entry is RepoTabEntry) {
+      _cancelAutoFetchForRepo(entry.repo.repoRoot);
     }
     _entries.removeAt(index);
     if (_entries.isEmpty) {
@@ -665,9 +761,12 @@ class GitController extends ChangeNotifier {
     }
     final kept = _entries[keepIndex];
     for (final i in toClose) {
-      if (_entries[i] case EditorTabEntry(:final editor)) {
-        editor.text.removeListener(_onEditorChanged);
-        editor.dispose();
+      final entry = _entries[i];
+      if (entry is EditorTabEntry) {
+        entry.editor.text.removeListener(_onEditorChanged);
+        entry.editor.dispose();
+      } else if (entry is RepoTabEntry) {
+        _cancelAutoFetchForRepo(entry.repo.repoRoot);
       }
     }
     _entries
@@ -695,6 +794,8 @@ class GitController extends ChangeNotifier {
       if (removed is EditorTabEntry) {
         removed.editor.text.removeListener(_onEditorChanged);
         removed.editor.dispose();
+      } else if (removed is RepoTabEntry) {
+        _cancelAutoFetchForRepo(removed.repo.repoRoot);
       }
     }
     if (_activeIndex >= _entries.length) {
@@ -1091,6 +1192,460 @@ class GitController extends ChangeNotifier {
       _recentCommitMessages = _prefs.getRecentCommitMessages();
     }
     _notify();
+  }
+
+  Future<void> recordCloneUrl(String url) async {
+    await _prefs?.addRecentCloneUrl(url);
+    if (_prefs != null) {
+      _recentCloneUrls = _prefs.getRecentCloneUrls();
+    }
+    _notify();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Remote operations, credentials retry & auto-fetch
+  // ---------------------------------------------------------------------------
+
+  void setAutoFetchEnabled(bool value) {
+    _autoFetchEnabled = value;
+    unawaited(_prefs?.setAutoFetchEnabled(value));
+    _rescheduleAllAutoFetch();
+    _notify();
+  }
+
+  void setAutoFetchIntervalMinutes(int minutes) {
+    _autoFetchIntervalMinutes = minutes;
+    unawaited(_prefs?.setAutoFetchIntervalMinutes(minutes));
+    _rescheduleAllAutoFetch();
+    _notify();
+  }
+
+  void setDefaultCloneDir(String? dir) {
+    _defaultCloneDir = (dir == null || dir.trim().isEmpty) ? null : dir.trim();
+    unawaited(_prefs?.setDefaultCloneDir(_defaultCloneDir));
+    _notify();
+  }
+
+  void setPullMode(PullMode mode) {
+    _pullMode = mode;
+    unawaited(_prefs?.setPullMode(mode.name));
+    _notify();
+  }
+
+  void setAutostash(bool value) {
+    _autostash = value;
+    unawaited(_prefs?.setAutostash(value));
+    _notify();
+  }
+
+  void setPruneOnFetch(bool value) {
+    _pruneOnFetch = value;
+    unawaited(_prefs?.setPruneOnFetch(value));
+    _notify();
+  }
+
+  void setFetchTags(bool value) {
+    _fetchTags = value;
+    unawaited(_prefs?.setFetchTags(value));
+    _notify();
+  }
+
+  void setPushAutoSetupRemote(bool value) {
+    _pushAutoSetupRemote = value;
+    unawaited(_prefs?.setPushAutoSetupRemote(value));
+    _notify();
+  }
+
+  void setConfirmBeforePush(bool value) {
+    _confirmBeforePush = value;
+    unawaited(_prefs?.setConfirmBeforePush(value));
+    _notify();
+  }
+
+  void _scheduleAutoFetchForTab(RepoTabState tab) {
+    _cancelAutoFetchForRepo(tab.repoRoot);
+    if (!_autoFetchEnabled || _autoFetchIntervalMinutes <= 0 || _isDisposed) {
+      return;
+    }
+    _autoFetchTimers[tab.repoRoot] = Timer.periodic(
+      Duration(minutes: _autoFetchIntervalMinutes),
+      (_) => unawaited(autoFetchTab(tab)),
+    );
+  }
+
+  void _cancelAutoFetchForRepo(String repoRoot) {
+    _autoFetchTimers.remove(repoRoot)?.cancel();
+  }
+
+  void _rescheduleAllAutoFetch() {
+    for (final timer in _autoFetchTimers.values) {
+      timer.cancel();
+    }
+    _autoFetchTimers.clear();
+    if (!_autoFetchEnabled || _autoFetchIntervalMinutes <= 0) return;
+    for (final tab in tabs) {
+      _scheduleAutoFetchForTab(tab);
+    }
+  }
+
+  /// Runs a silent, non-interactive `git fetch` in the background.
+  /// Failures never open a login dialog and only flag [tab.autoFetchFailed].
+  Future<void> autoFetchTab(RepoTabState tab) async {
+    if (tab.isBusy || tab.isRefreshing || _isDisposed) return;
+    try {
+      await credentials.ensureScripts();
+    } catch (_) {}
+    try {
+      final res = await _gitService.fetch(
+        tab.repoRoot,
+        all: true,
+        prune: _pruneOnFetch,
+        tags: false,
+        environment: credentials.nonInteractiveEnv,
+      );
+      if (res.cancelled || res.timedOut) return;
+      tab.autoFetchFailed = false;
+      tab.offlineNotice = null;
+      await refreshTab(tab);
+    } on GitException catch (e) {
+      tab.autoFetchFailed = true;
+      if (e.isNetworkError) {
+        tab.offlineNotice = e.message;
+      }
+      _notify();
+    } catch (_) {
+      tab.autoFetchFailed = true;
+      _notify();
+    }
+  }
+
+  Future<GitAuthCredential?> _promptAuthShared(
+    String remoteKey,
+    GitException error,
+  ) {
+    final existing = _pendingAuthPrompts[remoteKey];
+    if (existing != null) return existing;
+
+    final callback = error.isSshPassphraseError
+        ? (sshPassphrasePromptCallback ?? authPromptCallback)
+        : authPromptCallback;
+    if (callback == null) return Future.value(null);
+
+    final future = callback(remoteKey, error).whenComplete(() {
+      _pendingAuthPrompts.remove(remoteKey);
+    });
+    _pendingAuthPrompts[remoteKey] = future;
+    return future;
+  }
+
+  /// Runs a remote Git call, retrying with askpass credentials on auth errors
+  /// and prompting to trust unknown SSH host keys. Network errors are never
+  /// treated as auth errors and never open a login prompt.
+  Future<T> runWithAuthRetry<T>(
+    String remoteKey,
+    Future<T> Function(Map<String, String>? authEnv) action, {
+    String? workingDirectory,
+    RepoTabState? tab,
+    bool interactive = true,
+  }) async {
+    final cached = _sessionCredentials[remoteKey];
+    Map<String, String>? currentEnv;
+    if (cached != null) {
+      try {
+        await credentials.ensureScripts();
+      } catch (_) {}
+      currentEnv = credentials.authEnv(
+        username: cached.username,
+        password: cached.password,
+      );
+    }
+
+    var hostKeyTried = false;
+    while (true) {
+      try {
+        final result = await action(currentEnv);
+        if (tab != null) {
+          tab.offlineNotice = null;
+          tab.autoFetchFailed = false;
+        }
+        return result;
+      } on GitException catch (e) {
+        if (e.isNetworkError) {
+          if (tab != null) {
+            tab.offlineNotice = e.message;
+            _notify();
+          }
+          rethrow;
+        }
+
+        if (e.isHostKeyError && interactive && !hostKeyTried) {
+          final cb = hostKeyPromptCallback;
+          final endpoint =
+              RemoteEndpoint.fromStderr(e.stderr) ??
+              RemoteEndpoint.tryParse(remoteKey);
+          if (cb != null && endpoint != null) {
+            final scanned = await credentials.scanHostKey(
+              endpoint.host,
+              port: endpoint.port,
+            );
+            final trusted = await cb(endpoint.host, scanned, e);
+            if (trusted && scanned != null && scanned.isNotEmpty) {
+              await credentials.trustHostKey(scanned);
+              hostKeyTried = true;
+              continue;
+            }
+          }
+          rethrow;
+        }
+
+        if (!e.isAuthError || !interactive) rethrow;
+
+        // Clear any previously cached credentials that just failed.
+        if (currentEnv != null) {
+          _sessionCredentials.remove(remoteKey);
+          currentEnv = null;
+        }
+
+        final cred = await _promptAuthShared(remoteKey, e);
+        if (cred == null) rethrow;
+
+        try {
+          await credentials.ensureScripts();
+        } catch (_) {}
+        _sessionCredentials[remoteKey] = cred;
+        currentEnv = credentials.authEnv(
+          username: cred.username,
+          password: cred.password,
+        );
+
+        // If the retry succeeds and user asked to remember, save via helper.
+        final endpoint =
+            RemoteEndpoint.fromStderr(e.stderr) ??
+            RemoteEndpoint.tryParse(remoteKey);
+        try {
+          final res = await action(currentEnv);
+          if (cred.remember && !cred.isPassphrase && endpoint != null) {
+            try {
+              await credentials.approve(
+                _gitService.runner,
+                protocol: endpoint.protocol,
+                host: endpoint.port == null
+                    ? endpoint.host
+                    : '${endpoint.host}:${endpoint.port}',
+                username: cred.username,
+                password: cred.password,
+                workingDirectory: workingDirectory,
+              );
+            } catch (_) {}
+          }
+          if (tab != null) {
+            tab.offlineNotice = null;
+            tab.autoFetchFailed = false;
+          }
+          return res;
+        } on GitException catch (retryErr) {
+          if (retryErr.isAuthError) {
+            _sessionCredentials.remove(remoteKey);
+            currentEnv = null;
+            continue;
+          }
+          if (retryErr.isNetworkError && tab != null) {
+            tab.offlineNotice = retryErr.message;
+            _notify();
+          }
+          rethrow;
+        }
+      }
+    }
+  }
+
+  Future<String> _remoteKeyForRepo(RepoTabState tab, String? remoteName) async {
+    try {
+      final list = await _gitService.remotes(tab.repoRoot);
+      if (list.isEmpty) return tab.repoRoot;
+      final target = remoteName != null
+          ? list.where((r) => r.name == remoteName).firstOrNull
+          : (list.where((r) => r.name == 'origin').firstOrNull ?? list.first);
+      if (target != null && target.fetchUrl.isNotEmpty) {
+        return RemoteEndpoint.tryParse(target.fetchUrl)?.key ?? target.fetchUrl;
+      }
+    } catch (_) {}
+    return tab.repoRoot;
+  }
+
+  Future<CommandResult> fetchTab(
+    RepoTabState tab, {
+    String? remote,
+    bool all = false,
+    bool? prune,
+    bool? tags,
+    void Function(GitProgress progress)? onProgress,
+    CommandCancelToken? cancelToken,
+  }) async {
+    final key = await _remoteKeyForRepo(tab, remote);
+    tab.isBusy = true;
+    tab.lastError = null;
+    _notify();
+    try {
+      final res = await runWithAuthRetry(
+        key,
+        (env) => _gitService.fetch(
+          tab.repoRoot,
+          remote: remote,
+          all: all,
+          prune: prune ?? _pruneOnFetch,
+          tags: tags ?? _fetchTags,
+          environment: env,
+          onProgress: onProgress,
+          cancelToken: cancelToken,
+        ),
+        workingDirectory: tab.repoRoot,
+        tab: tab,
+      );
+      if (!res.cancelled) await refreshTab(tab);
+      return res;
+    } on GitException catch (e) {
+      if (!e.isNetworkError) tab.lastError = e.message;
+      rethrow;
+    } finally {
+      tab.isBusy = false;
+      _notify();
+    }
+  }
+
+  Future<CommandResult> pullTab(
+    RepoTabState tab, {
+    PullMode? mode,
+    bool? autostash,
+    String? remote,
+    String? branch,
+    void Function(GitProgress progress)? onProgress,
+    CommandCancelToken? cancelToken,
+  }) async {
+    final key = await _remoteKeyForRepo(tab, remote);
+    tab.isBusy = true;
+    tab.lastError = null;
+    _notify();
+    try {
+      final res = await runWithAuthRetry(
+        key,
+        (env) => _gitService.pull(
+          tab.repoRoot,
+          mode: mode ?? _pullMode,
+          autostash: autostash ?? _autostash,
+          remote: remote,
+          branch: branch,
+          environment: env,
+          onProgress: onProgress,
+          cancelToken: cancelToken,
+        ),
+        workingDirectory: tab.repoRoot,
+        tab: tab,
+      );
+      if (!res.cancelled) await refreshTab(tab);
+      return res;
+    } on GitException catch (e) {
+      if (!e.isNetworkError) tab.lastError = e.message;
+      rethrow;
+    } finally {
+      tab.isBusy = false;
+      _notify();
+    }
+  }
+
+  Future<CommandResult> pushTab(
+    RepoTabState tab, {
+    String? remote,
+    String? refspec,
+    bool? setUpstream,
+    bool forceWithLease = false,
+    bool tags = false,
+    void Function(GitProgress progress)? onProgress,
+    CommandCancelToken? cancelToken,
+  }) async {
+    var effectiveRemote = remote;
+    var effectiveSetUpstream = setUpstream ?? false;
+    var effectiveRefspec = refspec;
+
+    // D4: Push of a new branch sets upstream automatically when one remote exists.
+    if (tab.branchStatus.upstream == null &&
+        !tab.branchStatus.isDetached &&
+        tab.branchStatus.head.isNotEmpty &&
+        setUpstream == null &&
+        _pushAutoSetupRemote) {
+      try {
+        final remoteList = await _gitService.remotes(tab.repoRoot);
+        if (effectiveRemote == null && remoteList.length == 1) {
+          effectiveRemote = remoteList.first.name;
+          effectiveSetUpstream = true;
+          effectiveRefspec ??= tab.branchStatus.head;
+        }
+      } catch (_) {}
+    }
+
+    final key = await _remoteKeyForRepo(tab, effectiveRemote);
+    tab.isBusy = true;
+    tab.lastError = null;
+    _notify();
+    try {
+      final res = await runWithAuthRetry(
+        key,
+        (env) => _gitService.push(
+          tab.repoRoot,
+          remote: effectiveRemote,
+          refspec: effectiveRefspec,
+          setUpstream: effectiveSetUpstream,
+          forceWithLease: forceWithLease,
+          forceIfIncludes: forceWithLease,
+          tags: tags,
+          environment: env,
+          onProgress: onProgress,
+          cancelToken: cancelToken,
+        ),
+        workingDirectory: tab.repoRoot,
+        tab: tab,
+      );
+      if (!res.cancelled) await refreshTab(tab);
+      return res;
+    } on GitException catch (e) {
+      if (!e.isNetworkError) tab.lastError = e.message;
+      rethrow;
+    } finally {
+      tab.isBusy = false;
+      _notify();
+    }
+  }
+
+  Future<CommandResult> cloneRepository({
+    required String url,
+    required String targetDir,
+    String? branch,
+    int? depth,
+    bool recurseSubmodules = false,
+    bool filterBlobNone = false,
+    void Function(GitProgress progress)? onProgress,
+    CommandCancelToken? cancelToken,
+  }) async {
+    final key = RemoteEndpoint.tryParse(url)?.key ?? url;
+    final res = await runWithAuthRetry(
+      key,
+      (env) => _gitService.clone(
+        url,
+        targetDir,
+        branch: branch,
+        depth: depth,
+        recurseSubmodules: recurseSubmodules,
+        filterBlobNone: filterBlobNone,
+        environment: env,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      ),
+    );
+    if (!res.cancelled && !res.timedOut) {
+      await recordCloneUrl(url);
+      await openRepository(targetDir);
+    }
+    return res;
   }
 
   Future<ReviewExport> buildReviewExport(
@@ -1557,6 +2112,10 @@ class GitController extends ChangeNotifier {
     _isDisposed = true;
     _pollTimer?.cancel();
     _sessionSaveTimer?.cancel();
+    for (final timer in _autoFetchTimers.values) {
+      timer.cancel();
+    }
+    _autoFetchTimers.clear();
     for (final e in _entries) {
       if (e is EditorTabEntry) {
         e.editor.text.removeListener(_onEditorChanged);

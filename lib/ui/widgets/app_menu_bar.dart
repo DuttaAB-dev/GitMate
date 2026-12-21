@@ -40,6 +40,16 @@ class AppMenuActions {
     required this.onShowShortcuts,
     required this.onShowAbout,
     required this.onSearchActions,
+    this.onFetchAll,
+    this.onFetchPrune,
+    this.onFetchOptions,
+    this.onPullRebase,
+    this.onPullFfOnly,
+    this.onPullOptions,
+    this.onPushForceWithLease,
+    this.onPushTags,
+    this.onPushOptions,
+    this.onManageRemotes,
   });
 
   final VoidCallback onOpenRepository;
@@ -73,6 +83,16 @@ class AppMenuActions {
   final VoidCallback onShowShortcuts;
   final VoidCallback onShowAbout;
   final VoidCallback onSearchActions;
+  final VoidCallback? onFetchAll;
+  final VoidCallback? onFetchPrune;
+  final VoidCallback? onFetchOptions;
+  final VoidCallback? onPullRebase;
+  final VoidCallback? onPullFfOnly;
+  final VoidCallback? onPullOptions;
+  final VoidCallback? onPushForceWithLease;
+  final VoidCallback? onPushTags;
+  final VoidCallback? onPushOptions;
+  final VoidCallback? onManageRemotes;
 }
 
 sealed class AppMenuEntry {
@@ -426,23 +446,77 @@ List<AppSubmenu> buildAppMenuModel({
     AppSubmenu(
       label: 'Repository',
       children: [
-        AppMenuCommand(
+        AppSubmenu(
           label: 'Fetch',
           icon: Icons.sync_outlined,
-          shortcut: keys(AppShortcutAction.fetch),
-          onPressed: ready ? actions.onFetch : null,
+          children: [
+            AppMenuCommand(
+              label: 'Fetch Default',
+              shortcut: keys(AppShortcutAction.fetch),
+              onPressed: ready ? actions.onFetch : null,
+            ),
+            AppMenuCommand(
+              label: 'Fetch All Remotes',
+              onPressed: ready ? actions.onFetchAll : null,
+            ),
+            AppMenuCommand(
+              label: 'Fetch & Prune',
+              onPressed: ready ? actions.onFetchPrune : null,
+            ),
+            const AppMenuSeparator(),
+            AppMenuCommand(
+              label: 'Fetch Options…',
+              onPressed: ready ? actions.onFetchOptions : null,
+            ),
+          ],
         ),
-        AppMenuCommand(
+        AppSubmenu(
           label: 'Pull',
           icon: Icons.download_outlined,
-          shortcut: keys(AppShortcutAction.pull),
-          onPressed: ready ? actions.onPull : null,
+          children: [
+            AppMenuCommand(
+              label: 'Pull (Default)',
+              shortcut: keys(AppShortcutAction.pull),
+              onPressed: ready ? actions.onPull : null,
+            ),
+            AppMenuCommand(
+              label: 'Pull with Rebase',
+              onPressed: ready ? actions.onPullRebase : null,
+            ),
+            AppMenuCommand(
+              label: 'Pull Fast-Forward Only',
+              onPressed: ready ? actions.onPullFfOnly : null,
+            ),
+            const AppMenuSeparator(),
+            AppMenuCommand(
+              label: 'Pull Options…',
+              onPressed: ready ? actions.onPullOptions : null,
+            ),
+          ],
         ),
-        AppMenuCommand(
+        AppSubmenu(
           label: 'Push',
           icon: Icons.upload_outlined,
-          shortcut: keys(AppShortcutAction.push),
-          onPressed: ready ? actions.onPush : null,
+          children: [
+            AppMenuCommand(
+              label: 'Push (Default)',
+              shortcut: keys(AppShortcutAction.push),
+              onPressed: ready ? actions.onPush : null,
+            ),
+            AppMenuCommand(
+              label: 'Push Tags',
+              onPressed: ready ? actions.onPushTags : null,
+            ),
+            AppMenuCommand(
+              label: 'Force Push with Lease…',
+              onPressed: ready ? actions.onPushForceWithLease : null,
+            ),
+            const AppMenuSeparator(),
+            AppMenuCommand(
+              label: 'Push Options…',
+              onPressed: ready ? actions.onPushOptions : null,
+            ),
+          ],
         ),
         const AppMenuSeparator(),
         AppMenuCommand(
@@ -479,6 +553,12 @@ List<AppSubmenu> buildAppMenuModel({
           shortcut: keys(AppShortcutAction.exportForReview),
           onPressed: ready ? actions.onExportForReview : null,
           description: 'Export a .patch, .html, or .md review package',
+        ),
+        AppMenuCommand(
+          label: 'Remotes…',
+          icon: Icons.cloud_outlined,
+          onPressed: tab != null ? actions.onManageRemotes : null,
+          description: 'Add, edit, rename, remove, or prune remotes',
         ),
         AppMenuCommand(
           label: 'Open in Terminal',

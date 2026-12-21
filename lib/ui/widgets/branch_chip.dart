@@ -30,6 +30,9 @@ class BranchChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final branch = tab.branchStatus;
+    final hasWarning = tab.autoFetchFailed || tab.offlineNotice != null;
+    final warningTooltip = tab.offlineNotice ??
+        'Last background fetch failed. Click Fetch to retry.';
     final label = '⎇ ${branch.displayBranch}'
         '${branch.ahead > 0 ? ' ↑${branch.ahead}' : ''}'
         '${branch.behind > 0 ? ' ↓${branch.behind}' : ''}';
@@ -57,6 +60,17 @@ class BranchChip extends StatelessWidget {
                 fontWeight: FontWeight.w600,
               ),
             ),
+            if (hasWarning) ...[
+              const SizedBox(width: 4),
+              Tooltip(
+                message: warningTooltip,
+                child: const Icon(
+                  Icons.warning_amber_rounded,
+                  size: 13,
+                  color: Color(0xFFD29922),
+                ),
+              ),
+            ],
             const SizedBox(width: 2),
             Icon(
               Icons.arrow_drop_down,
