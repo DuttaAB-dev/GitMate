@@ -11,6 +11,7 @@ import '../../state/git_controller.dart';
 import '../dialogs/conflict_resolver_dialog.dart';
 import '../dialogs/export_review_dialog.dart';
 import '../dialogs/stage_lines_dialog.dart';
+import 'diff_status_bar.dart';
 
 enum _DiffSource {
   unstaged('Unstaged'),
@@ -652,9 +653,30 @@ class _InspectorPaneState extends State<InspectorPane> {
     );
   }
 
+  Widget _buildDiffTab() {
+    if (!widget.isDiffExpanded) return _buildDiffWithNotice();
+    // The expanded diff replaces the docks and their status bar.
+    final path = widget.tab.focusedPath;
+    final files = widget.tab.filteredFiles;
+    final index = files.indexWhere((f) => f.path == path);
+    return Column(
+      children: [
+        Expanded(child: _buildDiffWithNotice()),
+        DiffStatusBar(
+          subject: path ?? 'No file selected',
+          source: path == null ? null : _diffSource.label,
+          files: _diffFiles,
+          loading: _diffLoading,
+          fileIndex: index < 0 ? null : index + 1,
+          fileCount: files.length,
+        ),
+      ],
+    );
+  }
+
   /// The diff, with a notice on top for a conflicted file: its diff shows
   /// the conflict markers against HEAD, which is rarely what is wanted.
-  Widget _buildDiffTab() {
+  Widget _buildDiffWithNotice() {
     final file = _focusedFile;
     if (file == null || !file.isConflicted) return _buildDiffBody();
     final theme = Theme.of(context);

@@ -203,6 +203,17 @@ void main() {
       expect(find.byType(AppTabStrip), findsNothing);
       expect(find.byType(DockPaneTabStrip), findsNothing);
       expect(find.byType(SvnDiffViewer), findsOneWidget);
+      expect(find.byKey(const Key('diff_status_bar')), findsOneWidget);
+      final bar = find.byKey(const Key('diff_status_bar'));
+      for (final text in ['a.txt', 'Unstaged']) {
+        expect(
+          find.descendant(of: bar, matching: find.text(text)),
+          findsOneWidget,
+        );
+      }
+      // Right-aligned: the position ends at the bar's padding.
+      expect(tester.getRect(find.text('File 1 of 2')).right, 790);
+      expect(find.text('File 1 of 2'), findsOneWidget);
 
       final prevBtn = find.byTooltip('Previous file');
       final nextBtn = find.byTooltip('Next file');

@@ -5,6 +5,7 @@ import 'package:smart_git_client/services/git_service.dart';
 import 'package:smart_git_client/state/git_controller.dart';
 import 'package:smart_git_client/ui/layout/dock_layout.dart';
 import 'package:smart_git_client/ui/widgets/console_pane.dart';
+import 'package:smart_git_client/ui/widgets/diff_tab_view.dart';
 import 'package:smart_git_client/ui/widgets/log_graph_view.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
@@ -223,5 +224,79 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: '$size with filters');
     }
+  });
+
+  test('docks and their toggles are off while only the diff is shown', () {
+    final c = GitController();
+    addTearDown(c.dispose);
+    final tab = RepoTabState(repoRoot: '/r/a');
+    c.debugAddRepoTabs([tab]);
+    expect(c.docksVisible, isTrue);
+    c.setDiffExpanded(true);
+    expect(c.docksVisible, isFalse);
+    final before = c.paneLayout;
+    c.toggleConsole();
+    c.toggleLeftPane();
+    c.toggleInspectorPane();
+    expect(c.paneLayout, before);
+    // The graph takes precedence over the expanded diff and has docks.
+    tab.showLogView = true;
+    expect(c.docksVisible, isTrue);
+  });
+
+  testWidgets('diff tab has its own status bar', (tester) async {
+    final c = GitController();
+    addTearDown(c.dispose);
+    final diff = DiffTabState(
+      key: 'k',
+      title: 'a.txt',
+      description: 'a.txt (staged)',
+      content: (
+        files: const [
+          DiffFile(
+            path: 'a.txt',
+            hunks: [
+              DiffHunk(
+                header: '@@ -1 +1,2 @@',
+                oldStart: 1,
+                oldCount: 1,
+                newStart: 1,
+                newCount: 2,
+                lines: [
+                  DiffLine(
+                    type: DiffLineType.context,
+                    text: 'x',
+                    oldLineNumber: 1,
+                    newLineNumber: 1,
+                  ),
+                  DiffLine(
+                    type: DiffLineType.added,
+                    text: 'y',
+                    newLineNumber: 2,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+        newFileText: null,
+        unversionedPreview: null,
+        error: null,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: DiffTabView(controller: c, diff: diff)),
+      ),
+    );
+    final bar = find.byKey(const Key('diff_status_bar'));
+    expect(
+      find.descendant(
+        of: bar,
+        matching: find.text('1 hunk  ·  1 added, 0 removed, 0 modified'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('expand_dock_bottom_button')), findsNothing);
   });
 }

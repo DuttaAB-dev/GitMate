@@ -1746,9 +1746,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       newTabShortcutLabel: newTabLabel,
                     ),
                     Expanded(child: _buildBody()),
-                    // Repository tabs render their own status bar, which
-                    // also hosts the bottom dock's controls.
-                    if (controller.activeTab == null)
+                    // Repository and diff tabs render their own status bar.
+                    if (controller.activeTab == null &&
+                        controller.activeDiffTab == null)
                       DockStatusBar(info: StatusInfo(controller: controller)),
                   ],
                 ),
@@ -1810,6 +1810,7 @@ class _RepositoryWorkspace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (controller.showsDiffOnly) return _buildExpandedDiff(context);
     return ValueListenableBuilder<PaneLayout>(
       valueListenable: controller.paneLayoutNotifier,
       builder: (context, layout, _) {
@@ -1843,7 +1844,7 @@ class _RepositoryWorkspace extends StatelessWidget {
             DockPane.diff => DiffPane(
               controller: controller,
               tab: tab,
-              isDiffExpanded: controller.diffExpanded,
+              isDiffExpanded: false,
               onToggleDiffExpand: controller.toggleDiffExpanded,
             ),
             DockPane.commit => CommitPane(
@@ -1867,7 +1868,36 @@ class _RepositoryWorkspace extends StatelessWidget {
     );
   }
 
-  /// The area between the docks; the docks stay put whichever view is shown.
+  /// The expanded diff alone, with its own status bar and no docks.
+  Widget _buildExpandedDiff(BuildContext context) {
+    final files = tab.filteredFiles;
+    final idx = files.indexWhere((e) => e.path == tab.focusedPath);
+    final canPrev = files.isNotEmpty && idx > 0;
+    final canNext =
+        files.isNotEmpty && (idx == -1 || idx < files.length - 1);
+    void stepFile(int delta) {
+      if (files.isEmpty) return;
+      final nextIdx = idx == -1
+          ? 0
+          : (idx + delta).clamp(0, files.length - 1);
+      controller.selectFile(tab, files[nextIdx].path);
+    }
+
+    return Container(
+      key: const Key('expanded_diff_workspace'),
+      color: Theme.of(context).cardColor,
+      child: DiffPane(
+        controller: controller,
+        tab: tab,
+        isDiffExpanded: true,
+        onToggleDiffExpand: controller.toggleDiffExpanded,
+        onPreviousFile: canPrev ? () => stepFile(-1) : null,
+        onNextFile: canNext ? () => stepFile(1) : null,
+      ),
+    );
+  }
+
+  /// The area between the docks, which stay put in the graph and PR views.
   Widget _buildCenter(BuildContext context) {
     if (tab.showPullRequestsView) {
       return PullRequestsView(
@@ -1888,34 +1918,6 @@ class _RepositoryWorkspace extends StatelessWidget {
         tab: tab,
         initialCommitSha: tab.logJumpSha,
         onClose: () => controller.toggleLogView(tab),
-      );
-    }
-
-    if (controller.diffExpanded) {
-      final files = tab.filteredFiles;
-      final idx = files.indexWhere((e) => e.path == tab.focusedPath);
-      final canPrev = files.isNotEmpty && idx > 0;
-      final canNext =
-          files.isNotEmpty && (idx == -1 || idx < files.length - 1);
-      void stepFile(int delta) {
-        if (files.isEmpty) return;
-        final nextIdx = idx == -1
-            ? 0
-            : (idx + delta).clamp(0, files.length - 1);
-        controller.selectFile(tab, files[nextIdx].path);
-      }
-
-      return Container(
-        key: const Key('expanded_diff_workspace'),
-        color: Theme.of(context).cardColor,
-        child: DiffPane(
-          controller: controller,
-          tab: tab,
-          isDiffExpanded: true,
-          onToggleDiffExpand: controller.toggleDiffExpanded,
-          onPreviousFile: canPrev ? () => stepFile(-1) : null,
-          onNextFile: canNext ? () => stepFile(1) : null,
-        ),
       );
     }
 

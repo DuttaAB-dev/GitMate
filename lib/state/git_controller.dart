@@ -611,6 +611,19 @@ class GitController extends ChangeNotifier {
   bool _diffExpanded = false;
   bool get diffExpanded => _diffExpanded;
 
+  /// True while the active repository shows only the expanded diff, with no
+  /// docks. The graph and pull request views take precedence over it.
+  bool get showsDiffOnly {
+    final tab = activeTab;
+    return _diffExpanded &&
+        tab != null &&
+        !tab.showLogView &&
+        !tab.showPullRequestsView;
+  }
+
+  /// Whether the active tab currently shows the docks.
+  bool get docksVisible => activeTab != null && !showsDiffOnly;
+
   MenuBarPlacement _menuBarPlacement = MenuBarPlacement.insideTitleBar;
   MenuBarPlacement get menuBarPlacement => _menuBarPlacement;
 
@@ -2852,6 +2865,7 @@ class GitController extends ChangeNotifier {
   }
 
   void toggleLeftPane() {
+    if (showsDiffOnly) return;
     setLeftPaneVisible(!leftPaneVisible);
   }
 
@@ -2864,6 +2878,7 @@ class GitController extends ChangeNotifier {
   }
 
   void toggleInspectorPane() {
+    if (showsDiffOnly) return;
     setInspectorPaneVisible(!inspectorPaneVisible);
   }
 
@@ -2887,8 +2902,7 @@ class GitController extends ChangeNotifier {
   }
 
   void toggleConsole() {
-    // The console belongs to a repository; other tabs have no docks.
-    if (activeTab == null) return;
+    if (!docksVisible) return;
     if (consoleExpanded) {
       minimizePane(DockPane.console);
     } else {

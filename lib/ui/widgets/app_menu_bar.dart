@@ -306,7 +306,7 @@ List<AppSubmenu> buildAppMenuModel({
   AppMenuCommand check(
     String label,
     bool checked,
-    VoidCallback onPressed, {
+    VoidCallback? onPressed, {
     String? shortcut,
     String? description,
   }) => AppMenuCommand(
@@ -605,7 +605,7 @@ List<AppSubmenu> buildAppMenuModel({
           shortcut: s.keys(AppShortcutAction.toggleDirectoriesPane),
           description: 'Show or hide the left-hand Files / Refs pane.',
           controller.leftPaneVisible,
-          () => controller.setLeftPaneVisible(!controller.leftPaneVisible),
+          controller.showsDiffOnly ? null : controller.toggleLeftPane,
         ),
         check(
           'Inspector Pane',
@@ -613,9 +613,7 @@ List<AppSubmenu> buildAppMenuModel({
           description:
               'Show or hide the right-hand pane with Diff, Commit, History and Blame.',
           controller.inspectorPaneVisible,
-          () => controller.setInspectorPaneVisible(
-            !controller.inspectorPaneVisible,
-          ),
+          controller.showsDiffOnly ? null : controller.toggleInspectorPane,
         ),
         check(
           'Left Pane: Files',
@@ -724,10 +722,10 @@ List<AppSubmenu> buildAppMenuModel({
         const AppMenuSeparator(),
         AppMenuCommand(
           label: 'Git Command Console',
-          checked: s.hasTab && controller.consoleExpanded,
+          checked: controller.docksVisible && controller.consoleExpanded,
           shortcut: s.keys(AppShortcutAction.toggleConsole),
           description: "Show or hide this repository's Git command console.",
-          onPressed: s.hasTab ? controller.toggleConsole : null,
+          onPressed: controller.docksVisible ? controller.toggleConsole : null,
         ),
         AppMenuCommand(
           label: 'Expand / Restore Diff',
