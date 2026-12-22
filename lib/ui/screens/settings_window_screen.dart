@@ -6,6 +6,7 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import '../../models/shortcut_models.dart';
 import '../../models/toolbar_models.dart';
 import '../../services/git_service.dart';
+import '../../services/window_channel.dart';
 import '../../state/git_controller.dart';
 import '../dialogs/shortcut_editor_dialog.dart';
 import '../widgets/window_title_bar.dart';
@@ -102,7 +103,10 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
     _ownsWindowService = widget.windowService == null;
     _windowService =
         widget.windowService ??
-        WindowControlService(isSettingsWindow: widget.isStandaloneWindow);
+        WindowControlService(
+          channel: gitWindowControlsChannel,
+          isSettingsWindow: widget.isStandaloneWindow,
+        );
     _windowService.initialize().then((_) {
       if (!mounted) return;
       final caps = _windowService.capabilities;
@@ -402,7 +406,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
                 onSelected: (i) => setState(() => _page = i),
                 style: AppTabStyle.squircle,
                 color: theme.cardColor,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
               ),
               Expanded(
                 child: KeyedSubtree(

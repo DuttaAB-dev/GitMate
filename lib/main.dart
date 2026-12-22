@@ -4,6 +4,7 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import 'services/git_runner.dart';
 import 'services/git_service.dart';
 import 'services/preferences_service.dart';
+import 'services/window_channel.dart';
 import 'state/git_controller.dart';
 import 'ui/screens/home_screen.dart';
 import 'ui/screens/settings_window_screen.dart';
@@ -15,6 +16,7 @@ Future<void> main(List<String> args) async {
 
   final prefs = await PreferencesService.create();
   final windowService = WindowControlService(
+    channel: gitWindowControlsChannel,
     isSettingsWindow: isSettingsWindow,
   );
   await windowService.initialize();

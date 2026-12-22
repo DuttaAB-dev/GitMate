@@ -53,7 +53,7 @@ class WelcomeView extends StatelessWidget {
                           ),
                           Text(
                             ver != null
-                                ? 'Cross-platform Git desktop client • git ${ver.raw}'
+                                ? 'Cross-platform Git desktop client • git $ver'
                                       '${ver.isSupported ? '' : ' (2.30+ recommended)'}'
                                 : 'Cross-platform Git desktop client (git binary not detected)',
                             overflow: TextOverflow.ellipsis,
@@ -82,7 +82,7 @@ class WelcomeView extends StatelessWidget {
                   const SizedBox(height: 12),
                 ] else if (!ver.isSupported) ...[
                   AppInlineMessage(
-                    'Detected git ${ver.raw}, which is older than 2.30. '
+                    'Detected git $ver, which is older than 2.30. '
                     'Upgrade git for full switch/restore/sparse-checkout support.',
                     kind: AppMessageKind.warning,
                   ),
@@ -97,35 +97,40 @@ class WelcomeView extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                 ],
-                Row(
-                  children: [
-                    Expanded(
-                      child: _ActionCard(
-                        icon: Icons.folder_open_outlined,
-                        title: 'Open Repository',
-                        subtitle: 'Open one or more local Git repositories.',
-                        onTap: onOpenRepository,
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: _ActionCard(
+                          icon: Icons.folder_open_outlined,
+                          title: 'Open Repository',
+                          subtitle:
+                              'Open one or more local Git repositories.',
+                          onTap: onOpenRepository,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _ActionCard(
-                        icon: Icons.cloud_download_outlined,
-                        title: 'Clone Repository',
-                        subtitle: 'Clone a remote Git URL into a local folder.',
-                        onTap: onCloneRepository,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _ActionCard(
+                          icon: Icons.cloud_download_outlined,
+                          title: 'Clone Repository',
+                          subtitle:
+                              'Clone a remote Git URL into a local folder.',
+                          onTap: onCloneRepository,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _ActionCard(
-                        icon: Icons.create_new_folder_outlined,
-                        title: 'Init Repository',
-                        subtitle: 'Initialize a new local Git repository.',
-                        onTap: onInitRepository,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _ActionCard(
+                          icon: Icons.create_new_folder_outlined,
+                          title: 'Init Repository',
+                          subtitle: 'Initialize a new local Git repository.',
+                          onTap: onInitRepository,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 24),
                 const Text(

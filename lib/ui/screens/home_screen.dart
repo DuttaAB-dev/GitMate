@@ -11,6 +11,7 @@ import '../../models/shortcut_models.dart';
 import '../../services/git_exception.dart';
 import '../../services/git_service.dart';
 import '../../services/git_service_advanced.dart';
+import '../../services/window_channel.dart';
 import '../../state/git_controller.dart';
 import '../dialogs/action_search_dialog.dart';
 import '../dialogs/auth_dialog.dart';
@@ -85,7 +86,9 @@ class _HomeScreenState extends State<HomeScreen> {
       onResume: _onWindowResumed,
     );
     _ownsWindowService = widget.windowService == null;
-    _windowService = widget.windowService ?? WindowControlService();
+    _windowService =
+        widget.windowService ??
+        WindowControlService(channel: gitWindowControlsChannel);
     if (_ownsWindowService) {
       _windowService.initialize().then((_) {
         if (!mounted) return;
@@ -828,8 +831,8 @@ class _HomeScreenState extends State<HomeScreen> {
           insetPadding: const EdgeInsets.all(24),
           clipBehavior: Clip.antiAlias,
           child: SizedBox(
-            width: (size.width - 64).clamp(640.0, 980.0),
-            height: (size.height - 64).clamp(480.0, 760.0),
+            width: (size.width - 48).clamp(320.0, 880.0),
+            height: (size.height - 48).clamp(300.0, 640.0),
             child: SettingsWindowScreen(
               controller: controller,
               windowService: _windowService,

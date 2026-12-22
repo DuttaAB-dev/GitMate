@@ -247,7 +247,7 @@ class CommandConsoleBar extends StatelessWidget {
                         Flexible(
                           child: Text(
                             controller.gitVersion != null
-                                ? 'git ${controller.gitVersion!.raw} ready'
+                                ? 'git ${controller.gitVersion!} ready'
                                 : 'Git Command Console ready',
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
