@@ -121,7 +121,7 @@ class GitService {
       url,
       targetDir,
     ];
-    return runner.run(
+    return runner.runRemote(
       args,
       environment: environment,
       onProgress: onProgress,
@@ -881,7 +881,7 @@ class GitService {
       if (tags) '--tags',
       if (!all && remote != null && remote.isNotEmpty) remote,
     ];
-    return runner.run(
+    return runner.runRemote(
       args,
       workingDirectory: repoPath,
       environment: environment,
@@ -912,9 +912,10 @@ class GitService {
       if (remote != null && remote.isNotEmpty) remote,
       if (branch != null && branch.isNotEmpty) branch,
     ];
-    return runner.run(
+    return runner.runRemote(
       args,
       workingDirectory: repoPath,
+      conflictConfig: true,
       environment: environment,
       onProgress: onProgress,
       cancelToken: cancelToken,
@@ -943,7 +944,7 @@ class GitService {
       if (remote != null && remote.isNotEmpty) remote,
       if (refspec != null && refspec.isNotEmpty) refspec,
     ];
-    return runner.run(
+    return runner.runRemote(
       args,
       workingDirectory: repoPath,
       environment: environment,

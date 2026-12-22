@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import 'git_exception.dart';
@@ -56,6 +58,18 @@ class GitRunner {
   /// Optional askpass script path used for `GIT_ASKPASS` / `SSH_ASKPASS`.
   String? askPassScriptPath;
 
+  /// Extra `-c key=value` flags passed to conflict-producing commands
+  /// (e.g. `merge.conflictStyle`, `rerere.enabled`).
+  List<String> extraConfig = const [];
+
+  /// Default SSH command used for remote ops when the user has not set
+  /// `GIT_SSH_COMMAND`.
+  static const String defaultSshCommand = 'ssh -o ConnectTimeout=20';
+
+  /// Default SSH command used for background/non-interactive remote ops.
+  static const String batchSshCommand =
+      'ssh -o ConnectTimeout=20 -o BatchMode=yes';
+
   static const List<String> baseFlags = [
     '-c',
     'color.ui=false',
@@ -79,12 +93,44 @@ class GitRunner {
     bool readOnly = false,
     String? editor,
     Map<String, String>? extra,
+  }) => _buildEnv(readOnly: readOnly, editor: editor, extra: extra);
+
+  /// Builds the environment map for a remote `git` subprocess call
+  /// (`fetch`, `pull`, `push`, `clone`, `ls-remote`).
+  ///
+  /// Sets `GIT_SSH_COMMAND` to [defaultSshCommand] (or [batchSshCommand] when
+  /// [batchMode] is true) unless the caller or process environment already
+  /// specifies `GIT_SSH_COMMAND`.
+  Map<String, String> buildEnvironmentForRemote({
+    bool readOnly = false,
+    bool batchMode = false,
+    String? editor,
+    Map<String, String>? extra,
+  }) => _buildEnv(
+    readOnly: readOnly,
+    isRemote: true,
+    batchMode: batchMode,
+    editor: editor,
+    extra: extra,
+  );
+
+  Map<String, String> _buildEnv({
+    bool readOnly = false,
+    bool isRemote = false,
+    bool batchMode = false,
+    String? editor,
+    Map<String, String>? extra,
   }) {
+    final hasCallerSshCmd =
+        (extra != null && extra.containsKey('GIT_SSH_COMMAND')) ||
+        (Platform.environment['GIT_SSH_COMMAND']?.isNotEmpty ?? false);
     final env = <String, String>{
       'GIT_TERMINAL_PROMPT': '0',
       'LC_ALL': 'C.UTF-8',
       'GIT_EDITOR': editor ?? 'true',
       if (readOnly) 'GIT_OPTIONAL_LOCKS': '0',
+      if (isRemote && !hasCallerSshCmd)
+        'GIT_SSH_COMMAND': batchMode ? batchSshCommand : defaultSshCommand,
       if (askPassScriptPath != null && askPassScriptPath!.isNotEmpty) ...{
         'GIT_ASKPASS': askPassScriptPath!,
         'SSH_ASKPASS': askPassScriptPath!,
@@ -114,9 +160,82 @@ class GitRunner {
     CommandCancelToken? cancelToken,
     Duration? timeout,
     Set<int> allowedExitCodes = const {0},
+  }) => _runImpl(
+    args,
+    workingDirectory: workingDirectory,
+    readOnly: readOnly,
+    isDiff: isDiff,
+    stdin: stdin,
+    editor: editor,
+    environment: environment,
+    onProgress: onProgress,
+    onStderrLine: onStderrLine,
+    cancelToken: cancelToken,
+    timeout: timeout,
+    allowedExitCodes: allowedExitCodes,
+  );
+
+  /// Runs a remote `git` command with safe `GIT_SSH_COMMAND` defaults.
+  Future<CommandResult> runRemote(
+    List<String> args, {
+    String? workingDirectory,
+    bool batchMode = false,
+    bool conflictConfig = false,
+    Map<String, String>? environment,
+    void Function(GitProgress progress)? onProgress,
+    CommandCancelToken? cancelToken,
+    Duration? timeout,
+    Set<int> allowedExitCodes = const {0},
+  }) {
+    final remoteEnv = buildEnvironmentForRemote(
+      batchMode: batchMode,
+      extra: environment,
+    );
+    return run(
+      args,
+      workingDirectory: workingDirectory,
+      environment: remoteEnv,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+      timeout: timeout,
+      allowedExitCodes: allowedExitCodes,
+    );
+  }
+
+  /// Runs a conflict-producing `git` command with [extraConfig] prepended.
+  Future<CommandResult> runConflict(
+    List<String> args, {
+    String? workingDirectory,
+    String? editor,
+    Set<int> allowedExitCodes = const {0},
+  }) => _runImpl(
+    args,
+    workingDirectory: workingDirectory,
+    conflictConfig: true,
+    editor: editor,
+    allowedExitCodes: allowedExitCodes,
+  );
+
+  Future<CommandResult> _runImpl(
+    List<String> args, {
+    String? workingDirectory,
+    bool readOnly = false,
+    bool isDiff = false,
+    bool isRemote = false,
+    bool batchMode = false,
+    bool conflictConfig = false,
+    String? stdin,
+    String? editor,
+    Map<String, String>? environment,
+    void Function(GitProgress progress)? onProgress,
+    void Function(String line)? onStderrLine,
+    CommandCancelToken? cancelToken,
+    Duration? timeout,
+    Set<int> allowedExitCodes = const {0},
   }) async {
     final effectiveArgs = <String>[
       ...baseFlags,
+      if (conflictConfig && extraConfig.isNotEmpty) ...extraConfig,
       if (isDiff && args.isNotEmpty) ...[
         args.first,
         ...diffFlags,
@@ -125,8 +244,10 @@ class GitRunner {
         ...args,
     ];
 
-    final env = buildEnvironment(
+    final env = _buildEnv(
       readOnly: readOnly,
+      isRemote: isRemote,
+      batchMode: batchMode,
       editor: editor,
       extra: environment,
     );
