@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart';
@@ -58,6 +59,21 @@ class _FileStatusTableState extends State<FileStatusTable> {
   double _pathWidth = 220;
   double _commitWidth = 220;
   double _authorWidth = 105;
+
+  /// False until the user drags a column handle. Until then Name, Relative
+  /// Path and Commit share the visible width so every column fits; after a
+  /// manual resize each column keeps its own width and the table scrolls.
+  bool _userSized = false;
+
+  void _fitColumns(double viewportWidth) {
+    if (_userSized || !viewportWidth.isFinite) return;
+    final fixed = _totalTableWidth - _nameWidth - _pathWidth - _commitWidth;
+    final avail = viewportWidth - fixed;
+    const total = 180.0 + 220.0 + 220.0;
+    _nameWidth = math.max(80.0, avail * 180.0 / total);
+    _pathWidth = math.max(80.0, avail * 220.0 / total);
+    _commitWidth = math.max(90.0, avail * 220.0 / total);
+  }
 
   double get _totalTableWidth =>
       FileStatusTable._paddingH +
@@ -236,16 +252,19 @@ class _FileStatusTableState extends State<FileStatusTable> {
                 visibleCount: files.length,
               ),
               Expanded(
-                child: _HorizontalScrollFrame(
-                  minWidth: _totalTableWidth,
-                  header: _buildTableHeader(
-                    context,
-                    hasStageable,
-                    headerState,
-                    files,
-                  ),
-                  bodyBuilder: (verticalController) =>
-                      tab.lastError != null && files.isEmpty
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    _fitColumns(constraints.maxWidth);
+                    return _HorizontalScrollFrame(
+                      minWidth: _totalTableWidth,
+                      header: _buildTableHeader(
+                        context,
+                        hasStageable,
+                        headerState,
+                        files,
+                      ),
+                      bodyBuilder: (verticalController) =>
+                          tab.lastError != null && files.isEmpty
                           ? Center(
                               child: Padding(
                                 padding: const EdgeInsets.all(24),
@@ -270,69 +289,63 @@ class _FileStatusTableState extends State<FileStatusTable> {
                               ),
                             )
                           : files.isEmpty
-                              ? Center(
-                                  child: tab.isRefreshing
-                                      ? const DelayedSpinner()
-                                      : Text(
-                                          tab.filter == GitStatusFilter.all
-                                              ? 'No files match the current filter.'
-                                              : 'Working tree is clean for the current filter.',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: theme
-                                                .textTheme
-                                                .bodySmall
-                                                ?.color
-                                                ?.withValues(alpha: 0.7),
-                                          ),
-                                        ),
-                                )
-                              : ListView.builder(
-                                  controller: verticalController,
-                                  itemCount: files.length,
-                                  itemExtent: _FileRow.height,
-                                  itemBuilder: (context, index) {
-                                    final entry = files[index];
-                                    final hideMeta =
-                                        entry.isUntracked ||
-                                        entry.indexStatus == 'A';
-                                    final commit = hideMeta
-                                        ? null
-                                        : _authorCache.commitFor(entry.path);
-                                    return _FileRow(
-                                      repoRoot: tab.repoRoot,
-                                      entry: entry,
-                                      nameWidth: _nameWidth,
-                                      pathWidth: _pathWidth,
-                                      commit: commit,
-                                      commitWidth: _commitWidth,
-                                      author: hideMeta ? null : commit?.author,
-                                      authorWidth: _authorWidth,
-                                      isAlternate: index.isOdd,
-                                      isSelected: tab.selectedPaths.contains(
-                                        entry.path,
+                          ? Center(
+                              child: tab.isRefreshing
+                                  ? const DelayedSpinner()
+                                  : Text(
+                                      tab.filter == GitStatusFilter.all
+                                          ? 'No files match the current filter.'
+                                          : 'Working tree is clean for the current filter.',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: theme.textTheme.bodySmall?.color
+                                            ?.withValues(alpha: 0.7),
                                       ),
-                                      isContextTarget:
-                                          tab.contextMenuPaths.contains(
-                                            entry.path,
-                                          ),
-                                      disabled: tab.isBusy,
-                                      onTap: () => _handleRowTap(
+                                    ),
+                            )
+                          : ListView.builder(
+                              controller: verticalController,
+                              itemCount: files.length,
+                              itemExtent: _FileRow.height,
+                              itemBuilder: (context, index) {
+                                final entry = files[index];
+                                final hideMeta =
+                                    entry.isUntracked ||
+                                    entry.indexStatus == 'A';
+                                final commit = hideMeta
+                                    ? null
+                                    : _authorCache.commitFor(entry.path);
+                                return _FileRow(
+                                  repoRoot: tab.repoRoot,
+                                  entry: entry,
+                                  nameWidth: _nameWidth,
+                                  pathWidth: _pathWidth,
+                                  commit: commit,
+                                  commitWidth: _commitWidth,
+                                  author: hideMeta ? null : commit?.author,
+                                  authorWidth: _authorWidth,
+                                  isAlternate: index.isOdd,
+                                  isSelected: tab.selectedPaths.contains(
+                                    entry.path,
+                                  ),
+                                  isContextTarget: tab.contextMenuPaths
+                                      .contains(entry.path),
+                                  disabled: tab.isBusy,
+                                  onTap: () =>
+                                      _handleRowTap(context, entry, files),
+                                  onToggleStage: () =>
+                                      controller.toggleStageFile(tab, entry),
+                                  onSecondaryTapDown: (details) =>
+                                      _showContextMenu(
                                         context,
+                                        details.globalPosition,
                                         entry,
-                                        files,
                                       ),
-                                      onToggleStage: () => controller
-                                          .toggleStageFile(tab, entry),
-                                      onSecondaryTapDown: (details) =>
-                                          _showContextMenu(
-                                            context,
-                                            details.globalPosition,
-                                            entry,
-                                          ),
-                                    );
-                                  },
-                                ),
+                                );
+                              },
+                            ),
+                    );
+                  },
                 ),
               ),
             ],
@@ -411,9 +424,10 @@ class _FileStatusTableState extends State<FileStatusTable> {
           ),
           _ResizeHandle(
             key: const Key('col_resize_name'),
-            onDrag: (dx) => setState(
-              () => _nameWidth = (_nameWidth + dx).clamp(80.0, 600.0),
-            ),
+            onDrag: (dx) => setState(() {
+              _userSized = true;
+              _nameWidth = (_nameWidth + dx).clamp(80.0, 600.0);
+            }),
           ),
           _HeaderCell(
             key: const Key('col_header_path'),
@@ -430,9 +444,10 @@ class _FileStatusTableState extends State<FileStatusTable> {
           ),
           _ResizeHandle(
             key: const Key('col_resize_path'),
-            onDrag: (dx) => setState(
-              () => _pathWidth = (_pathWidth + dx).clamp(80.0, 800.0),
-            ),
+            onDrag: (dx) => setState(() {
+              _userSized = true;
+              _pathWidth = (_pathWidth + dx).clamp(80.0, 800.0);
+            }),
           ),
           _HeaderCell(
             key: const Key('col_header_commit'),
@@ -449,9 +464,10 @@ class _FileStatusTableState extends State<FileStatusTable> {
           ),
           _ResizeHandle(
             key: const Key('col_resize_commit'),
-            onDrag: (dx) => setState(
-              () => _commitWidth = (_commitWidth + dx).clamp(90.0, 520.0),
-            ),
+            onDrag: (dx) => setState(() {
+              _userSized = true;
+              _commitWidth = (_commitWidth + dx).clamp(90.0, 520.0);
+            }),
           ),
           _HeaderCell(
             key: const Key('col_header_author'),
@@ -474,9 +490,10 @@ class _FileStatusTableState extends State<FileStatusTable> {
           ),
           _ResizeHandle(
             key: const Key('col_resize_author'),
-            onDrag: (dx) => setState(
-              () => _authorWidth = (_authorWidth + dx).clamp(64.0, 320.0),
-            ),
+            onDrag: (dx) => setState(() {
+              _userSized = true;
+              _authorWidth = (_authorWidth + dx).clamp(64.0, 320.0);
+            }),
           ),
         ],
       ),
@@ -1390,7 +1407,7 @@ class _HorizontalScrollFrameState extends State<_HorizontalScrollFrame> {
                 scrollDirection: Axis.horizontal,
                 child: SizedBox(
                   key: const Key('file_table_content'),
-                  width: widget.minWidth,
+                  width: math.max(widget.minWidth, constraints.maxWidth),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
