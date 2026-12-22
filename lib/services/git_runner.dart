@@ -186,18 +186,21 @@ class GitRunner {
     CommandCancelToken? cancelToken,
     Duration? timeout,
     Set<int> allowedExitCodes = const {0},
-  }) => _runImpl(
-    args,
-    workingDirectory: workingDirectory,
-    isRemote: true,
-    batchMode: batchMode,
-    conflictConfig: conflictConfig,
-    environment: environment,
-    onProgress: onProgress,
-    cancelToken: cancelToken,
-    timeout: timeout,
-    allowedExitCodes: allowedExitCodes,
-  );
+  }) {
+    final remoteEnv = buildEnvironmentForRemote(
+      batchMode: batchMode,
+      extra: environment,
+    );
+    return run(
+      args,
+      workingDirectory: workingDirectory,
+      environment: remoteEnv,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+      timeout: timeout,
+      allowedExitCodes: allowedExitCodes,
+    );
+  }
 
   /// Runs a conflict-producing `git` command with [extraConfig] prepended.
   Future<CommandResult> runConflict(
