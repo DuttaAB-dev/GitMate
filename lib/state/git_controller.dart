@@ -24,6 +24,7 @@ import '../services/git_service.dart';
 import '../services/git_service_advanced.dart';
 import '../services/preferences_service.dart';
 import '../services/review_export.dart';
+import '../services/terminal_session.dart';
 import '../ui/layout/pane_layout_model.dart';
 import 'diff_tab_state.dart';
 import 'repo_tree.dart';
@@ -54,6 +55,10 @@ enum FileSortColumn { status, name, path, commit }
 typedef DiscardEditorsCallback = Future<bool> Function(
   List<FileEditorState> editors,
 );
+
+/// Asks whether the commands still running in the terminals of [repos] may be
+/// stopped.
+typedef StopTerminalsCallback = Future<bool> Function(List<RepoTabState> repos);
 
 /// Discriminated wrapper for workspace tabs (repo, editor, diff, or welcome).
 sealed class WorkspaceTabEntry {
@@ -153,6 +158,9 @@ class RepoTabState {
   /// Git/hosting commands run in this repository, oldest first (console pane).
   final List<CommandLogEntry> commandLog = [];
 
+  /// The terminal pane's shell, once it has been opened.
+  RepoTerminal? terminal;
+
   String? offlineNotice;
 
   /// Optional cached combined diff paths when viewing multiple files.
@@ -250,6 +258,7 @@ class GitController extends ChangeNotifier {
     PreferencesService? prefs,
     this._credentials,
     ProviderRegistry? hostingRegistry,
+    this._terminalLauncher = launchPty,
   }) : _prefs = prefs,
        hostingRegistry = hostingRegistry ?? ProviderRegistry() {
     _gitService =
@@ -275,6 +284,7 @@ class GitController extends ChangeNotifier {
   GitService get gitService => _gitService;
 
   final ProviderRegistry hostingRegistry;
+  final TerminalLauncher _terminalLauncher;
 
   final PreferencesService? _prefs;
   GitCredentials? _credentials;
@@ -292,6 +302,9 @@ class GitController extends ChangeNotifier {
 
   /// Optional callback invoked before closing dirty editor tabs.
   DiscardEditorsCallback? confirmDiscardEditors;
+
+  /// Optional callback invoked before closing tabs with a busy terminal.
+  StopTerminalsCallback? confirmStopTerminals;
 
   /// Interactive prompt shown when a user-initiated remote command fails auth.
   GitAuthPromptCallback? authPromptCallback;
@@ -699,6 +712,11 @@ class GitController extends ChangeNotifier {
       _paneLayout.activePaneIn(_paneLayout.slotOf(DockPane.console)) ==
       DockPane.console;
 
+  /// Whether the terminal is the visible tab of its dock.
+  bool get terminalExpanded =>
+      _paneLayout.activePaneIn(_paneLayout.slotOf(DockPane.terminal)) ==
+      DockPane.terminal;
+
   bool _toolbarVisible = true;
   bool get toolbarVisible => _toolbarVisible;
 
@@ -1056,11 +1074,15 @@ class GitController extends ChangeNotifier {
           Future.value(true));
       if (!ok) return;
     }
+    if (!await _mayStopTerminals([entry])) return;
+    // Tabs may have moved while a confirmation was open.
+    index = _entries.indexOf(entry);
+    if (index < 0) return;
     if (entry is EditorTabEntry) {
       entry.editor.text.removeListener(_onEditorChanged);
       entry.editor.dispose();
     } else if (entry is RepoTabEntry) {
-      _cancelAutoFetchForRepo(entry.repo.repoRoot);
+      _releaseRepo(entry.repo);
     }
     _entries.removeAt(index);
     if (_entries.isEmpty) {
@@ -1073,6 +1095,28 @@ class GitController extends ChangeNotifier {
     }
     _scheduleSaveSession();
     _notify();
+  }
+
+  /// Repositories whose terminal is still running a command.
+  List<RepoTabState> get busyTerminals => [
+    for (final t in tabs)
+      if (t.terminal?.isBusy ?? false) t,
+  ];
+
+  Future<bool> _mayStopTerminals(List<WorkspaceTabEntry> closing) async {
+    final busy = [
+      for (final t in busyTerminals)
+        if (closing.any((e) => e is RepoTabEntry && e.repo == t)) t,
+    ];
+    if (busy.isEmpty) return true;
+    return await (confirmStopTerminals?.call(busy) ?? Future.value(true));
+  }
+
+  /// Stops everything that runs on behalf of a repository tab being closed.
+  void _releaseRepo(RepoTabState repo) {
+    _cancelAutoFetchForRepo(repo.repoRoot);
+    repo.terminal?.dispose();
+    repo.terminal = null;
   }
 
   Future<void> closeOtherTabs(int keepIndex) async {
@@ -1091,6 +1135,9 @@ class GitController extends ChangeNotifier {
           await (confirmDiscardEditors?.call(dirty) ?? Future.value(true));
       if (!ok) return;
     }
+    if (!await _mayStopTerminals([for (final i in toClose) _entries[i]])) {
+      return;
+    }
     final kept = _entries[keepIndex];
     for (final i in toClose) {
       final entry = _entries[i];
@@ -1098,7 +1145,7 @@ class GitController extends ChangeNotifier {
         entry.editor.text.removeListener(_onEditorChanged);
         entry.editor.dispose();
       } else if (entry is RepoTabEntry) {
-        _cancelAutoFetchForRepo(entry.repo.repoRoot);
+        _releaseRepo(entry.repo);
       }
     }
     _entries
@@ -1121,13 +1168,14 @@ class GitController extends ChangeNotifier {
           await (confirmDiscardEditors?.call(dirty) ?? Future.value(true));
       if (!ok) return;
     }
+    if (!await _mayStopTerminals(_entries.sublist(fromIndex + 1))) return;
     for (var i = _entries.length - 1; i > fromIndex; i--) {
       final removed = _entries.removeAt(i);
       if (removed is EditorTabEntry) {
         removed.editor.text.removeListener(_onEditorChanged);
         removed.editor.dispose();
       } else if (removed is RepoTabEntry) {
-        _cancelAutoFetchForRepo(removed.repo.repoRoot);
+        _releaseRepo(removed.repo);
       }
     }
     if (_activeIndex >= _entries.length) {
@@ -2822,6 +2870,7 @@ class GitController extends ChangeNotifier {
   }
 
   void selectPane(DockPane pane) {
+    _requestTerminalFocusFor(pane);
     final tab = inspectorTabForDockPane(pane);
     if (tab != null) _inspectorTab = tab;
     _applyPaneLayout(_paneLayout.selectPane(pane));
@@ -2834,6 +2883,7 @@ class GitController extends ChangeNotifier {
   /// Side-rail click: opens [pane] beside the dock's open tabs, or alone
   /// when the dock is collapsed (see [PaneLayout.openFromRail]).
   void showOnlyPane(DockPane pane) {
+    _requestTerminalFocusFor(pane);
     final tab = inspectorTabForDockPane(pane);
     if (tab != null) _inspectorTab = tab;
     _applyPaneLayout(_paneLayout.openFromRail(pane));
@@ -2908,6 +2958,47 @@ class GitController extends ChangeNotifier {
     } else {
       selectPane(DockPane.console);
     }
+  }
+
+  void toggleTerminal() {
+    if (!docksVisible || !PaneLayout.isAvailable(DockPane.terminal)) return;
+    if (terminalExpanded) {
+      minimizePane(DockPane.terminal);
+    } else {
+      selectPane(DockPane.terminal);
+    }
+  }
+
+  bool _terminalFocusRequested = false;
+
+  void _requestTerminalFocusFor(DockPane pane) {
+    if (pane == DockPane.terminal && !terminalExpanded) {
+      _terminalFocusRequested = true;
+    }
+  }
+
+  /// True once after the user opened the terminal, so that it takes the
+  /// keyboard then but not when a tab switch or restore merely shows it.
+  bool takeTerminalFocusRequest() {
+    final requested = _terminalFocusRequested;
+    _terminalFocusRequested = false;
+    return requested;
+  }
+
+  /// The terminal of [tab], created on first use.
+  RepoTerminal terminalFor(RepoTabState tab) => tab.terminal ??= RepoTerminal(
+    workingDirectory: tab.repoRoot,
+    launcher: _terminalLauncher,
+    onCommandSettled: () => _refreshAfterTerminal(tab),
+  );
+
+  /// Polling only watches the index and HEAD, so file edits made from the
+  /// terminal need their own refresh. Returns false when it must wait.
+  bool _refreshAfterTerminal(RepoTabState tab) {
+    if (_isDisposed || !tabs.contains(tab)) return true;
+    if (tab.isRefreshing || tab.isBusy) return false;
+    unawaited(refreshTab(tab));
+    return true;
   }
 
   void setLeftPaneWidth(double width) {
@@ -3084,6 +3175,8 @@ class GitController extends ChangeNotifier {
       if (e is EditorTabEntry) {
         e.editor.text.removeListener(_onEditorChanged);
         e.editor.dispose();
+      } else if (e is RepoTabEntry) {
+        e.repo.terminal?.dispose();
       }
     }
     paneWidths.dispose();

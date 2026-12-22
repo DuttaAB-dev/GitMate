@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,8 +37,13 @@ enum DockPane {
   ),
   console(
     label: 'Console',
-    icon: Icons.terminal,
+    icon: Icons.receipt_long_outlined,
     tooltip: 'Show Git command console',
+  ),
+  terminal(
+    label: 'Terminal',
+    icon: Icons.terminal,
+    tooltip: 'Show terminal',
   );
 
   const DockPane({
@@ -74,7 +81,9 @@ class PaneLayout {
     Map<DockSlot, bool>? collapsed,
   }) : docks = {
          for (final slot in DockSlot.values)
-           slot: List<DockPane>.unmodifiable(docks[slot] ?? const []),
+           slot: List<DockPane>.unmodifiable(
+             (docks[slot] ?? const <DockPane>[]).where(isAvailable),
+           ),
        },
        minimized = Set<DockPane>.unmodifiable({
          ...minimized,
@@ -85,7 +94,7 @@ class PaneLayout {
        activePanes = {
          for (final slot in DockSlot.values)
            slot: _normalizeActive(
-             docks[slot] ?? const [],
+             (docks[slot] ?? const <DockPane>[]).where(isAvailable).toList(),
              {
                ...minimized,
                if (collapsed != null)
@@ -109,9 +118,9 @@ class PaneLayout {
         DockPane.history,
         DockPane.blame,
       ],
-      DockSlot.bottom: [DockPane.console],
+      DockSlot.bottom: [DockPane.console, DockPane.terminal],
     },
-    minimized: const {DockPane.console},
+    minimized: const {DockPane.console, DockPane.terminal},
     activePanes: const {
       DockSlot.left: DockPane.project,
       DockSlot.right: DockPane.diff,
@@ -123,6 +132,15 @@ class PaneLayout {
       DockSlot.bottom: defaultBottomHeight,
     },
   );
+
+  /// Panes left out of every layout. The terminal has only been verified on
+  /// Linux so far; elsewhere the external terminal action remains.
+  @visibleForTesting
+  static Set<DockPane> unavailablePanes = Platform.isLinux
+      ? const {}
+      : const {DockPane.terminal};
+
+  static bool isAvailable(DockPane pane) => !unavailablePanes.contains(pane);
 
   static const double defaultLeftWidth = 240;
   static const double defaultRightWidth = 420;
@@ -429,8 +447,10 @@ class PaneLayout {
         if (p != null) minimized.add(p);
       }
     }
-    // Layouts saved before the console became a pane: start it minimized.
-    if (!seen.contains(DockPane.console)) minimized.add(DockPane.console);
+    // Layouts saved before these panes existed: start them minimized.
+    for (final p in const [DockPane.console, DockPane.terminal]) {
+      if (!seen.contains(p)) minimized.add(p);
+    }
 
     // Convert legacy `collapsed` map: a collapsed dock minimizes all its panes.
     final rawCollapsed = json['collapsed'];
@@ -486,7 +506,7 @@ class PaneLayout {
           DockPane.history,
           DockPane.blame,
         ],
-        DockSlot.bottom: [DockPane.console],
+        DockSlot.bottom: [DockPane.console, DockPane.terminal],
       },
       activePanes: {
         DockSlot.left: leftActive,
@@ -500,6 +520,7 @@ class PaneLayout {
       },
       minimized: {
         DockPane.console,
+        DockPane.terminal,
         if (!leftPaneVisible) ...const [DockPane.project, DockPane.refs],
         if (!inspectorPaneVisible) ...const [
           DockPane.diff,

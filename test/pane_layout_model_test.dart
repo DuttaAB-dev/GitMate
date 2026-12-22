@@ -12,7 +12,10 @@ void main() {
         DockPane.history,
         DockPane.blame,
       ]);
-      expect(layout.panesIn(DockSlot.bottom), [DockPane.console]);
+      expect(layout.panesIn(DockSlot.bottom), [
+        DockPane.console,
+        DockPane.terminal,
+      ]);
       expect(layout.activePaneIn(DockSlot.left), DockPane.project);
       expect(layout.activePaneIn(DockSlot.right), DockPane.diff);
       expect(layout.activePaneIn(DockSlot.bottom), isNull);
@@ -28,7 +31,11 @@ void main() {
         DockPane.blame,
       ]);
       expect(layout.activePaneIn(DockSlot.right), DockPane.commit);
-      expect(layout.panesIn(DockSlot.bottom), [DockPane.console, DockPane.diff]);
+      expect(layout.panesIn(DockSlot.bottom), [
+        DockPane.console,
+        DockPane.terminal,
+        DockPane.diff,
+      ]);
       expect(layout.activePaneIn(DockSlot.bottom), DockPane.diff);
       expect(layout.isCollapsed(DockSlot.bottom), isFalse);
     });
@@ -159,6 +166,7 @@ void main() {
         DockPane.project,
         DockPane.refs,
         DockPane.console,
+        DockPane.terminal,
       });
       expect(restored.activePaneIn(DockSlot.left), isNull);
     });
@@ -195,7 +203,10 @@ void main() {
   group('console pane', () {
     test('defaults to the bottom dock, minimized', () {
       final l = PaneLayout.defaults();
-      expect(l.panesIn(DockSlot.bottom), [DockPane.console]);
+      expect(l.panesIn(DockSlot.bottom), [
+        DockPane.console,
+        DockPane.terminal,
+      ]);
       expect(l.isMinimized(DockPane.console), isTrue);
     });
 
@@ -209,7 +220,11 @@ void main() {
         ..['minimized'] = <String>[];
       expect(PaneLayout.jsonHasConsole(old), isFalse);
       final l = PaneLayout.fromJson(old);
-      expect(l.panesIn(DockSlot.bottom), [DockPane.diff, DockPane.console]);
+      expect(l.panesIn(DockSlot.bottom), [
+        DockPane.diff,
+        DockPane.console,
+        DockPane.terminal,
+      ]);
       expect(l.shownPanesIn(DockSlot.bottom), [DockPane.diff]);
     });
 
@@ -217,6 +232,36 @@ void main() {
       final l = PaneLayout.defaults().selectPane(DockPane.console);
       expect(PaneLayout.jsonHasConsole(l.toJson()), isTrue);
       expect(PaneLayout.fromJson(l.toJson()), l);
+    });
+  });
+
+  group('terminal pane', () {
+    test('joins an open bottom dock minimized', () {
+      final old = PaneLayout.defaults().selectPane(DockPane.console).toJson()
+        ..['docks'] = {
+          'left': ['project', 'refs'],
+          'right': ['diff', 'commit', 'history', 'blame'],
+          'bottom': ['console'],
+        }
+        ..['minimized'] = <String>[];
+      final l = PaneLayout.fromJson(old);
+      expect(l.shownPanesIn(DockSlot.bottom), [DockPane.console]);
+      expect(l.minimizedPanesIn(DockSlot.bottom), [DockPane.terminal]);
+    });
+
+    test('is left out where it is not available', () {
+      final before = PaneLayout.unavailablePanes;
+      addTearDown(() => PaneLayout.unavailablePanes = before);
+      final saved = PaneLayout.defaults().selectPane(DockPane.terminal);
+      PaneLayout.unavailablePanes = const {DockPane.terminal};
+      for (final l in [
+        PaneLayout.defaults(),
+        PaneLayout.fromJson(saved.toJson()),
+      ]) {
+        expect(l.panesIn(DockSlot.bottom), [DockPane.console]);
+        expect(l.activePaneIn(DockSlot.bottom), isNull);
+        expect(l.isCollapsed(DockSlot.bottom), isTrue);
+      }
     });
   });
 }

@@ -122,7 +122,7 @@ The Git client must look and feel like the SVN client. The only intentional visu
     - Refs: local branches, remotes, tags, stashes, worktrees and submodules.
   - **Centre**: the file table with a search box, a filter dropdown and sortable columns.
   - **Right**: the inspector, with tabs **Diff | Commit | History | Blame**. (SVN's "Blame & Properties" becomes "Blame"; Git has no properties.)
-- **Bottom**: the collapsible **Git Command Console**, showing each command line, its duration and exit code, with copy and clear.
+- **Bottom**: the collapsible **Git Command Console**, showing each command line, its duration and exit code, with copy and clear. Next to it, the **Terminal** (Phase 17): a shell in the repository root.
 - **Operation banner** (**new**): a strip above the file table while a merge, rebase, cherry-pick, revert, am or bisect is in progress, with Continue/Skip/Abort.
 - **Welcome view**: logo and title; Open Repository, Clone, Init; Recent repositories (with remove); "Restore previous session".
 - **Settings** opens in its own window (`--window=settings`, same as the SVN app) with the tabs listed in D5.
@@ -226,12 +226,11 @@ Every existing SVN app option is kept unless marked otherwise. Preference keys a
 - Group 1: Refresh, Fetch▾, Pull▾, Push▾, Commit, Stage All, Discard
 - Group 2: Branch▾ (switcher), Merge, Rebase, Stash▾, Graph
 - Group 3 (only when a hosting provider is detected): Pull Requests, Create PR
-- Open in Terminal (opens the platform terminal at the repo root)
 
 **Menus** (in the order of `app_menu_bar.dart`; each item has a description line as in the SVN app):
 - **File**: New Tab, Open Repository…, Open Recent ▸, Clone Repository…, Init Repository…, Open Review Patch…, Close Active Tab, Settings…, Exit/Quit
 - **Edit**: Select All Files, Clear Selection, Stage All, Unstage All, Copy Selected Path(s), Copy Repository Path, Reveal in File Manager
-- **View**: Appearance ▸ (menu/controls placement), Toolbar ▸ (row/menu bar/hide, labels, buttons, reset), Project Pane, Inspector Pane, Left Pane: Files/Refs, Diff Layout ▸, Inspector Tab ▸, Show Untracked ▸, Show Ignored Files, Git Command Console, Refresh
+- **View**: Appearance ▸ (menu/controls placement), Toolbar ▸ (row/menu bar/hide, labels, buttons, reset), Project Pane, Inspector Pane, Left Pane: Files/Refs, Diff Layout ▸, Inspector Tab ▸, Show Untracked ▸, Show Ignored Files, Git Command Console, Terminal, Refresh
 - **Repository**: Fetch, Pull ▸, Push ▸, Commit…, Amend Last Commit…, Stage Selected, Unstage Selected, Discard Selected…, Stash ▸, Clean…, Export Changes for Review…, Apply Patch…, Archive…, Remotes…, Submodules ▸, Worktrees ▸, LFS ▸, Sparse Checkout…, Repository Settings…
 - **Branch**: Switch Branch…, New Branch…, Rename/Delete Branch…, Merge…, Rebase…, Interactive Rebase…, Cherry-pick…, New Tag…, Log / Graph, Bisect ▸, Continue / Skip / Abort current operation
 - **Hosting** (Phase 14): Pull Requests, Create Pull Request…, Issues, Open Repository in Browser, Account…
@@ -260,6 +259,7 @@ Every existing SVN app option is kept unless marked otherwise. Preference keys a
 | Toggle Inspector | Ctrl+Alt+B | |
 | Expand Diff | F11 / Ctrl+Shift+D | |
 | Console | Ctrl+` | |
+| Terminal | Alt+F12 | |
 | Pull | Ctrl+U | update |
 | Fetch | Ctrl+Shift+F | |
 | Commit | Ctrl+K | |
@@ -787,6 +787,19 @@ Only run this when the user confirms no other agent is editing Smart-SVN-Client.
 1. Add the `smart_vcs_kit` path dependency to the SVN app.
 2. One module group at a time (theme, then widgets, then diff, then editor, then window, then process), delete the SVN copy, point imports at the kit, and rename `SvnDiff*` to `Diff*`. Run the SVN tests after each group.
 3. Pass `accent: AppAccent.svnBlue` so the SVN app looks the same as before.
+
+## Phase 17: Built-in terminal
+
+A **Terminal** pane in the bottom dock, next to the Console, with one shell per repository tab started in the repository root.
+
+- Packages: `xterm2` (display) and `flutter_pty2` (pseudo-terminal), pinned to exact versions and used only from `terminal_session.dart` and `terminal_pane.dart`.
+- `lib/services/terminal_session.dart`: `RepoTerminal` owns the screen and the shell. It lives on `RepoTabState`, because dock panes are destroyed when another dock tab is selected. The shell starts when the pane is first shown. AppImage paths are removed from its environment.
+- `lib/ui/widgets/terminal_pane.dart`: view, copy/paste menu, Clear, Restart. The focused terminal receives all keys except Toggle Terminal, Toggle Console, Next/Previous Tab and Search Actions.
+- Closing a tab or quitting asks first when a command is still running.
+- When a command finishes, the repository is refreshed (polling watches only the index and HEAD).
+- The toolbar's Terminal button is removed. The system terminal stays available as Repository → Open in External Terminal.
+- Tests must inject a fake `TerminalLauncher`; only `terminal_session_test.dart` starts real shells.
+- **Linux only for now** (`PaneLayout.unavailablePanes`). Before enabling another platform: the `terminal-check` CI job passes there and someone has tried it by hand. macOS also needs `com.apple.security.app-sandbox` turned off, since the shell inherits the sandbox.
 
 ---
 

@@ -18,6 +18,8 @@ dependencies:
   path: ^1.9.1
   shared_preferences: ^2.5.3
   window_manager: ^0.7.2
+  xterm2: 5.6.0
+  flutter_pty2: 4.0.0
 
 dev_dependencies:
   flutter_test:

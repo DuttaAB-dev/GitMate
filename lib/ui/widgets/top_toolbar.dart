@@ -24,7 +24,6 @@ class ToolbarActions {
     required this.onRebase,
     required this.onStash,
     required this.onGraph,
-    required this.onOpenTerminal,
     this.onFetchAll,
     this.onFetchPrune,
     this.onFetchOptions,
@@ -53,7 +52,6 @@ class ToolbarActions {
   final VoidCallback onRebase;
   final VoidCallback onStash;
   final VoidCallback onGraph;
-  final VoidCallback onOpenTerminal;
   final VoidCallback? onFetchAll;
   final VoidCallback? onFetchPrune;
   final VoidCallback? onFetchOptions;
@@ -111,10 +109,6 @@ class ToolbarActions {
     ToolbarItem.graph => (
       'Toggle commit log and graph view (Ctrl+G)',
       tab != null ? a.onGraph : null,
-    ),
-    ToolbarItem.terminal => (
-      'Open repository in terminal',
-      tab != null ? a.onOpenTerminal : null,
     ),
   };
 }

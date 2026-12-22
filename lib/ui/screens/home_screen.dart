@@ -41,6 +41,7 @@ import '../layout/dock_layout.dart';
 import '../widgets/app_menu_bar.dart';
 import '../widgets/console_pane.dart';
 import '../widgets/status_info.dart';
+import '../widgets/terminal_pane.dart';
 import '../widgets/diff_tab_view.dart';
 import '../widgets/directory_tree_pane.dart';
 import '../widgets/error_details.dart';
@@ -105,6 +106,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _windowService.onSettingsChanged = () => controller.reloadPreferences();
     }
     controller.confirmDiscardEditors = _confirmDiscardEditors;
+    controller.confirmStopTerminals = _confirmStopTerminals;
     controller.authPromptCallback = (remoteKey, error) async {
       if (!mounted) return null;
       return AuthDialog.show(
@@ -165,6 +167,20 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<bool> _confirmStopTerminals(List<RepoTabState> repos) async {
+    if (!mounted) return true;
+    final names = repos.map((t) => '• ${t.displayName}').join('\n');
+    return showAppConfirmDialog(
+      context,
+      title: 'Stop Running Commands?',
+      message:
+          'A command is still running in the terminal of:\n\n$names\n\n'
+          'Closing stops it.',
+      confirmLabel: 'Stop and Close',
+      destructive: true,
+    );
+  }
+
   Future<AppExitResponse> _onExitRequested() async {
     if (controller.editorSettings.autoSave) {
       await controller.saveAllEditors(autoSave: true);
@@ -180,6 +196,18 @@ class _HomeScreenState extends State<HomeScreen> {
         _quitPromptOpen = false;
       }
       if (!discard) return AppExitResponse.cancel;
+    }
+    final busy = controller.busyTerminals;
+    if (busy.isNotEmpty) {
+      if (_quitPromptOpen || !mounted) return AppExitResponse.cancel;
+      _quitPromptOpen = true;
+      bool stop;
+      try {
+        stop = await _confirmStopTerminals(busy);
+      } finally {
+        _quitPromptOpen = false;
+      }
+      if (!stop) return AppExitResponse.cancel;
     }
     await controller.saveSessionNow();
     return AppExitResponse.exit;
@@ -1551,9 +1579,6 @@ class _HomeScreenState extends State<HomeScreen> {
       onGraph: () {
         if (tab != null) controller.toggleLogView(tab);
       },
-      onOpenTerminal: () {
-        if (tab != null) _openInTerminal(tab.repoRoot);
-      },
     );
   }
 
@@ -1618,6 +1643,7 @@ class _HomeScreenState extends State<HomeScreen> {
     bind(AppShortcutAction.toggleInspectorPane, controller.toggleInspectorPane);
     bind(AppShortcutAction.toggleExpandedDiff, controller.toggleDiffExpanded);
     bind(AppShortcutAction.toggleConsole, controller.toggleConsole);
+    bind(AppShortcutAction.toggleTerminal, controller.toggleTerminal);
     if (tab != null) {
       bind(AppShortcutAction.selectAll, () => controller.selectAllFiles(tab));
       bind(AppShortcutAction.clearSelection, () => controller.clearSelection(tab));
@@ -1719,38 +1745,43 @@ class _HomeScreenState extends State<HomeScreen> {
 
         return CallbackShortcuts(
           bindings: _shortcutBindings(isMac),
-          child: WindowResizeFrame(
-            windowService: _windowService,
-            child: ContextMenuHost(
-              child: Scaffold(
-                body: Column(
-                  children: [
-                    _selectionAware(
-                      (_) => WindowTitleBar(
-                        controller: controller,
-                        windowService: _windowService,
-                        menuActions: menuActions,
-                        toolbarActions: toolbarActions,
-                        onSettings: menuActions.onSettings,
-                      ),
-                    ),
-                    if (controller.toolbarOnOwnRow)
+          // Keeps the keyboard below the shortcuts when the focused widget
+          // goes away, e.g. a terminal hidden with its own shortcut.
+          child: FocusScope(
+            autofocus: true,
+            child: WindowResizeFrame(
+              windowService: _windowService,
+              child: ContextMenuHost(
+                child: Scaffold(
+                  body: Column(
+                    children: [
                       _selectionAware(
-                        (_) => TopToolbar(
+                        (_) => WindowTitleBar(
                           controller: controller,
-                          actions: toolbarActions,
+                          windowService: _windowService,
+                          menuActions: menuActions,
+                          toolbarActions: toolbarActions,
+                          onSettings: menuActions.onSettings,
                         ),
                       ),
-                    WorkspaceTabBar(
-                      controller: controller,
-                      newTabShortcutLabel: newTabLabel,
-                    ),
-                    Expanded(child: _buildBody()),
-                    // Repository and diff tabs render their own status bar.
-                    if (controller.activeTab == null &&
-                        controller.activeDiffTab == null)
-                      DockStatusBar(info: StatusInfo(controller: controller)),
-                  ],
+                      if (controller.toolbarOnOwnRow)
+                        _selectionAware(
+                          (_) => TopToolbar(
+                            controller: controller,
+                            actions: toolbarActions,
+                          ),
+                        ),
+                      WorkspaceTabBar(
+                        controller: controller,
+                        newTabShortcutLabel: newTabLabel,
+                      ),
+                      Expanded(child: _buildBody()),
+                      // Repository and diff tabs render their own status bar.
+                      if (controller.activeTab == null &&
+                          controller.activeDiffTab == null)
+                        DockStatusBar(info: StatusInfo(controller: controller)),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1783,6 +1814,7 @@ class _HomeScreenState extends State<HomeScreen> {
         controller: controller,
         tab: repo,
         bisectHint: _bisectHints[repo.repoRoot],
+        onSearchActions: _openActionSearch,
         onResolveConflicts: (paths) => _openResolveConflicts(repo, paths: paths),
         onOperationAction: (action) => _operationAction(repo, action),
         onBisectAction: (action) => _handleBisectAction(repo, action),
@@ -1798,6 +1830,7 @@ class _RepositoryWorkspace extends StatelessWidget {
     required this.onResolveConflicts,
     required this.onOperationAction,
     required this.onBisectAction,
+    required this.onSearchActions,
     this.bisectHint,
   });
 
@@ -1806,6 +1839,7 @@ class _RepositoryWorkspace extends StatelessWidget {
   final ValueChanged<List<String>?> onResolveConflicts;
   final ValueChanged<String> onOperationAction;
   final ValueChanged<String> onBisectAction;
+  final VoidCallback onSearchActions;
   final String? bisectHint;
 
   @override
@@ -1861,6 +1895,12 @@ class _RepositoryWorkspace extends StatelessWidget {
               onJumpToCommit: (sha) => controller.openLogAtCommit(tab, sha),
             ),
             DockPane.console => ConsolePane(controller: controller, tab: tab),
+            DockPane.terminal => TerminalPane(
+              key: ObjectKey(tab),
+              controller: controller,
+              tab: tab,
+              onSearchActions: onSearchActions,
+            ),
           },
           center: _buildCenter(context),
         );

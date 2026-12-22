@@ -92,6 +92,9 @@ enum AppShortcutAction {
   toggleConsole('Toggle Git Console', ShortcutCategory.view, [
     KeyBinding(LogicalKeyboardKey.backquote, control: true),
   ]),
+  toggleTerminal('Toggle Terminal', ShortcutCategory.view, [
+    KeyBinding(LogicalKeyboardKey.f12, alt: true),
+  ]),
 
   // Git
   pull('Pull', ShortcutCategory.git, [

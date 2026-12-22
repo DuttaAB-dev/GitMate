@@ -727,6 +727,16 @@ List<AppSubmenu> buildAppMenuModel({
           description: "Show or hide this repository's Git command console.",
           onPressed: controller.docksVisible ? controller.toggleConsole : null,
         ),
+        if (PaneLayout.isAvailable(DockPane.terminal))
+          AppMenuCommand(
+            label: 'Terminal',
+            checked: controller.docksVisible && controller.terminalExpanded,
+            shortcut: s.keys(AppShortcutAction.toggleTerminal),
+            description: "Show or hide a terminal in this repository's root.",
+            onPressed: controller.docksVisible
+                ? controller.toggleTerminal
+                : null,
+          ),
         AppMenuCommand(
           label: 'Expand / Restore Diff',
           shortcut: s.keys(AppShortcutAction.toggleExpandedDiff),
@@ -1020,9 +1030,9 @@ List<AppSubmenu> buildAppMenuModel({
           onPressed: ready ? actions.onMergeToolConfig : null,
         ),
         AppMenuCommand(
-          label: 'Open in Terminal',
+          label: 'Open in External Terminal',
           description: 'Open a system terminal window at the repository root.',
-          icon: Icons.terminal,
+          icon: Icons.open_in_new,
           onPressed: s.hasTab ? actions.onOpenInTerminal : null,
         ),
       ],

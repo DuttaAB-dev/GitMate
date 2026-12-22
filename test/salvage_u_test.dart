@@ -75,7 +75,6 @@ ToolbarActions _noopActions() => ToolbarActions(
   onRebase: () {},
   onStash: () {},
   onGraph: () {},
-  onOpenTerminal: () {},
 );
 
 void main() {

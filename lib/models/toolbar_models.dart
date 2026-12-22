@@ -18,8 +18,7 @@ enum ToolbarItem {
   merge('Merge', 'Merge', Icons.merge_outlined),
   rebase('Rebase', 'Rebase', Icons.rebase_edit),
   stash('Stash', 'Stash', Icons.inventory_2_outlined),
-  graph('Graph', 'Log / Graph', Icons.account_tree_outlined),
-  terminal('Terminal', 'Open in Terminal', Icons.terminal_outlined);
+  graph('Graph', 'Log / Graph', Icons.account_tree_outlined);
 
   const ToolbarItem(this.label, this.menuLabel, this.icon);
 
@@ -35,7 +34,6 @@ enum ToolbarItem {
     openRepository || clone => 0,
     refresh || fetch || pull || push || commit || stageAll || discard => 1,
     branch || merge || rebase || stash || graph => 2,
-    terminal => 3,
   };
 
   static ToolbarItem? tryParse(String name) {

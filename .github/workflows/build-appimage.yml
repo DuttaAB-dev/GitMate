@@ -46,6 +46,40 @@ jobs:
         working-directory: Smart-Git-Client
         run: flutter test --no-pub -r failures-only -j $(nproc)
 
+  # Evidence for enabling the terminal pane on these platforms (PLAN Phase 17).
+  # Nothing depends on this job.
+  terminal-check:
+    name: Terminal shell test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Smart-Git-Client
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/Smart-VCS-Kit
+          path: Smart-VCS-Kit
+          token: ${{ secrets.KIT_REPO_TOKEN || github.token }}
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Get dependencies
+        working-directory: Smart-Git-Client
+        run: flutter pub get
+
+      - name: Run a real shell
+        working-directory: Smart-Git-Client
+        run: flutter test --no-pub test/terminal_session_test.dart
+
   build-appimage:
     name: Build Linux AppImage (${{ matrix.arch }})
     needs: test
