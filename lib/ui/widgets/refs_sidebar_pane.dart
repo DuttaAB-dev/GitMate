@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
@@ -5,6 +6,7 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import '../../models/git_models.dart';
 import '../../services/git_service_advanced.dart';
 import '../../state/git_controller.dart';
+import '../../state/git_controller_refs_ext.dart';
 import '../dialogs/hosting_dialogs.dart';
 
 /// Left sidebar Refs view showing Local branches, Remotes, Tags, Stashes,
@@ -33,21 +35,57 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
   List<GitWorktree> _worktrees = const [];
   List<GitSubmodule> _submodules = const [];
   String? _loadedRepo;
-  int _loadedRefCount = -1;
+  bool _loadingExtras = false;
+  bool _reloadPending = false;
+  bool _wasBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _wasBusy = widget.tab.isBusy;
+    widget.controller.addListener(_onControllerChanged);
+    _loadExtras();
+  }
+
+  @override
+  void didUpdateWidget(covariant RefsSidebarPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+    }
+    if (oldWidget.tab.repoRoot != widget.tab.repoRoot) {
+      _wasBusy = widget.tab.isBusy;
+      _loadedRepo = null;
+      _loadExtras();
+    }
+  }
+
+  void _onControllerChanged() {
+    final busy = widget.tab.isBusy;
+    final finishedCommand = _wasBusy && !busy;
+    _wasBusy = busy;
+    if (finishedCommand || _loadedRepo != widget.tab.repoRoot) {
+      _loadExtras();
+    }
+  }
 
   @override
   void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
     _filterCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _loadExtras() async {
     final tab = widget.tab;
-    if (_loadedRepo == tab.repoRoot && _loadedRefCount == tab.refs.length) {
+    if (_loadingExtras) {
+      _reloadPending = true;
       return;
     }
+    _loadingExtras = true;
+    _reloadPending = false;
     _loadedRepo = tab.repoRoot;
-    _loadedRefCount = tab.refs.length;
     try {
       final stashes = await widget.controller.gitService.stashList(tab.repoRoot);
       final worktrees =
@@ -61,7 +99,13 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
           _submodules = submodules;
         });
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _loadingExtras = false;
+      if (_reloadPending && mounted) {
+        _loadExtras();
+      }
+    }
   }
 
   void _toggleSection(String key) {
@@ -173,12 +217,49 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
           );
         }
       case 'push':
+        final remote = await widget.controller.resolveRemoteForRef(tab, ref);
+        if (remote == null) {
+          if (mounted) {
+            DesktopUtils.showToast(context, 'No remote configured for push.');
+          }
+          return;
+        }
         await widget.controller.runCommand(
           tab,
-          () => svc.push(tab.repoRoot, refspec: ref.shortName),
+          () => widget.controller.pushTab(
+            tab,
+            remote: remote,
+            refspec: ref.shortName,
+          ),
         );
       case 'pull':
-        await widget.controller.runCommand(tab, () => svc.pull(tab.repoRoot));
+        final remote = await widget.controller.resolveRemoteForRef(tab, ref);
+        if (remote == null) {
+          if (mounted) {
+            DesktopUtils.showToast(context, 'No remote configured for pull.');
+          }
+          return;
+        }
+        if (ref.isHead) {
+          await widget.controller.runCommand(
+            tab,
+            () => widget.controller.pullTab(tab, remote: remote),
+          );
+        } else {
+          final upstream = ref.upstream;
+          final remoteBranch = (upstream != null && upstream.contains('/'))
+              ? upstream.split('/').skip(1).join('/')
+              : ref.shortName;
+          await widget.controller.runCommand(
+            tab,
+            () => widget.controller.fastForwardBranch(
+              tab,
+              remote: remote,
+              remoteBranch: remoteBranch,
+              localBranch: ref.shortName,
+            ),
+          );
+        }
       case 'compare':
         final diff = await svc.diffRange(tab.repoRoot, 'HEAD', ref.shortName);
         if (!mounted) return;
@@ -290,9 +371,121 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
     ]);
   }
 
+  Future<void> _handleTagAction(String action, GitRef tag) async {
+    final tab = widget.tab;
+    final svc = widget.controller.gitService;
+    switch (action) {
+      case 'checkout_tag':
+        final ok = await showAppConfirmDialog(
+          context,
+          title: 'Detach HEAD?',
+          message: 'Checkout tag "${tag.shortName}" in detached HEAD state?',
+          confirmLabel: 'Checkout',
+        );
+        if (!ok) return;
+        await widget.controller.runCommand(
+          tab,
+          () => svc.checkout(tab.repoRoot, tag.shortName, detach: true),
+        );
+      case 'push_tag':
+        final remote = await widget.controller.resolveRemoteForRef(tab, tag);
+        if (remote == null) {
+          if (mounted) {
+            DesktopUtils.showToast(context, 'No remote configured.');
+          }
+          return;
+        }
+        await widget.controller.runCommand(
+          tab,
+          () => widget.controller.pushTagTab(
+            tab,
+            remote: remote,
+            tagName: tag.shortName,
+          ),
+        );
+      case 'delete_tag':
+        final ok = await showAppConfirmDialog(
+          context,
+          title: 'Delete tag?',
+          message: 'Delete local tag "${tag.shortName}"?',
+          confirmLabel: 'Delete',
+          destructive: true,
+        );
+        if (!ok) return;
+        await widget.controller.runCommand(
+          tab,
+          () => svc.deleteTag(tab.repoRoot, tag.shortName),
+        );
+      case 'delete_remote_tag':
+        final remote = await widget.controller.resolveRemoteForRef(tab, tag);
+        if (remote == null) {
+          if (mounted) {
+            DesktopUtils.showToast(context, 'No remote configured.');
+          }
+          return;
+        }
+        if (!mounted) return;
+        final ok = await showAppConfirmDialog(
+          context,
+          title: 'Delete tag on $remote?',
+          message: 'Permanently delete tag "${tag.shortName}" on remote "$remote"?',
+          confirmLabel: 'Delete',
+          destructive: true,
+        );
+        if (!ok) return;
+        await widget.controller.runCommand(
+          tab,
+          () => widget.controller.deleteRemoteTagTab(
+            tab,
+            remote: remote,
+            tagName: tag.shortName,
+          ),
+        );
+      case 'copy_name':
+        await Clipboard.setData(ClipboardData(text: tag.shortName));
+    }
+  }
+
+  Future<void> _showTagMenu(Offset pos, GitRef tag) async {
+    final host = ContextMenuHost.maybeOf(context);
+    if (host == null) return;
+    final remote = await widget.controller.resolveRemoteForRef(widget.tab, tag);
+    if (!mounted) return;
+    host.show(pos, [
+      ContextMenuItem(
+        icon: Icons.check,
+        label: 'Checkout (detached)',
+        onPressed: () => _handleTagAction('checkout_tag', tag),
+      ),
+      if (remote != null)
+        ContextMenuItem(
+          icon: Icons.upload_outlined,
+          label: 'Push tag to $remote',
+          onPressed: () => _handleTagAction('push_tag', tag),
+        ),
+      const MenuSeparator(),
+      ContextMenuItem(
+        icon: Icons.delete_outline,
+        label: 'Delete tag',
+        onPressed: () => _handleTagAction('delete_tag', tag),
+      ),
+      if (remote != null)
+        ContextMenuItem(
+          icon: Icons.delete_forever_outlined,
+          label: 'Delete tag on $remote',
+          onPressed: () => _handleTagAction('delete_remote_tag', tag),
+        ),
+      const MenuSeparator(),
+      ContextMenuItem(
+        icon: Icons.copy,
+        label: 'Copy name',
+        onPressed: () => _handleTagAction('copy_name', tag),
+      ),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadExtras());
     final theme = Theme.of(context);
     final primary = theme.colorScheme.primary;
     final q = _filterCtrl.text.trim().toLowerCase();
@@ -521,7 +714,6 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
             tab,
             () => svc.stashApply(tab.repoRoot, stash.index),
           );
-          _loadedRefCount = -1;
           await _loadExtras();
         },
       ),
@@ -533,7 +725,6 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
             tab,
             () => svc.stashPop(tab.repoRoot, index: stash.index),
           );
-          _loadedRefCount = -1;
           await _loadExtras();
         },
       ),
@@ -571,7 +762,6 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
             tab,
             () => svc.stashBranch(tab.repoRoot, name, stash.index),
           );
-          _loadedRefCount = -1;
           await _loadExtras();
         },
       ),
@@ -592,7 +782,6 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
             tab,
             () => svc.stashDrop(tab.repoRoot, stash.index),
           );
-          _loadedRefCount = -1;
           await _loadExtras();
         },
       ),
@@ -619,7 +808,6 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
             } else {
               await svc.worktreeLock(tab.repoRoot, wt.path);
             }
-            _loadedRefCount = -1;
             await _loadExtras();
           },
         ),
@@ -637,7 +825,6 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
             );
             if (!ok) return;
             await svc.worktreeRemove(tab.repoRoot, wt.path, force: true);
-            _loadedRefCount = -1;
             await _loadExtras();
           },
         ),
@@ -731,11 +918,17 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
     String? badge,
   }) {
     final primary = theme.colorScheme.primary;
+    final isTag = ref.kind == GitRefKind.tag;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onDoubleTap:
-          ref.isHead ? null : () => _handleBranchAction('checkout', ref),
-      onSecondaryTapDown: (d) => _showBranchMenu(d.globalPosition, ref),
+      onDoubleTap: ref.isHead
+          ? null
+          : () => isTag
+              ? _handleTagAction('checkout_tag', ref)
+              : _handleBranchAction('checkout', ref),
+      onSecondaryTapDown: (d) => isTag
+          ? _showTagMenu(d.globalPosition, ref)
+          : _showBranchMenu(d.globalPosition, ref),
       child: HoverSurface(
         child: SizedBox(
           height: 25,
