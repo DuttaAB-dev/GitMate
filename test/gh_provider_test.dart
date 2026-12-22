@@ -285,6 +285,15 @@ void main() {
     final issues = await gh.listIssues(repo);
     expect(issues.single.labels, ['enhancement']);
 
+    final prListCall = fake.calls.firstWhere(
+      (c) => c.args.take(2).join(' ') == 'pr list',
+    );
+    expect(prListCall.args, containsAllInOrder(['--limit', '100']));
+    final issueListCall = fake.calls.firstWhere(
+      (c) => c.args.take(2).join(' ') == 'issue list',
+    );
+    expect(issueListCall.args, containsAllInOrder(['--limit', '100']));
+
     expect(
       gh.webUrl(repo, commit: 'deadbeef').toString(),
       'https://github.com/octo/demo/commit/deadbeef',
@@ -292,6 +301,55 @@ void main() {
     expect(
       gh.webUrl(repo, branch: 'main', path: 'lib/a.dart', line: 12).toString(),
       'https://github.com/octo/demo/blob/main/lib/a.dart#L12',
+    );
+  });
+
+  test('checksForPr handles failing checks (exit 1), no checks reported, and real errors', () async {
+    CommandResult res(int exitCode, String stdout, [String stderr = '']) =>
+        CommandResult(
+          commandLine: 'gh pr checks',
+          stdout: stdout,
+          stderr: stderr,
+          exitCode: exitCode,
+          duration: Duration.zero,
+        );
+
+    final failing = GhProvider(
+      commandRunner: _FakeCommandRunner(
+        (args, {stdin, workingDirectory}) => res(
+          1,
+          jsonEncode([
+            {
+              'name': 'tests',
+              'state': 'FAILURE',
+              'bucket': 'fail',
+              'link': 'https://github.com/octo/demo/runs/9',
+            },
+          ]),
+        ),
+      ),
+    );
+    final checks = await failing.checksForPr(repo, 42);
+    expect(checks, hasLength(1));
+    expect(checks.single.state, CiCheckState.fail);
+
+    final none = GhProvider(
+      commandRunner: _FakeCommandRunner(
+        (args, {stdin, workingDirectory}) =>
+            res(1, '', 'no checks reported on the \'feat\' branch'),
+      ),
+    );
+    expect(await none.checksForPr(repo, 42), isEmpty);
+
+    final broken = GhProvider(
+      commandRunner: _FakeCommandRunner(
+        (args, {stdin, workingDirectory}) =>
+            res(1, '', 'HTTP 404: Not Found'),
+      ),
+    );
+    expect(
+      () => broken.checksForPr(repo, 42),
+      throwsA(isA<HostingException>()),
     );
   });
 }

@@ -141,10 +141,14 @@ class _ResolveConflictDialogState extends State<ResolveConflictDialog> {
             children: [
               for (final a in GitConflictAccept.values)
                 AppRadioRow(
-                  title: a.label,
+                  title: _items.length == 1
+                      ? a.labelFor(_items.single.kind)
+                      : a.label,
                   subtitle: _applicable.contains(a)
-                      ? a.description
-                      : '${a.description} — ${_whyNot(a)}',
+                      ? (_items.length == 1
+                            ? a.descriptionFor(_items.single.kind)
+                            : a.description)
+                      : '${_items.length == 1 ? a.descriptionFor(_items.single.kind) : a.description} — ${_whyNot(a)}',
                   selected: _accept == a,
                   onSelected: _applicable.contains(a)
                       ? () => setState(() => _accept = a)

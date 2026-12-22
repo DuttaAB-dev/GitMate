@@ -133,6 +133,52 @@ enum GitConflictAccept {
     return kind != GitConflictKind.bothDeleted;
   }
 
+  /// Human-readable label describing what this choice will do for [kind].
+  String labelFor(GitConflictKind kind) => switch ((this, kind)) {
+    (GitConflictAccept.ours, GitConflictKind.deletedByUs) =>
+      'Accept deletion (ours)',
+    (GitConflictAccept.theirs, GitConflictKind.deletedByThem) =>
+      'Accept deletion (theirs)',
+    (GitConflictAccept.ours, GitConflictKind.deletedByThem) =>
+      'Keep file (ours)',
+    (GitConflictAccept.theirs, GitConflictKind.deletedByUs) =>
+      'Keep file (theirs)',
+    (GitConflictAccept.ours, GitConflictKind.addedByUs) =>
+      'Keep added file (ours)',
+    (GitConflictAccept.theirs, GitConflictKind.addedByThem) =>
+      'Keep added file (theirs)',
+    (GitConflictAccept.ours, GitConflictKind.addedByThem) =>
+      'Accept deletion (ours)',
+    (GitConflictAccept.theirs, GitConflictKind.addedByUs) =>
+      'Accept deletion (theirs)',
+    _ => label,
+  };
+
+  /// Description of the git action this choice performs for [kind].
+  String descriptionFor(GitConflictKind kind) => switch ((this, kind)) {
+    (GitConflictAccept.ours, GitConflictKind.deletedByUs) ||
+    (GitConflictAccept.theirs, GitConflictKind.deletedByThem) ||
+    (GitConflictAccept.ours, GitConflictKind.addedByThem) ||
+    (GitConflictAccept.theirs, GitConflictKind.addedByUs) =>
+      'Remove the file from the index and working tree (`git rm --`).',
+    (GitConflictAccept.ours, GitConflictKind.deletedByThem) ||
+    (GitConflictAccept.ours, GitConflictKind.addedByUs) =>
+      'Keep our version (`git checkout --ours` and `git add`).',
+    (GitConflictAccept.theirs, GitConflictKind.deletedByUs) ||
+    (GitConflictAccept.theirs, GitConflictKind.addedByThem) =>
+      'Keep the incoming version (`git checkout --theirs` and `git add`).',
+    _ => description,
+  };
+
+  /// Whether this choice resolves [kind] by deleting the file (`git rm`).
+  bool deletesFor(GitConflictKind kind) => switch ((this, kind)) {
+    (GitConflictAccept.ours, GitConflictKind.deletedByUs) ||
+    (GitConflictAccept.theirs, GitConflictKind.deletedByThem) ||
+    (GitConflictAccept.ours, GitConflictKind.addedByThem) ||
+    (GitConflictAccept.theirs, GitConflictKind.addedByUs) => true,
+    _ => false,
+  };
+
   /// Whether choosing this option discards one side's changes.
   bool get discardsChanges => this != GitConflictAccept.working;
 }

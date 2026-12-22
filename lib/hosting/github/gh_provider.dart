@@ -217,6 +217,8 @@ class GhProvider implements HostingProvider {
       ],
       '--json',
       'number,title,author,headRefName,baseRefName,state,isDraft,url,updatedAt,reviewDecision',
+      '--limit',
+      '100',
     ];
     final res = await _runner.run(args);
     final decoded = jsonDecode(res.stdout) as List<dynamic>;
@@ -503,7 +505,8 @@ class GhProvider implements HostingProvider {
     }
   }
 
-  /// Queries `gh pr checks N --json name,state,link,bucket` (exit 8 = pending).
+  /// Queries `gh pr checks N --json name,state,link,bucket`
+  /// (exit 0 = pass, 1 = failing or no checks reported, 8 = pending).
   Future<List<CiCheck>> checksForPr(RepoRef repo, int number) async {
     final res = await _runner.run(
       [
@@ -515,9 +518,20 @@ class GhProvider implements HostingProvider {
         '--json',
         'name,state,link,bucket',
       ],
-      allowedExitCodes: const {0, 8},
+      allowedExitCodes: const {0, 1, 8},
     );
-    if (res.stdout.trim().isEmpty) return const [];
+    if (res.stdout.trim().isEmpty) {
+      if (res.exitCode == 1 &&
+          !res.stderr.toLowerCase().contains('no checks reported')) {
+        throw HostingException(
+          message: res.stderr.trim().isEmpty
+              ? 'gh pr checks failed (exit 1)'
+              : res.stderr.trim(),
+          exitCode: res.exitCode,
+        );
+      }
+      return const [];
+    }
     final decoded = jsonDecode(res.stdout) as List<dynamic>;
     return [
       for (final c in decoded)
@@ -548,6 +562,8 @@ class GhProvider implements HostingProvider {
       state.name,
       '--json',
       'number,title,state,author,labels,url',
+      '--limit',
+      '100',
     ]);
     final decoded = jsonDecode(res.stdout) as List<dynamic>;
     return [
