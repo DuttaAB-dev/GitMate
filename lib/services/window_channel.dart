@@ -5,3 +5,6 @@ import 'package:flutter/services.dart';
 const gitWindowControlsChannel = MethodChannel(
   'smart_git_client/window_controls',
 );
+
+/// Native title of the main window.
+const gitWindowTitle = 'Smart Git Client';

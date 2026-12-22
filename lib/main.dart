@@ -17,6 +17,7 @@ Future<void> main(List<String> args) async {
   final prefs = await PreferencesService.create();
   final windowService = WindowControlService(
     channel: gitWindowControlsChannel,
+    windowTitle: gitWindowTitle,
     isSettingsWindow: isSettingsWindow,
   );
   await windowService.initialize();

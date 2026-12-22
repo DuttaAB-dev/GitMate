@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:smart_git_client/models/git_models.dart';
 import 'package:smart_git_client/services/git_runner.dart';
 import 'package:smart_git_client/services/git_service.dart';
+import 'package:smart_git_client/services/window_channel.dart';
 import 'package:smart_git_client/state/git_controller.dart';
 import 'package:smart_git_client/ui/layout/dock_layout.dart';
 import 'package:smart_git_client/ui/widgets/app_menu_bar.dart';
@@ -241,7 +242,10 @@ void main() {
 
     final model = buildAppMenuModel(
       controller: controller,
-      windowService: WindowControlService(),
+      windowService: WindowControlService(
+        channel: gitWindowControlsChannel,
+        windowTitle: gitWindowTitle,
+      ),
       actions: AppMenuActions(
         onOpenRepository: () {},
         onOpenRecentRepository: (_) {},

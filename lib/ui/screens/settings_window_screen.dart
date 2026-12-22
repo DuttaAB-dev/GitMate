@@ -105,6 +105,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
         widget.windowService ??
         WindowControlService(
           channel: gitWindowControlsChannel,
+          windowTitle: gitWindowTitle,
           isSettingsWindow: widget.isStandaloneWindow,
         );
     _windowService.initialize().then((_) {

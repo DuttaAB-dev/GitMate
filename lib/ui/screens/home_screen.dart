@@ -93,7 +93,10 @@ class _HomeScreenState extends State<HomeScreen> {
     _ownsWindowService = widget.windowService == null;
     _windowService =
         widget.windowService ??
-        WindowControlService(channel: gitWindowControlsChannel);
+        WindowControlService(
+          channel: gitWindowControlsChannel,
+          windowTitle: gitWindowTitle,
+        );
     if (_ownsWindowService) {
       _windowService.initialize().then((_) {
         if (!mounted) return;
