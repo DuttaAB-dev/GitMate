@@ -21,9 +21,14 @@ class CollapsedPaneRail extends StatelessWidget {
     this.onMovePane,
     this.onDragStarted,
     this.onDragEnded,
+    this.dockOpen = false,
   });
 
   static const double thickness = 28;
+
+  /// True when the dock beside this rail already shows some panes; the
+  /// "show dock" button then gets no tooltip (it only restores the rest).
+  final bool dockOpen;
 
   final DockSlot slot;
   final List<DockPane> panes;
@@ -53,7 +58,7 @@ class CollapsedPaneRail extends StatelessWidget {
     final isBottom = slot == DockSlot.bottom;
     final isLeft = slot == DockSlot.left;
 
-    Widget iconButton(IconData icon, String tooltip, VoidCallback onPressed,
+    Widget iconButton(IconData icon, String? tooltip, VoidCallback onPressed,
         {Key? key}) {
       return IconButton(
         key: key,
@@ -123,7 +128,7 @@ class CollapsedPaneRail extends StatelessWidget {
       if (isBottom) const SizedBox(width: 3) else const SizedBox(height: 3),
       iconButton(
         expandIcon,
-        expandTooltip,
+        dockOpen ? null : expandTooltip,
         onExpand,
         key: Key('expand_dock_${slot.name}_button'),
       ),
@@ -778,6 +783,7 @@ class _DockLayoutViewState extends State<DockLayoutView> {
       onMovePane: widget.onMovePane,
       onDragStarted: () => _setDragging(true),
       onDragEnded: () => _setDragging(false),
+      dockOpen: widget.layout.shownPanesIn(slot).isNotEmpty,
     );
   }
 
