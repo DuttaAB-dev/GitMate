@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../../models/git_models.dart';
+import '../../state/file_author_cache.dart';
 import '../../state/git_controller.dart';
 import '../dialogs/export_review_dialog.dart';
 
@@ -19,7 +20,7 @@ import '../dialogs/export_review_dialog.dart';
 /// - Triple-click to edit, double-click to open full-screen diff tab
 /// - Non-modal [ContextMenuHost] with row outlining and Ignore submenu
 /// - Keyboard `Space` (toggle stage selection) and `Ctrl+A` (select all)
-class FileStatusTable extends StatelessWidget {
+class FileStatusTable extends StatefulWidget {
   const FileStatusTable({
     super.key,
     required this.controller,
@@ -39,7 +40,86 @@ class FileStatusTable extends StatelessWidget {
   final ValueChanged<List<GitFileStatus>>? onDeleteSelected;
   final ValueChanged<GitFileStatus>? onShowDiffFullScreen;
 
-  static const double _minTableWidth = 16 + 32 + 56 + 160 + 180;
+  static const double _minTableWidth = 16 + 32 + 56 + 160 + 180 + 105;
+
+  @override
+  State<FileStatusTable> createState() => _FileStatusTableState();
+}
+
+class _FileStatusTableState extends State<FileStatusTable> {
+  final FileAuthorCache _authorCache = FileAuthorCache();
+  bool _authorSortActive = false;
+  bool _authorSortAscending = true;
+  bool _authorLoadScheduled = false;
+
+  GitController get controller => widget.controller;
+  RepoTabState get tab => widget.tab;
+  ValueChanged<GitFileStatus>? get onStageLines => widget.onStageLines;
+  ValueChanged<List<String>>? get onResolveConflict => widget.onResolveConflict;
+  ValueChanged<List<GitFileStatus>>? get onRevertSelected =>
+      widget.onRevertSelected;
+  ValueChanged<List<GitFileStatus>>? get onDeleteSelected =>
+      widget.onDeleteSelected;
+  ValueChanged<GitFileStatus>? get onShowDiffFullScreen =>
+      widget.onShowDiffFullScreen;
+
+  @override
+  void initState() {
+    super.initState();
+    _authorCache.addListener(_onAuthorsChanged);
+    _scheduleAuthorLoad();
+  }
+
+  @override
+  void didUpdateWidget(covariant FileStatusTable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _scheduleAuthorLoad();
+  }
+
+  @override
+  void dispose() {
+    _authorCache.removeListener(_onAuthorsChanged);
+    _authorCache.dispose();
+    super.dispose();
+  }
+
+  void _onAuthorsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _scheduleAuthorLoad() {
+    if (_authorLoadScheduled) return;
+    _authorLoadScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _authorLoadScheduled = false;
+      if (!mounted) return;
+      final headOid = tab.branchStatus.oid;
+      if (headOid.isEmpty) return;
+      final paths = tab.filteredFiles
+          .where((f) => !f.isUntracked && !f.isIgnored && f.indexStatus != 'A')
+          .map((f) => f.path);
+      _authorCache.ensureLoaded(
+        runner: controller.gitService.runner,
+        repoRoot: tab.repoRoot,
+        headOid: headOid,
+        paths: paths,
+      );
+    });
+  }
+
+  List<GitFileStatus> _sortedFiles() {
+    final files = tab.filteredFiles;
+    if (!_authorSortActive) return files;
+    final copy = List<GitFileStatus>.of(files);
+    copy.sort((a, b) {
+      final aa = (_authorCache.authorFor(a.path) ?? '').toLowerCase();
+      final bb = (_authorCache.authorFor(b.path) ?? '').toLowerCase();
+      final cmp = aa.compareTo(bb);
+      if (cmp != 0) return _authorSortAscending ? cmp : -cmp;
+      return a.path.compareTo(b.path);
+    });
+    return copy;
+  }
 
   Widget _buildOfflineBanner(ThemeData theme, String message) {
     final color = theme.colorScheme.tertiary;
@@ -89,9 +169,10 @@ class FileStatusTable extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final files = tab.filteredFiles;
+    final files = _sortedFiles();
     final headerState = _headerStageState(files);
     final hasStageable = files.any((f) => !f.isIgnored);
+    _scheduleAuthorLoad();
 
     return CallbackShortcuts(
       bindings: {
@@ -123,7 +204,7 @@ class FileStatusTable extends StatelessWidget {
               ),
               Expanded(
                 child: _HorizontalScrollFrame(
-                  minWidth: _minTableWidth,
+                  minWidth: FileStatusTable._minTableWidth,
                   header: _buildTableHeader(
                     context,
                     hasStageable,
@@ -182,6 +263,11 @@ class FileStatusTable extends StatelessWidget {
                                     return _FileRow(
                                       repoRoot: tab.repoRoot,
                                       entry: entry,
+                                      author:
+                                          entry.isUntracked ||
+                                              entry.indexStatus == 'A'
+                                          ? null
+                                          : _authorCache.authorFor(entry.path),
                                       isAlternate: index.isOdd,
                                       isSelected: tab.selectedPaths.contains(
                                         entry.path,
@@ -264,7 +350,11 @@ class FileStatusTable extends StatelessWidget {
             column: FileSortColumn.status,
             activeColumn: tab.sortColumn,
             ascending: tab.sortAscending,
-            onTap: () => controller.toggleSort(tab, FileSortColumn.status),
+            isActiveOverride: _authorSortActive ? false : null,
+            onTap: () {
+              setState(() => _authorSortActive = false);
+              controller.toggleSort(tab, FileSortColumn.status);
+            },
           ),
           _HeaderCell(
             label: 'Name',
@@ -272,7 +362,11 @@ class FileStatusTable extends StatelessWidget {
             column: FileSortColumn.name,
             activeColumn: tab.sortColumn,
             ascending: tab.sortAscending,
-            onTap: () => controller.toggleSort(tab, FileSortColumn.name),
+            isActiveOverride: _authorSortActive ? false : null,
+            onTap: () {
+              setState(() => _authorSortActive = false);
+              controller.toggleSort(tab, FileSortColumn.name);
+            },
           ),
           _HeaderCell(
             label: 'Relative Path',
@@ -280,7 +374,29 @@ class FileStatusTable extends StatelessWidget {
             column: FileSortColumn.path,
             activeColumn: tab.sortColumn,
             ascending: tab.sortAscending,
-            onTap: () => controller.toggleSort(tab, FileSortColumn.path),
+            isActiveOverride: _authorSortActive ? false : null,
+            onTap: () {
+              setState(() => _authorSortActive = false);
+              controller.toggleSort(tab, FileSortColumn.path);
+            },
+          ),
+          _HeaderCell(
+            label: 'Author',
+            width: 105,
+            column: FileSortColumn.path,
+            activeColumn: tab.sortColumn,
+            ascending: _authorSortAscending,
+            isActiveOverride: _authorSortActive,
+            onTap: () {
+              setState(() {
+                if (_authorSortActive) {
+                  _authorSortAscending = !_authorSortAscending;
+                } else {
+                  _authorSortActive = true;
+                  _authorSortAscending = true;
+                }
+              });
+            },
           ),
         ],
       ),
@@ -640,6 +756,7 @@ class _HeaderCell extends StatelessWidget {
     required this.activeColumn,
     required this.ascending,
     required this.onTap,
+    this.isActiveOverride,
     this.width,
     this.flex,
   });
@@ -649,12 +766,13 @@ class _HeaderCell extends StatelessWidget {
   final FileSortColumn activeColumn;
   final bool ascending;
   final VoidCallback onTap;
+  final bool? isActiveOverride;
   final double? width;
   final int? flex;
 
   @override
   Widget build(BuildContext context) {
-    final isActive = column == activeColumn;
+    final isActive = isActiveOverride ?? (column == activeColumn);
     final child = InkWell(
       onTap: onTap,
       child: Padding(
@@ -693,6 +811,7 @@ class _FileRow extends StatefulWidget {
   const _FileRow({
     required this.repoRoot,
     required this.entry,
+    required this.author,
     required this.isAlternate,
     required this.isSelected,
     required this.isContextTarget,
@@ -706,6 +825,7 @@ class _FileRow extends StatefulWidget {
 
   final String repoRoot;
   final GitFileStatus entry;
+  final String? author;
   final bool isAlternate;
   final bool isSelected;
   final bool isContextTarget;
@@ -787,7 +907,7 @@ class _FileRowState extends State<_FileRow> {
                       message: entry.statusTooltip,
                       waitDuration: const Duration(milliseconds: 400),
                       child: Container(
-                        width: 30,
+                        width: 28,
                         height: 18,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
@@ -799,8 +919,8 @@ class _FileRowState extends State<_FileRow> {
                         ),
                         child: Text(
                           entry.xyBadge,
-                          style: AppTheme.monoStyle(
-                            fontSize: 10.5,
+                          style: TextStyle(
+                            fontSize: 11,
                             fontWeight: FontWeight.w700,
                             color: color,
                           ),
@@ -859,6 +979,17 @@ class _FileRowState extends State<_FileRow> {
                           alpha: 0.7,
                         ),
                       ),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 105,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Text(
+                      widget.author ?? '-',
+                      style: const TextStyle(fontSize: 11.5),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ),
