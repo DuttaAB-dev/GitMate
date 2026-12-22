@@ -508,6 +508,9 @@ class _DockPaneTabState extends State<_DockPaneTab> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final showMinimize = widget.selected || _hovered;
+    // Non-selected tabs get a subtle hover highlight; the selected tab keeps
+    // its accent pill.
+    final hoverOnly = _hovered && !widget.selected;
 
     final pill = Container(
       margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
@@ -515,11 +518,15 @@ class _DockPaneTabState extends State<_DockPaneTab> {
       decoration: BoxDecoration(
         color: widget.selected
             ? cs.primary.withValues(alpha: 0.16)
+            : hoverOnly
+            ? cs.onSurface.withValues(alpha: 0.07)
             : Colors.transparent,
         borderRadius: BorderRadius.circular(6),
         border: Border.all(
           color: widget.selected
               ? cs.primary.withValues(alpha: 0.45)
+              : hoverOnly
+              ? cs.onSurface.withValues(alpha: 0.12)
               : Colors.transparent,
         ),
       ),
@@ -531,7 +538,7 @@ class _DockPaneTabState extends State<_DockPaneTab> {
             size: 13.5,
             color: widget.selected
                 ? cs.primary
-                : cs.onSurface.withValues(alpha: 0.72),
+                : cs.onSurface.withValues(alpha: hoverOnly ? 0.92 : 0.72),
           ),
           const SizedBox(width: 4),
           Text(
@@ -541,7 +548,7 @@ class _DockPaneTabState extends State<_DockPaneTab> {
               fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
               color: widget.selected
                   ? cs.primary
-                  : cs.onSurface.withValues(alpha: 0.85),
+                  : cs.onSurface.withValues(alpha: hoverOnly ? 1.0 : 0.85),
             ),
           ),
           const SizedBox(width: 2),
@@ -560,7 +567,9 @@ class _DockPaneTabState extends State<_DockPaneTab> {
                     child: Icon(
                       Icons.remove,
                       size: 12,
-                      color: cs.onSurface.withValues(alpha: 0.55),
+                      color: widget.selected
+                          ? cs.primary
+                          : cs.onSurface.withValues(alpha: 0.7),
                     ),
                   ),
                 ),
@@ -577,6 +586,7 @@ class _DockPaneTabState extends State<_DockPaneTab> {
       builder: (context, candidates, _) {
         final showInsert = widget.isDragging && candidates.isNotEmpty;
         return MouseRegion(
+          cursor: SystemMouseCursors.click,
           onEnter: (_) => setState(() => _hovered = true),
           onExit: (_) => setState(() => _hovered = false),
           child: GestureDetector(
