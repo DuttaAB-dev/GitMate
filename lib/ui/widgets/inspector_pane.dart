@@ -781,10 +781,6 @@ class _InspectorPaneState extends State<InspectorPane> {
         ),
       );
     }
-    if (_diffSource != _DiffSource.head &&
-        _diffFiles.first.hunks.isNotEmpty) {
-      return _buildDiffWithHunkHeaders(theme, _diffFiles.first);
-    }
     return SvnDiffViewer(
       diffFiles: _diffFiles,
       viewMode: widget.controller.diffViewMode,
@@ -802,146 +798,55 @@ class _InspectorPaneState extends State<InspectorPane> {
         setState(() => _loadedKey = null);
         _ensureDiffLoaded();
       },
+      hunkHeaderTrailingBuilder: _diffSource == _DiffSource.head
+          ? null
+          : _buildHunkTrailingActions,
     );
   }
 
-  /// Renders the unified diff with inline hunk actions directly on each hunk
-  /// header row (matching SVN's hunk-header placement rather than a bottom strip).
-  Widget _buildDiffWithHunkHeaders(ThemeData theme, DiffFile file) {
+  Widget _buildHunkTrailingActions(DiffFile file, DiffHunk hunk) {
     final isStaged = _diffSource == _DiffSource.staged;
-    final isDark = theme.brightness == Brightness.dark;
-    final addBg = isDark
-        ? const Color(0xFF2EA043).withValues(alpha: 0.16)
-        : const Color(0xFFDAFBE1);
-    final delBg = isDark
-        ? const Color(0xFFF85149).withValues(alpha: 0.16)
-        : const Color(0xFFFFEBE9);
-    final hunkBg = isDark
-        ? const Color(0xFF388BFD).withValues(alpha: 0.12)
-        : const Color(0xFFDDF4FF);
-    final codeStyle = AppTheme.monoStyle(fontSize: 12, height: 1.38);
-    final gutterStyle = AppTheme.monoStyle(
-      fontSize: 11,
-      color: theme.textTheme.bodySmall?.color?.withValues(alpha: 0.45),
+    final compactStyle = TextButton.styleFrom(
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      minimumSize: const Size(0, 20),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     );
-
-    final rows = <Widget>[];
-    for (final hunk in file.hunks) {
-      rows.add(
-        Container(
-          color: hunkBg,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  hunk.header,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTheme.monoStyle(
-                    fontSize: 11,
-                    color: theme.textTheme.bodySmall?.color
-                        ?.withValues(alpha: 0.8),
-                  ),
-                ),
-              ),
-              if (isStaged)
-                TextButton(
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: const Size(0, 22),
-                  ),
-                  onPressed: () =>
-                      _applyHunk(file, hunk, cached: true, reverse: true),
-                  child: const Text(
-                    'Unstage hunk',
-                    style: TextStyle(fontSize: 11),
-                  ),
-                )
-              else ...[
-                TextButton(
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: const Size(0, 22),
-                  ),
-                  onPressed: () =>
-                      _applyHunk(file, hunk, cached: true, reverse: false),
-                  child: const Text(
-                    'Stage hunk',
-                    style: TextStyle(fontSize: 11),
-                  ),
-                ),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: const Size(0, 22),
-                  ),
-                  onPressed: () =>
-                      _applyHunk(file, hunk, cached: false, reverse: true),
-                  child: const Text(
-                    'Discard',
-                    style: TextStyle(fontSize: 11, color: Color(0xFFF85149)),
-                  ),
-                ),
-              ],
-            ],
+    if (isStaged) {
+      return TextButton(
+        style: compactStyle,
+        onPressed: () => _applyHunk(file, hunk, cached: true, reverse: true),
+        child: const Text('Unstage hunk', style: TextStyle(fontSize: 11)),
+      );
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextButton(
+          style: compactStyle,
+          onPressed: () => _applyHunk(file, hunk, cached: true, reverse: false),
+          child: const Text('Stage hunk', style: TextStyle(fontSize: 11)),
+        ),
+        TextButton(
+          style: compactStyle,
+          onPressed: () async {
+            final ok = await showAppConfirmDialog(
+              context,
+              title: 'Discard hunk',
+              message: 'Discard this hunk? This cannot be undone.',
+              confirmLabel: 'Discard',
+              destructive: true,
+            );
+            if (ok) {
+              await _applyHunk(file, hunk, cached: false, reverse: true);
+            }
+          },
+          child: const Text(
+            'Discard',
+            style: TextStyle(fontSize: 11, color: Color(0xFFF85149)),
           ),
         ),
-      );
-      for (final line in hunk.lines) {
-        final bg = switch (line.type) {
-          DiffLineType.added => addBg,
-          DiffLineType.removed => delBg,
-          DiffLineType.context || DiffLineType.header => null,
-        };
-        final prefix = switch (line.type) {
-          DiffLineType.added => '+',
-          DiffLineType.removed => '-',
-          DiffLineType.context => ' ',
-          DiffLineType.header => '@',
-        };
-        rows.add(
-          Container(
-            color: bg,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0.5),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: 34,
-                  child: Text(
-                    line.oldLineNumber?.toString() ?? '',
-                    textAlign: TextAlign.right,
-                    style: gutterStyle,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                SizedBox(
-                  width: 34,
-                  child: Text(
-                    line.newLineNumber?.toString() ?? '',
-                    textAlign: TextAlign.right,
-                    style: gutterStyle,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(prefix, style: codeStyle),
-                const SizedBox(width: 2),
-                Expanded(child: Text(line.text, style: codeStyle)),
-              ],
-            ),
-          ),
-        );
-      }
-    }
-
-    return SelectionArea(
-      child: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        children: rows,
-      ),
+      ],
     );
   }
 
