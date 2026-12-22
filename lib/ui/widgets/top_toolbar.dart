@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../../models/toolbar_models.dart';
+import '../../services/git_service_advanced.dart';
 import '../../state/git_controller.dart';
+import '../dialogs/stash_dialog.dart';
 import 'branch_chip.dart';
 
 /// Callbacks behind the toolbar buttons, shared by the toolbar row
@@ -32,6 +34,10 @@ class ToolbarActions {
     this.onPushForceWithLease,
     this.onPushTags,
     this.onPushOptions,
+    this.onStashIncludeUntracked,
+    this.onStashPopLatest,
+    this.onStashApply,
+    this.onShowStashes,
   });
 
   final VoidCallback onOpenRepository;
@@ -57,6 +63,10 @@ class ToolbarActions {
   final VoidCallback? onPushForceWithLease;
   final VoidCallback? onPushTags;
   final VoidCallback? onPushOptions;
+  final VoidCallback? onStashIncludeUntracked;
+  final VoidCallback? onStashPopLatest;
+  final VoidCallback? onStashApply;
+  final VoidCallback? onShowStashes;
 }
 
 /// Tooltip and (possibly disabled) action for a toolbar [item].
@@ -117,90 +127,152 @@ Color? _accent(ToolbarItem item, ThemeData theme) => switch (item) {
 List<Widget> _splitMenuItems(
   ToolbarItem item,
   ToolbarActions a,
-) => switch (item) {
-  ToolbarItem.fetch => [
-    ContextMenuItem(
-      label: 'Fetch Default',
-      icon: Icons.sync_outlined,
-      onPressed: a.onFetch,
-    ),
-    if (a.onFetchAll != null)
+  BuildContext context,
+  GitController controller,
+) {
+  final tab = controller.activeTab;
+  return switch (item) {
+    ToolbarItem.fetch => [
       ContextMenuItem(
-        label: 'Fetch All Remotes',
-        icon: Icons.cloud_sync_outlined,
-        onPressed: a.onFetchAll,
+        label: 'Fetch Default',
+        icon: Icons.sync_outlined,
+        onPressed: a.onFetch,
       ),
-    if (a.onFetchPrune != null)
+      if (a.onFetchAll != null)
+        ContextMenuItem(
+          label: 'Fetch All Remotes',
+          icon: Icons.cloud_sync_outlined,
+          onPressed: a.onFetchAll,
+        ),
+      if (a.onFetchPrune != null)
+        ContextMenuItem(
+          label: 'Fetch & Prune',
+          icon: Icons.cleaning_services_outlined,
+          onPressed: a.onFetchPrune,
+        ),
+      if (a.onFetchOptions != null) ...[
+        const MenuSeparator(),
+        ContextMenuItem(
+          label: 'Fetch Options…',
+          icon: Icons.tune,
+          onPressed: a.onFetchOptions,
+        ),
+      ],
+    ],
+    ToolbarItem.pull => [
       ContextMenuItem(
-        label: 'Fetch & Prune',
-        icon: Icons.cleaning_services_outlined,
-        onPressed: a.onFetchPrune,
+        label: 'Pull (Default)',
+        icon: Icons.download_outlined,
+        onPressed: a.onPull,
       ),
-    if (a.onFetchOptions != null) ...[
+      if (a.onPullRebase != null)
+        ContextMenuItem(
+          label: 'Pull with Rebase',
+          icon: Icons.linear_scale,
+          onPressed: a.onPullRebase,
+        ),
+      if (a.onPullFfOnly != null)
+        ContextMenuItem(
+          label: 'Pull Fast-Forward Only',
+          icon: Icons.fast_forward_outlined,
+          onPressed: a.onPullFfOnly,
+        ),
+      if (a.onPullOptions != null) ...[
+        const MenuSeparator(),
+        ContextMenuItem(
+          label: 'Pull Options…',
+          icon: Icons.tune,
+          onPressed: a.onPullOptions,
+        ),
+      ],
+    ],
+    ToolbarItem.push => [
+      ContextMenuItem(
+        label: 'Push (Default)',
+        icon: Icons.upload_outlined,
+        onPressed: a.onPush,
+      ),
+      if (a.onPushTags != null)
+        ContextMenuItem(
+          label: 'Push Tags',
+          icon: Icons.local_offer_outlined,
+          onPressed: a.onPushTags,
+        ),
+      if (a.onPushForceWithLease != null)
+        ContextMenuItem(
+          label: 'Force Push with Lease…',
+          icon: Icons.warning_amber_rounded,
+          onPressed: a.onPushForceWithLease,
+        ),
+      if (a.onPushOptions != null) ...[
+        const MenuSeparator(),
+        ContextMenuItem(
+          label: 'Push Options…',
+          icon: Icons.tune,
+          onPressed: a.onPushOptions,
+        ),
+      ],
+    ],
+    ToolbarItem.stash => [
+      ContextMenuItem(
+        label: 'Stash',
+        icon: Icons.inventory_2_outlined,
+        onPressed: a.onStash,
+      ),
+      ContextMenuItem(
+        label: 'Stash including untracked',
+        icon: Icons.add_box_outlined,
+        onPressed: a.onStashIncludeUntracked ??
+            (tab == null
+                ? null
+                : () => controller.runCommand(
+                    tab,
+                    () => controller.gitService.stashPush(
+                      tab.repoRoot,
+                      includeUntracked: true,
+                    ),
+                  )),
+      ),
       const MenuSeparator(),
       ContextMenuItem(
-        label: 'Fetch Options…',
-        icon: Icons.tune,
-        onPressed: a.onFetchOptions,
+        label: 'Pop latest',
+        icon: Icons.unarchive_outlined,
+        onPressed: a.onStashPopLatest ??
+            (tab == null
+                ? null
+                : () => controller.runCommand(
+                    tab,
+                    () => controller.gitService.stashPop(tab.repoRoot, index: 0),
+                  )),
       ),
-    ],
-  ],
-  ToolbarItem.pull => [
-    ContextMenuItem(
-      label: 'Pull (Default)',
-      icon: Icons.download_outlined,
-      onPressed: a.onPull,
-    ),
-    if (a.onPullRebase != null)
       ContextMenuItem(
-        label: 'Pull with Rebase',
-        icon: Icons.linear_scale,
-        onPressed: a.onPullRebase,
+        label: 'Apply…',
+        icon: Icons.playlist_add_check_outlined,
+        onPressed: a.onStashApply ??
+            (tab == null
+                ? null
+                : () => controller.runCommand(
+                    tab,
+                    () => controller.gitService.stashApply(tab.repoRoot, 0),
+                  )),
       ),
-    if (a.onPullFfOnly != null)
-      ContextMenuItem(
-        label: 'Pull Fast-Forward Only',
-        icon: Icons.fast_forward_outlined,
-        onPressed: a.onPullFfOnly,
-      ),
-    if (a.onPullOptions != null) ...[
       const MenuSeparator(),
       ContextMenuItem(
-        label: 'Pull Options…',
-        icon: Icons.tune,
-        onPressed: a.onPullOptions,
+        label: 'Show stashes',
+        icon: Icons.list_alt_outlined,
+        onPressed: a.onShowStashes ??
+            (tab == null
+                ? null
+                : () => StashDialog.show(
+                    context,
+                    controller: controller,
+                    tab: tab,
+                  )),
       ),
     ],
-  ],
-  ToolbarItem.push => [
-    ContextMenuItem(
-      label: 'Push (Default)',
-      icon: Icons.upload_outlined,
-      onPressed: a.onPush,
-    ),
-    if (a.onPushTags != null)
-      ContextMenuItem(
-        label: 'Push Tags',
-        icon: Icons.local_offer_outlined,
-        onPressed: a.onPushTags,
-      ),
-    if (a.onPushForceWithLease != null)
-      ContextMenuItem(
-        label: 'Force Push with Lease…',
-        icon: Icons.warning_amber_rounded,
-        onPressed: a.onPushForceWithLease,
-      ),
-    if (a.onPushOptions != null) ...[
-      const MenuSeparator(),
-      ContextMenuItem(
-        label: 'Push Options…',
-        icon: Icons.tune,
-        onPressed: a.onPushOptions,
-      ),
-    ],
-  ],
-  _ => const [],
-};
+    _ => const [],
+  };
+}
 
 /// Main action toolbar shown as its own row. Which buttons appear, and
 /// whether labels are shown, is configurable (right-click the toolbar,
@@ -237,7 +309,7 @@ class TopToolbar extends StatelessWidget {
       );
       final menuItems = onPressed == null
           ? const <Widget>[]
-          : _splitMenuItems(item, actions);
+          : _splitMenuItems(item, actions, context, controller);
       children.add(
         _ToolbarButton(
           icon: item.icon,
