@@ -12,7 +12,14 @@ import '../dialogs/conflict_resolver_dialog.dart';
 import '../dialogs/export_review_dialog.dart';
 import '../dialogs/stage_lines_dialog.dart';
 
-enum _DiffSource { unstaged, staged, head }
+enum _DiffSource {
+  unstaged('Unstaged'),
+  staged('Staged'),
+  head('vs HEAD');
+
+  const _DiffSource(this.label);
+  final String label;
+}
 
 /// Standalone Diff pane usable in any dock.
 class DiffPane extends StatelessWidget {
@@ -697,132 +704,10 @@ class _InspectorPaneState extends State<InspectorPane> {
   Widget _buildDiffBody() {
     final theme = Theme.of(context);
     final file = _focusedFile;
-    final stats = SbsLayout.stats(_diffFiles);
-    final viewMode = widget.controller.diffViewMode;
-    final fileCount = _diffFiles.length;
-    final countLabel = fileCount == 1 ? '1 file changed' : '$fileCount files changed';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Single SVN-style summary row with inline source dropdown
-        Container(
-          key: const Key('diff_summary_row'),
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface,
-            border: Border(bottom: BorderSide(color: theme.dividerColor)),
-          ),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                Text(
-                  countLabel,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                AppDropdown<_DiffSource>(
-                  key: const Key('diff_source_dropdown'),
-                  value: _diffSource,
-                  dense: true,
-                  items: const [
-                    AppDropdownItem(_DiffSource.unstaged, 'Unstaged'),
-                    AppDropdownItem(_DiffSource.staged, 'Staged'),
-                    AppDropdownItem(_DiffSource.head, 'vs HEAD'),
-                  ],
-                  onChanged: (src) {
-                    setState(() {
-                      _diffSource = src;
-                      _loadedKey = null;
-                    });
-                  },
-                ),
-                const SizedBox(width: 10),
-                if (fileCount > 0) ...[
-                  Text(
-                    '+${stats.added}',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: Color(0xFF3FB950),
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    '-${stats.removed}',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: Color(0xFFF85149),
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    '~${stats.modified}',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: Color(0xFFD29922),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                ],
-                _DiffModeTextButton(
-                  label: 'Unified',
-                  selected: viewMode == DiffViewMode.unified,
-                  onTap: () => widget.controller.setDiffViewMode(
-                    DiffViewMode.unified,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                _DiffModeTextButton(
-                  label: 'Side by Side',
-                  selected: viewMode == DiffViewMode.sideBySide,
-                  onTap: () => widget.controller.setDiffViewMode(
-                    DiffViewMode.sideBySide,
-                  ),
-                ),
-                if (widget.onToggleDiffExpand != null) ...[
-                  const SizedBox(width: 4),
-                  IconButton(
-                    tooltip: widget.isDiffExpanded
-                        ? 'Exit Expanded Diff'
-                        : 'Expand Diff',
-                    icon: Icon(
-                      widget.isDiffExpanded
-                          ? Icons.close_fullscreen
-                          : Icons.open_in_full,
-                      size: 15,
-                    ),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 24,
-                      height: 24,
-                    ),
-                    onPressed: widget.onToggleDiffExpand,
-                  ),
-                ],
-                if (file != null)
-                  IconButton(
-                    tooltip: 'Open diff in new tab',
-                    icon: const Icon(Icons.open_in_new, size: 15),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 24,
-                      height: 24,
-                    ),
-                    onPressed: () => widget.controller.openWorkingCopyDiffTab(
-                      widget.tab,
-                      file.path,
-                      staged: _diffSource == _DiffSource.staged,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
         if (_diffSource != _DiffSource.head &&
             (widget.controller.displayDiffOptions.ignoreWhitespace ||
                 widget.controller.displayDiffOptions.wordDiff))
@@ -883,38 +768,56 @@ class _InspectorPaneState extends State<InspectorPane> {
         ),
       );
     }
+    Widget viewer(List<DiffFile> files, {String? empty}) => SvnDiffViewer(
+      diffFiles: files,
+      viewMode: widget.controller.diffViewMode,
+      onToggleViewMode: widget.controller.setDiffViewMode,
+      isExpanded: widget.isDiffExpanded,
+      onToggleExpand: widget.onToggleDiffExpand,
+      activeFilePath: file.path,
+      toolbarLeading: _buildDiffSourceDropdown(),
+      onOpenInNewTab: () => widget.controller.openWorkingCopyDiffTab(
+        widget.tab,
+        file.path,
+        staged: _diffSource == _DiffSource.staged,
+      ),
+      emptyMessage: empty ?? 'No differences for ${_diffSource.label}.',
+      hunkHeaderTrailingBuilder: _diffSource == _DiffSource.head
+          ? null
+          : _buildHunkTrailingActions,
+    );
     if (_diffLoading) {
-      return const DelayedSpinner();
+      return Stack(
+        children: [
+          Positioned.fill(child: viewer(_diffFiles, empty: '')),
+          const Positioned.fill(child: DelayedSpinner()),
+        ],
+      );
     }
     if (_diffError != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: SelectableText(_diffError!),
-        ),
-      );
+      return viewer(const [], empty: _diffError!);
     }
     if (_isImage(file.path) &&
         (_oldImageBytes != null || _newImageBytes != null)) {
       return _buildImagePreview();
     }
-    if (_diffFiles.isEmpty) {
-      return Center(
-        child: Text(
-          'No differences for ${_diffSource.name}.',
-          style: const TextStyle(fontSize: 12.5),
-        ),
-      );
-    }
-    return SvnDiffViewer(
-      diffFiles: _diffFiles,
-      viewMode: widget.controller.diffViewMode,
-      isExpanded: widget.isDiffExpanded,
-      activeFilePath: file.path,
-      emptyMessage: 'No differences for ${_diffSource.name}.',
-      hunkHeaderTrailingBuilder: _diffSource == _DiffSource.head
-          ? null
-          : _buildHunkTrailingActions,
+    return viewer(_diffFiles);
+  }
+
+  Widget _buildDiffSourceDropdown() {
+    return AppDropdown<_DiffSource>(
+      key: const Key('diff_source_dropdown'),
+      value: _diffSource,
+      dense: true,
+      items: [
+        for (final src in _DiffSource.values) AppDropdownItem(src, src.label),
+      ],
+      onChanged: (src) {
+        setState(() {
+          _diffSource = src;
+          _loadedKey = null;
+        });
+      },
     );
   }
 
@@ -1599,43 +1502,6 @@ class _InspectorPaneState extends State<InspectorPane> {
                 ),
               );
             },
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DiffModeTextButton extends StatelessWidget {
-  const _DiffModeTextButton({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final color = selected
-        ? theme.colorScheme.onSurface
-        : theme.colorScheme.onSurface.withValues(alpha: 0.6);
-    return InkWell(
-      borderRadius: BorderRadius.circular(4),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-            color: color,
-            decoration: selected ? TextDecoration.underline : null,
-            decorationColor: color,
           ),
         ),
       ),
