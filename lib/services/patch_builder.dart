@@ -46,48 +46,77 @@ class PatchBuilder {
     for (var i = 0; i < hunk.lines.length; i++) {
       final line = hunk.lines[i];
       final selected = selectedLineIndices.contains(i);
+      var emitted = false;
 
       switch (line.type) {
         case DiffLineType.context:
           outLines.add(' ${line.text}');
           oldCount++;
           newCount++;
+          emitted = true;
         case DiffLineType.added:
           if (selected) {
             outLines.add('+${line.text}');
             newCount++;
             changedCount++;
+            emitted = true;
           } else if (reverse) {
             outLines.add(' ${line.text}');
             oldCount++;
             newCount++;
+            emitted = true;
           }
         case DiffLineType.removed:
           if (selected) {
             outLines.add('-${line.text}');
             oldCount++;
             changedCount++;
+            emitted = true;
           } else if (!reverse) {
             outLines.add(' ${line.text}');
             oldCount++;
             newCount++;
+            emitted = true;
           }
         case DiffLineType.header:
           break;
+      }
+
+      if (emitted &&
+          i + 1 < hunk.lines.length &&
+          hunk.lines[i + 1].type == DiffLineType.header &&
+          hunk.lines[i + 1].text.startsWith(r'\ No newline at end of file')) {
+        outLines.add(hunk.lines[i + 1].text);
       }
     }
 
     if (changedCount == 0) return null;
 
+    final isNewFile =
+        file.changeKind == DiffChangeKind.added || file.oldPath == '/dev/null';
+    final isDeletedFile = file.changeKind == DiffChangeKind.deleted ||
+        file.newPath == '/dev/null';
     final oldPath = file.oldPath ?? file.path;
     final newPath = file.newPath ?? file.path;
-    final buf = StringBuffer()
-      ..writeln('diff --git a/$oldPath b/$newPath')
-      ..writeln('--- a/$oldPath')
-      ..writeln('+++ b/$newPath')
-      ..writeln(
-        '@@ -${hunk.oldStart},$oldCount +${hunk.newStart},$newCount @@',
-      );
+    final buf = StringBuffer()..writeln('diff --git a/$oldPath b/$newPath');
+    if (isNewFile) {
+      buf
+        ..writeln('new file mode ${file.newMode ?? '100644'}')
+        ..writeln('--- /dev/null')
+        ..writeln('+++ b/$newPath');
+    } else if (isDeletedFile) {
+      buf
+        ..writeln('deleted file mode ${file.oldMode ?? '100644'}')
+        ..writeln('--- a/$oldPath')
+        ..writeln('+++ /dev/null');
+    } else {
+      buf
+        ..writeln('--- a/$oldPath')
+        ..writeln('+++ b/$newPath');
+    }
+    buf.writeln(
+      '@@ -${hunk.oldStart},$oldCount +${hunk.newStart},$newCount @@',
+    );
     for (final l in outLines) {
       buf.writeln(l);
     }

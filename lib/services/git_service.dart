@@ -266,10 +266,49 @@ class GitService {
     List<String> untrackedPaths = const [],
   }) async {
     if (paths.isNotEmpty) {
-      await runner.run(
-        ['restore', '--worktree', '--source=HEAD', '--', ...paths],
+      final headRes = await runner.run(
+        ['ls-tree', '--name-only', '-z', 'HEAD', '--', ...paths],
         workingDirectory: repoPath,
+        readOnly: true,
+        allowedExitCodes: const {0, 128},
       );
+      final inHead = headRes.exitCode == 0
+          ? headRes.stdout.split('\x00').where((s) => s.isNotEmpty).toSet()
+          : const <String>{};
+      final trackedInHead = <String>[];
+      final addedOnly = <String>[];
+      for (final path in paths) {
+        if (inHead.contains(path)) {
+          trackedInHead.add(path);
+        } else {
+          addedOnly.add(path);
+        }
+      }
+      if (trackedInHead.isNotEmpty) {
+        await runner.run(
+          [
+            'restore',
+            '--staged',
+            '--worktree',
+            '--source=HEAD',
+            '--',
+            ...trackedInHead,
+          ],
+          workingDirectory: repoPath,
+        );
+      }
+      if (addedOnly.isNotEmpty) {
+        await runner.run(
+          ['rm', '--cached', '-f', '--', ...addedOnly],
+          workingDirectory: repoPath,
+        );
+        for (final rel in addedOnly) {
+          final file = File(p.join(repoPath, rel));
+          if (await file.exists()) {
+            await file.delete();
+          }
+        }
+      }
     }
     if (untrackedPaths.isNotEmpty) {
       await runner.run(
@@ -397,7 +436,7 @@ class GitService {
         wordDiff: wordDiff,
       ),
       revA,
-      revB,
+      if (revB.isNotEmpty) revB,
       if (path != null) ...['--', path],
     ]);
   }

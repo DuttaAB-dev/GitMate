@@ -208,4 +208,135 @@ void main() {
     );
     expect((passRes.stdout as String).trim(), 'secret-token');
   });
+
+  test('formatPatch with maxCount: 1 works on normal and root commits', () async {
+    final repo = p.join(tempRoot.path, 'repo');
+    final out1 = p.join(tempRoot.path, 'patches_root');
+    final out2 = p.join(tempRoot.path, 'patches_second');
+    await _initRepo(git, repo);
+
+    final f = File(p.join(repo, 'a.txt'));
+    await f.writeAsString('first\n');
+    await git.stageAll(repo);
+    await git.commit(repo, message: 'root commit');
+    final rootSha = (await git.log(repo)).single.sha;
+
+    await f.writeAsString('second\n');
+    await git.stageAll(repo);
+    await git.commit(repo, message: 'second commit');
+    final secondSha = (await git.log(repo)).first.sha;
+
+    final rootPatches = await git.formatPatch(repo, rootSha, out1, maxCount: 1);
+    expect(rootPatches, hasLength(1));
+    expect(await File(rootPatches.single).exists(), isTrue);
+    expect(await File(rootPatches.single).readAsString(), contains('root commit'));
+
+    final secondPatches = await git.formatPatch(repo, secondSha, out2, maxCount: 1);
+    expect(secondPatches, hasLength(1));
+    expect(await File(secondPatches.single).exists(), isTrue);
+    expect(await File(secondPatches.single).readAsString(), contains('second commit'));
+  });
+
+  test('interactiveRebase keeps reword message across edit stop and continue', () async {
+    final repo = p.join(tempRoot.path, 'repo');
+    await _initRepo(git, repo);
+
+    final f = File(p.join(repo, 'a.txt'));
+    await f.writeAsString('0\n');
+    await git.stageAll(repo);
+    await git.commit(repo, message: 'root');
+    final rootSha = (await git.log(repo)).single.sha;
+
+    await f.writeAsString('1\n');
+    await git.stageAll(repo);
+    await git.commit(repo, message: 'first');
+    final firstSha = (await git.log(repo)).first.sha;
+
+    await f.writeAsString('2\n');
+    await git.stageAll(repo);
+    await git.commit(repo, message: 'second');
+    final secondSha = (await git.log(repo)).first.sha;
+
+    // Edit stops at first, then reword runs on second.
+    await git.interactiveRebase(repo, rootSha, [
+      RebaseTodoItem(
+        action: RebaseTodoAction.edit,
+        sha: firstSha,
+        subject: 'first',
+      ),
+      RebaseTodoItem(
+        action: RebaseTodoAction.reword,
+        sha: secondSha,
+        subject: 'second',
+        newMessage: 'second reworded',
+      ),
+    ]);
+
+    expect((await git.operationState(repo)).kind, RepoOperationKind.rebasing);
+    await git.rebaseContinue(repo);
+    expect((await git.operationState(repo)).kind, RepoOperationKind.none);
+
+    final commits = await git.log(repo);
+    expect(commits.first.subject, 'second reworded');
+  });
+
+  test('interactiveRebase rejects range containing merge commits', () async {
+    final repo = p.join(tempRoot.path, 'repo');
+    await _initRepo(git, repo);
+
+    final f = File(p.join(repo, 'a.txt'));
+    await f.writeAsString('base\n');
+    await git.stageAll(repo);
+    await git.commit(repo, message: 'base');
+    final baseSha = (await git.log(repo)).single.sha;
+
+    await git.createBranch(repo, 'side', checkout: true);
+    await File(p.join(repo, 'b.txt')).writeAsString('side\n');
+    await git.stageAll(repo);
+    await git.commit(repo, message: 'side');
+
+    await git.checkout(repo, 'main');
+    await f.writeAsString('main\n');
+    await git.stageAll(repo);
+    await git.commit(repo, message: 'main');
+    await git.merge(repo, 'side', noFf: true, message: 'merge side');
+
+    final headSha = (await git.log(repo)).first.sha;
+    await expectLater(
+      git.interactiveRebase(repo, baseSha, [
+        RebaseTodoItem(
+          action: RebaseTodoAction.pick,
+          sha: headSha,
+          subject: 'merge side',
+        ),
+      ]),
+      throwsA(
+        isA<GitException>().having(
+          (e) => e.stderr,
+          'stderr',
+          contains('merge'),
+        ),
+      ),
+    );
+  });
+
+  test('merge with noCommit does not fast-forward and leaves merge pending', () async {
+    final repo = p.join(tempRoot.path, 'repo');
+    await _initRepo(git, repo);
+
+    final f = File(p.join(repo, 'a.txt'));
+    await f.writeAsString('base\n');
+    await git.stageAll(repo);
+    await git.commit(repo, message: 'base');
+
+    await git.createBranch(repo, 'ff-branch', checkout: true);
+    await f.writeAsString('feature\n');
+    await git.stageAll(repo);
+    await git.commit(repo, message: 'feature');
+
+    await git.checkout(repo, 'main');
+    await git.merge(repo, 'ff-branch', noCommit: true);
+
+    expect((await git.operationState(repo)).kind, RepoOperationKind.merging);
+  });
 }

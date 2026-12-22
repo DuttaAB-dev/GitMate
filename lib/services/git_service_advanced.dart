@@ -63,7 +63,7 @@ extension GitServiceAdvanced on GitService {
   }) {
     final args = <String>[
       'merge',
-      if (noFf) '--no-ff',
+      if (noFf || noCommit) '--no-ff',
       if (ffOnly) '--ff-only',
       if (squash) '--squash',
       if (noCommit) '--no-commit',
@@ -113,9 +113,37 @@ extension GitServiceAdvanced on GitService {
     String base,
     List<RebaseTodoItem> items,
   ) async {
-    final tempDir = await Directory.systemTemp.createTemp('smart_git_rebase_');
+    final mergeCheck = await runner.run(
+      ['rev-list', '--merges', '$base..HEAD'],
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    if (mergeCheck.stdout.trim().isNotEmpty) {
+      throw GitException(
+        kind: GitErrorKind.unknown,
+        message:
+            'Interactive rebase cannot proceed: the selected range contains merge commits.',
+        stderr:
+            'Interactive rebase cannot proceed: the selected range contains merge commits.',
+        exitCode: 1,
+        commandLine: 'git rev-list --merges $base..HEAD',
+      );
+    }
+
+    final gitDirRes = await runner.run(
+      const ['rev-parse', '--git-dir'],
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    final rawGitDir = gitDirRes.stdout.trim();
+    final gitDir = p.isAbsolute(rawGitDir)
+        ? rawGitDir
+        : p.normalize(p.join(repoPath, rawGitDir));
+    final rebaseDir = Directory(p.join(gitDir, 'smart-git-rebase'));
+    await rebaseDir.create(recursive: true);
+
     try {
-      final todoFile = File(p.join(tempDir.path, 'todo.txt'));
+      final todoFile = File(p.join(rebaseDir.path, 'todo.txt'));
       final lines = <String>[];
       var msgIdx = 0;
 
@@ -123,7 +151,7 @@ extension GitServiceAdvanced on GitService {
         if (item.action == RebaseTodoAction.reword &&
             item.newMessage != null &&
             item.newMessage!.isNotEmpty) {
-          final msgFile = File(p.join(tempDir.path, 'msg_${msgIdx++}.txt'));
+          final msgFile = File(p.join(rebaseDir.path, 'msg_${msgIdx++}.txt'));
           await msgFile.writeAsString(item.newMessage!);
           lines.add('pick ${item.sha} ${item.subject}');
           lines.add(
@@ -136,7 +164,7 @@ extension GitServiceAdvanced on GitService {
       await todoFile.writeAsString('${lines.join('\n')}\n');
 
       final scriptPath = p.join(
-        tempDir.path,
+        rebaseDir.path,
         Platform.isWindows ? 'seq_editor.cmd' : 'seq_editor.sh',
       );
       final scriptFile = File(scriptPath);
@@ -161,7 +189,10 @@ extension GitServiceAdvanced on GitService {
         },
       );
     } finally {
-      await tempDir.delete(recursive: true);
+      final rebaseMergeDir = Directory(p.join(gitDir, 'rebase-merge'));
+      if (!await rebaseMergeDir.exists() && await rebaseDir.exists()) {
+        await rebaseDir.delete(recursive: true);
+      }
     }
   }
 
@@ -624,11 +655,18 @@ extension GitServiceAdvanced on GitService {
   Future<List<String>> formatPatch(
     String repoPath,
     String range,
-    String outDir,
-  ) async {
+    String outDir, {
+    int? maxCount,
+  }) async {
     await Directory(outDir).create(recursive: true);
     final res = await runner.run(
-      ['format-patch', '-o', outDir, range],
+      [
+        'format-patch',
+        '-o',
+        outDir,
+        if (maxCount != null) '-$maxCount',
+        range,
+      ],
       workingDirectory: repoPath,
     );
     return res.stdout

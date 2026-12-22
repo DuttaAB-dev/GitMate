@@ -454,7 +454,7 @@ class _LogGraphViewState extends State<LogGraphView> {
           confirmButtonText: 'Save Patch Here',
         );
         if (outDir != null) {
-          await svc.formatPatch(tab.repoRoot, '-1 ${commit.sha}', outDir);
+          await svc.formatPatch(tab.repoRoot, commit.sha, outDir, maxCount: 1);
           if (mounted) {
             DesktopUtils.showToast(context, 'Patch written to $outDir');
           }

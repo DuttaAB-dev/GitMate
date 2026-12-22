@@ -125,6 +125,70 @@ diff --git a/a.txt b/a.txt
     await git.createBranch(clone2, 'feature', checkout: true);
     expect(await git.currentBranch(clone2), 'feature');
   });
+
+  test('discard handles unstaged, staged, staged+modified, staged new, and untracked files', () async {
+    final repo = p.join(tempRoot.path, 'discard_repo');
+    await git.init(repo, initialBranch: 'main');
+    await _configureIdentity(git, repo);
+
+    final fUnstaged = File(p.join(repo, 'unstaged.txt'));
+    final fStaged = File(p.join(repo, 'staged.txt'));
+    final fBoth = File(p.join(repo, 'both.txt'));
+    await fUnstaged.writeAsString('base\n');
+    await fStaged.writeAsString('base\n');
+    await fBoth.writeAsString('base\n');
+    await git.stageAll(repo);
+    await git.commit(repo, message: 'base');
+
+    // 1. Unstaged modification
+    await fUnstaged.writeAsString('edited\n');
+    // 2. Staged modification
+    await fStaged.writeAsString('staged edit\n');
+    await git.stage(repo, ['staged.txt']);
+    // 3. Staged modification + further unstaged edit
+    await fBoth.writeAsString('staged edit\n');
+    await git.stage(repo, ['both.txt']);
+    await fBoth.writeAsString('further edit\n');
+    // 4. Staged new file
+    final fNew = File(p.join(repo, 'new_staged.txt'));
+    await fNew.writeAsString('new content\n');
+    await git.stage(repo, ['new_staged.txt']);
+    // 5. Untracked file
+    final fUntracked = File(p.join(repo, 'untracked.txt'));
+    await fUntracked.writeAsString('temp\n');
+
+    await git.discard(
+      repo,
+      ['unstaged.txt', 'staged.txt', 'both.txt', 'new_staged.txt'],
+      untrackedPaths: ['untracked.txt'],
+    );
+
+    final (_, files) = await git.status(repo);
+    expect(files, isEmpty);
+    expect(await fUnstaged.readAsString(), 'base\n');
+    expect(await fStaged.readAsString(), 'base\n');
+    expect(await fBoth.readAsString(), 'base\n');
+    expect(await fNew.exists(), isFalse);
+    expect(await fUntracked.exists(), isFalse);
+  });
+
+  test('diffRange with empty revB diffs revA against working tree', () async {
+    final repo = p.join(tempRoot.path, 'diffrange_repo');
+    await git.init(repo, initialBranch: 'main');
+    await _configureIdentity(git, repo);
+
+    final file = File(p.join(repo, 'a.txt'));
+    await file.writeAsString('v1\n');
+    await git.stageAll(repo);
+    await git.commit(repo, message: 'v1');
+    final headSha = (await git.log(repo)).single.sha;
+
+    await file.writeAsString('v2\n');
+    final diff = await git.diffRange(repo, headSha, '');
+    expect(diff.files, hasLength(1));
+    expect(diff.raw, contains('-v1'));
+    expect(diff.raw, contains('+v2'));
+  });
 }
 
 class _IsolatedGitRunner extends GitRunner {
