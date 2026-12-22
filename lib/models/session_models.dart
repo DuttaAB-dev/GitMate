@@ -129,6 +129,7 @@ class SessionSnapshot {
     this.diffExpanded = false,
     this.leftPaneWidth,
     this.rightPaneWidth,
+    this.paneLayout,
   });
 
   final List<SessionTab> tabs;
@@ -143,6 +144,7 @@ class SessionSnapshot {
   final bool diffExpanded;
   final double? leftPaneWidth;
   final double? rightPaneWidth;
+  final Map<String, dynamic>? paneLayout;
 
   int get repositoryCount => tabs.where((t) => !t.isEditor).length;
   int get editorCount => tabs.where((t) => t.isEditor).length;
@@ -162,6 +164,7 @@ class SessionSnapshot {
     'diffExpanded': diffExpanded,
     'leftPaneWidth': ?leftPaneWidth,
     'rightPaneWidth': ?rightPaneWidth,
+    'paneLayout': ?paneLayout,
   };
 
   static SessionSnapshot? fromJson(Object? json) {
@@ -188,6 +191,9 @@ class SessionSnapshot {
       diffExpanded: json['diffExpanded'] as bool? ?? false,
       leftPaneWidth: width(json['leftPaneWidth']),
       rightPaneWidth: width(json['rightPaneWidth']),
+      paneLayout: json['paneLayout'] is Map
+          ? Map<String, dynamic>.from(json['paneLayout'] as Map)
+          : null,
     );
   }
 }

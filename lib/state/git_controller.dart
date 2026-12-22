@@ -24,11 +24,13 @@ import '../services/git_service.dart';
 import '../services/git_service_advanced.dart';
 import '../services/preferences_service.dart';
 import '../services/review_export.dart';
+import '../ui/layout/pane_layout_model.dart';
 import 'diff_tab_state.dart';
 import 'repo_tree.dart';
 
 export '../models/session_models.dart';
 export '../services/git_credentials.dart' show GitAuthCredential, RemoteEndpoint;
+export '../ui/layout/pane_layout_model.dart';
 export 'diff_tab_state.dart';
 
 typedef GitAuthPromptCallback = Future<GitAuthCredential?> Function(
@@ -612,13 +614,20 @@ class GitController extends ChangeNotifier {
       _monospaceFontFamily ?? _systemMonospaceFont;
 
   bool _leftPaneVisible = true;
-  bool get leftPaneVisible => _leftPaneVisible;
+  bool get leftPaneVisible => _paneLayout.isDockExpandedFor(DockPane.project);
 
   bool _inspectorPaneVisible = true;
-  bool get inspectorPaneVisible => _inspectorPaneVisible;
+  bool get inspectorPaneVisible =>
+      _paneLayout.isDockExpandedFor(DockPane.inspector);
 
   LeftPaneMode _leftPaneMode = LeftPaneMode.files;
   LeftPaneMode get leftPaneMode => _leftPaneMode;
+
+  PaneLayout _paneLayout = PaneLayout.defaults();
+  PaneLayout get paneLayout => _paneLayout;
+  final ValueNotifier<PaneLayout> paneLayoutNotifier = ValueNotifier(
+    PaneLayout.defaults(),
+  );
 
   InspectorTab _inspectorTab = InspectorTab.diff;
   InspectorTab get inspectorTab => _inspectorTab;
@@ -731,6 +740,25 @@ class GitController extends ChangeNotifier {
     _leftPaneMode = prefs.getLeftPaneMode() == 'refs'
         ? LeftPaneMode.refs
         : LeftPaneMode.files;
+    final rawLayout = prefs.getPaneLayoutJson();
+    if (rawLayout != null && rawLayout.isNotEmpty) {
+      try {
+        _paneLayout = PaneLayout.fromJson(jsonDecode(rawLayout));
+      } catch (_) {
+        _paneLayout = PaneLayout.migrateLegacy(
+          leftPaneVisible: _leftPaneVisible,
+          inspectorPaneVisible: _inspectorPaneVisible,
+          leftPaneMode: _leftPaneMode.name,
+        );
+      }
+    } else {
+      _paneLayout = PaneLayout.migrateLegacy(
+        leftPaneVisible: _leftPaneVisible,
+        inspectorPaneVisible: _inspectorPaneVisible,
+        leftPaneMode: _leftPaneMode.name,
+      );
+    }
+    _syncLegacyFromLayout();
     _toolbarVisible = prefs.getToolbarVisible();
     _toolbarStyle = prefs.getToolbarStyle();
     _toolbarPlacement = prefs.getToolbarPlacement();
@@ -2680,39 +2708,88 @@ class GitController extends ChangeNotifier {
     _notify();
   }
 
-  void toggleLeftPane() {
-    _leftPaneVisible = !_leftPaneVisible;
-    unawaited(_prefs?.setLeftPaneVisible(_leftPaneVisible));
+  void _syncLegacyFromLayout() {
+    _leftPaneVisible = _paneLayout.isDockExpandedFor(DockPane.project);
+    _inspectorPaneVisible = _paneLayout.isDockExpandedFor(DockPane.inspector);
+    final leftActive = _paneLayout.activePaneIn(_paneLayout.slotOf(DockPane.project));
+    _leftPaneMode =
+        leftActive == DockPane.refs ? LeftPaneMode.refs : LeftPaneMode.files;
+    paneLayoutNotifier.value = _paneLayout;
+    paneWidths.value = (
+      _paneLayout.sizeOf(DockSlot.left),
+      _paneLayout.sizeOf(DockSlot.right),
+    );
+  }
+
+  void _applyPaneLayout(PaneLayout next, {bool persist = true}) {
+    _paneLayout = next;
+    _syncLegacyFromLayout();
+    if (persist) {
+      unawaited(_prefs?.setPaneLayoutJson(jsonEncode(_paneLayout.toJson())));
+      unawaited(_prefs?.setLeftPaneVisible(_leftPaneVisible));
+      unawaited(_prefs?.setInspectorPaneVisible(_inspectorPaneVisible));
+      unawaited(_prefs?.setLeftPaneMode(_leftPaneMode.name));
+    }
     _scheduleSaveSession();
     _notify();
+  }
+
+  void movePane(DockPane pane, DockSlot target, {int? index}) {
+    _applyPaneLayout(_paneLayout.movePane(pane, target, index: index));
+  }
+
+  void selectPane(DockPane pane) {
+    _applyPaneLayout(_paneLayout.selectPane(pane));
+  }
+
+  void setDockCollapsed(DockSlot slot, bool collapsed) {
+    _applyPaneLayout(_paneLayout.setCollapsed(slot, collapsed));
+  }
+
+  void setDockSize(DockSlot slot, double size) {
+    final next = _paneLayout.setDockSize(slot, size);
+    if (next == _paneLayout) return;
+    _paneLayout = next;
+    paneLayoutNotifier.value = next;
+    paneWidths.value = (
+      next.sizeOf(DockSlot.left),
+      next.sizeOf(DockSlot.right),
+    );
+    unawaited(_prefs?.setPaneLayoutJson(jsonEncode(next.toJson())));
+    _scheduleSaveSession();
+  }
+
+  void resetPaneLayout() {
+    _applyPaneLayout(PaneLayout.defaults());
+  }
+
+  void toggleLeftPane() {
+    setLeftPaneVisible(!leftPaneVisible);
   }
 
   void setLeftPaneVisible(bool value) {
-    _leftPaneVisible = value;
-    unawaited(_prefs?.setLeftPaneVisible(value));
-    _scheduleSaveSession();
-    _notify();
+    final slot = _paneLayout.slotOf(DockPane.project);
+    final next = value
+        ? _paneLayout.selectPane(DockPane.project)
+        : _paneLayout.setCollapsed(slot, true);
+    _applyPaneLayout(next);
   }
 
   void toggleInspectorPane() {
-    _inspectorPaneVisible = !_inspectorPaneVisible;
-    unawaited(_prefs?.setInspectorPaneVisible(_inspectorPaneVisible));
-    _scheduleSaveSession();
-    _notify();
+    setInspectorPaneVisible(!inspectorPaneVisible);
   }
 
   void setInspectorPaneVisible(bool value) {
-    _inspectorPaneVisible = value;
-    unawaited(_prefs?.setInspectorPaneVisible(value));
-    _scheduleSaveSession();
-    _notify();
+    final slot = _paneLayout.slotOf(DockPane.inspector);
+    final next = value
+        ? _paneLayout.selectPane(DockPane.inspector)
+        : _paneLayout.setCollapsed(slot, true);
+    _applyPaneLayout(next);
   }
 
   void setLeftPaneMode(LeftPaneMode mode) {
-    _leftPaneMode = mode;
-    unawaited(_prefs?.setLeftPaneMode(mode.name));
-    _scheduleSaveSession();
-    _notify();
+    final target = mode == LeftPaneMode.refs ? DockPane.refs : DockPane.project;
+    _applyPaneLayout(_paneLayout.selectPane(target));
   }
 
   void setInspectorTab(InspectorTab tab) {
@@ -2734,13 +2811,11 @@ class GitController extends ChangeNotifier {
   }
 
   void setLeftPaneWidth(double width) {
-    paneWidths.value = (width.clamp(160.0, 420.0), paneWidths.value.$2);
-    _scheduleSaveSession();
+    setDockSize(DockSlot.left, width);
   }
 
   void setRightPaneWidth(double width) {
-    paneWidths.value = (paneWidths.value.$1, width.clamp(280.0, 900.0));
-    _scheduleSaveSession();
+    setDockSize(DockSlot.right, width);
   }
 
   void setShowIgnoredFiles(bool value) {
@@ -2798,6 +2873,7 @@ class GitController extends ChangeNotifier {
       diffExpanded: _diffExpanded,
       leftPaneWidth: paneWidths.value.$1,
       rightPaneWidth: paneWidths.value.$2,
+      paneLayout: _paneLayout.toJson(),
     );
   }
 
@@ -2836,6 +2912,18 @@ class GitController extends ChangeNotifier {
       (snap.leftPaneWidth ?? 240).clamp(160.0, 420.0),
       (snap.rightPaneWidth ?? 420).clamp(280.0, 900.0),
     );
+    if (snap.paneLayout != null) {
+      _paneLayout = PaneLayout.fromJson(snap.paneLayout);
+    } else {
+      _paneLayout = PaneLayout.migrateLegacy(
+        leftPaneVisible: snap.leftPaneVisible,
+        inspectorPaneVisible: snap.inspectorPaneVisible,
+        leftPaneMode: snap.leftPaneMode ?? 'files',
+        leftPaneWidth: snap.leftPaneWidth,
+        rightPaneWidth: snap.rightPaneWidth,
+      );
+    }
+    _syncLegacyFromLayout();
     for (final st in snap.tabs) {
       if (!st.isEditor) {
         await openRepository(st.path);
@@ -2892,6 +2980,7 @@ class GitController extends ChangeNotifier {
       }
     }
     paneWidths.dispose();
+    paneLayoutNotifier.dispose();
     chromeChanges.dispose();
     fileChanges.dispose();
     inspectorChanges.dispose();
