@@ -280,6 +280,7 @@ class GitController extends ChangeNotifier {
   );
   Timer? _pollTimer;
   Timer? _sessionSaveTimer;
+  Timer? _paneLayoutSaveTimer;
   final Map<String, Timer> _autoFetchTimers = {};
   final Map<String, GitAuthCredential> _sessionCredentials = {};
   final Map<String, Future<GitAuthCredential?>> _pendingAuthPrompts = {};
@@ -2762,14 +2763,24 @@ class GitController extends ChangeNotifier {
   void _applyPaneLayout(PaneLayout next, {bool persist = true}) {
     _paneLayout = next;
     _syncLegacyFromLayout();
-    if (persist) {
+    if (persist) _schedulePaneLayoutSave();
+    _scheduleSaveSession();
+    // Layout changes only affect chrome (menus, toolbar, docks) and the
+    // inspector panes; the dock view itself listens to paneLayoutNotifier.
+    // Avoid an app-wide rebuild (file table, log) on every tab click.
+    _notify(chrome: true, inspector: true);
+  }
+
+  /// Pane layout writes are debounced: SharedPreferences rewrites the whole
+  /// prefs file, which made tab clicks and drags stutter.
+  void _schedulePaneLayoutSave() {
+    _paneLayoutSaveTimer?.cancel();
+    _paneLayoutSaveTimer = Timer(const Duration(milliseconds: 300), () {
       unawaited(_prefs?.setPaneLayoutJson(jsonEncode(_paneLayout.toJson())));
       unawaited(_prefs?.setLeftPaneVisible(_leftPaneVisible));
       unawaited(_prefs?.setInspectorPaneVisible(_inspectorPaneVisible));
       unawaited(_prefs?.setLeftPaneMode(_leftPaneMode.name));
-    }
-    _scheduleSaveSession();
-    _notify();
+    });
   }
 
   void movePane(DockPane pane, DockSlot target, {int? index}) {
@@ -2786,10 +2797,12 @@ class GitController extends ChangeNotifier {
     _applyPaneLayout(_paneLayout.minimizePane(pane));
   }
 
+  /// Side-rail click: opens [pane] beside the dock's open tabs, or alone
+  /// when the dock is collapsed (see [PaneLayout.openFromRail]).
   void showOnlyPane(DockPane pane) {
     final tab = inspectorTabForDockPane(pane);
     if (tab != null) _inspectorTab = tab;
-    _applyPaneLayout(_paneLayout.showOnlyPane(pane));
+    _applyPaneLayout(_paneLayout.openFromRail(pane));
   }
 
   void showAllInDock(DockSlot slot) {
@@ -2809,7 +2822,7 @@ class GitController extends ChangeNotifier {
       next.sizeOf(DockSlot.left),
       next.sizeOf(DockSlot.right),
     );
-    unawaited(_prefs?.setPaneLayoutJson(jsonEncode(next.toJson())));
+    _schedulePaneLayoutSave();
     _scheduleSaveSession();
   }
 
@@ -3020,6 +3033,10 @@ class GitController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_paneLayoutSaveTimer?.isActive ?? false) {
+      _paneLayoutSaveTimer!.cancel();
+      unawaited(_prefs?.setPaneLayoutJson(jsonEncode(_paneLayout.toJson())));
+    }
     _isDisposed = true;
     _pollTimer?.cancel();
     _sessionSaveTimer?.cancel();

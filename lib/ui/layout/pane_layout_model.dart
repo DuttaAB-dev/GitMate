@@ -289,6 +289,15 @@ class PaneLayout {
     );
   }
 
+  /// Opens a minimized [pane] from its side rail. If its dock already shows
+  /// other panes, [pane] opens beside them as the active tab; if the dock is
+  /// collapsed, only [pane] is shown (the rest stay in the rail).
+  PaneLayout openFromRail(DockPane pane) {
+    final slot = slotOf(pane);
+    final dockOpen = shownPanesIn(slot).any((p) => p != pane);
+    return dockOpen ? selectPane(pane) : showOnlyPane(pane);
+  }
+
   /// Un-minimizes all panes in [slot], keeping the previous active pane if
   /// possible.
   PaneLayout showAllInDock(DockSlot slot) {

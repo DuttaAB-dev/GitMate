@@ -167,4 +167,24 @@ void main() {
       expect(layout.isCollapsed(DockSlot.bottom), isTrue);
     });
   });
+
+  group('openFromRail', () {
+    test('opens beside already-open tabs when the dock is open', () {
+      final layout = PaneLayout.defaults()
+          .minimizePane(DockPane.history)
+          .openFromRail(DockPane.history);
+      expect(layout.isMinimized(DockPane.history), isFalse);
+      expect(layout.isMinimized(DockPane.diff), isFalse);
+      expect(layout.isMinimized(DockPane.commit), isFalse);
+      expect(layout.activePaneIn(DockSlot.right), DockPane.history);
+    });
+
+    test('shows only that pane when the dock is collapsed', () {
+      final layout = PaneLayout.defaults()
+          .setCollapsed(DockSlot.right, true)
+          .openFromRail(DockPane.blame);
+      expect(layout.shownPanesIn(DockSlot.right), [DockPane.blame]);
+      expect(layout.isMinimized(DockPane.diff), isTrue);
+    });
+  });
 }

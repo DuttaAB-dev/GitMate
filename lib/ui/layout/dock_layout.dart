@@ -663,6 +663,64 @@ class DockLayoutView extends StatefulWidget {
 class _DockLayoutViewState extends State<DockLayoutView> {
   bool _dragging = false;
 
+  /// Live dock sizes while a splitter is being dragged. Only the sized boxes
+  /// listen to these, so a drag relayouts the docks without rebuilding pane
+  /// contents or touching the controller; the final size is committed once
+  /// on drag end (as SVN does with its `_paneWidths` notifier).
+  late final Map<DockSlot, ValueNotifier<double>> _liveSizes = {
+    for (final slot in DockSlot.values)
+      slot: ValueNotifier<double>(widget.layout.sizeOf(slot)),
+  };
+  DockSlot? _resizing;
+
+  @override
+  void didUpdateWidget(covariant DockLayoutView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    for (final slot in DockSlot.values) {
+      if (slot != _resizing) {
+        _liveSizes[slot]!.value = widget.layout.sizeOf(slot);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final n in _liveSizes.values) {
+      n.dispose();
+    }
+    super.dispose();
+  }
+
+  /// Unclamped running size for the current drag, so the splitter stays
+  /// under the cursor after it is pushed past a min/max and comes back.
+  double _rawSize = 0;
+
+  void _dragResize(DockSlot slot, double delta) {
+    final n = _liveSizes[slot]!;
+    if (_resizing != slot) {
+      _resizing = slot;
+      _rawSize = n.value;
+    }
+    _rawSize += delta;
+    n.value = PaneLayout.clampDockSize(slot, _rawSize);
+  }
+
+  void _endResize(DockSlot slot) {
+    _resizing = null;
+    widget.onSetDockSize(slot, _liveSizes[slot]!.value);
+  }
+
+  Widget _sizedDock(DockSlot slot, List<DockPane> shown) {
+    final dock = RepaintBoundary(child: _buildDock(slot, shown));
+    return ValueListenableBuilder<double>(
+      valueListenable: _liveSizes[slot]!,
+      child: dock,
+      builder: (context, size, child) => slot == DockSlot.bottom
+          ? SizedBox(height: size, child: child)
+          : SizedBox(width: size, child: child),
+    );
+  }
+
   void _setDragging(bool value) {
     if (_dragging == value || !mounted) return;
     setState(() => _dragging = value);
@@ -787,17 +845,12 @@ class _DockLayoutViewState extends State<DockLayoutView> {
             children: [
               if (leftMin.isNotEmpty) _buildRail(DockSlot.left, leftMin),
               if (leftShown.isNotEmpty) ...[
-                SizedBox(
-                  width: layout.sizeOf(DockSlot.left),
-                  child: _buildDock(DockSlot.left, leftShown),
-                ),
+                _sizedDock(DockSlot.left, leftShown),
                 DockSplitter(
                   key: const Key('dock_splitter_left'),
                   axis: Axis.horizontal,
-                  onDrag: (dx) => widget.onSetDockSize(
-                    DockSlot.left,
-                    layout.sizeOf(DockSlot.left) + dx,
-                  ),
+                  onDrag: (dx) => _dragResize(DockSlot.left, dx),
+                  onDragEnd: () => _endResize(DockSlot.left),
                 ),
               ],
               Expanded(child: widget.center),
@@ -805,15 +858,10 @@ class _DockLayoutViewState extends State<DockLayoutView> {
                 DockSplitter(
                   key: const Key('dock_splitter_right'),
                   axis: Axis.horizontal,
-                  onDrag: (dx) => widget.onSetDockSize(
-                    DockSlot.right,
-                    layout.sizeOf(DockSlot.right) - dx,
-                  ),
+                  onDrag: (dx) => _dragResize(DockSlot.right, -dx),
+                  onDragEnd: () => _endResize(DockSlot.right),
                 ),
-                SizedBox(
-                  width: layout.sizeOf(DockSlot.right),
-                  child: _buildDock(DockSlot.right, rightShown),
-                ),
+                _sizedDock(DockSlot.right, rightShown),
               ],
               if (rightMin.isNotEmpty) _buildRail(DockSlot.right, rightMin),
             ],
@@ -823,15 +871,10 @@ class _DockLayoutViewState extends State<DockLayoutView> {
           DockSplitter(
             key: const Key('dock_splitter_bottom'),
             axis: Axis.vertical,
-            onDrag: (dy) => widget.onSetDockSize(
-              DockSlot.bottom,
-              layout.sizeOf(DockSlot.bottom) - dy,
-            ),
+            onDrag: (dy) => _dragResize(DockSlot.bottom, -dy),
+            onDragEnd: () => _endResize(DockSlot.bottom),
           ),
-          SizedBox(
-            height: layout.sizeOf(DockSlot.bottom),
-            child: _buildDock(DockSlot.bottom, bottomShown),
-          ),
+          _sizedDock(DockSlot.bottom, bottomShown),
         ],
         if (bottomMin.isNotEmpty) _buildRail(DockSlot.bottom, bottomMin),
       ],
