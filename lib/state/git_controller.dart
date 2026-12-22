@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../hosting/github/gh_provider.dart';
+import '../hosting/gitlab/glab_provider.dart';
 import '../hosting/hosting_provider.dart';
 import '../hosting/provider_registry.dart';
 import '../hosting/remote_url.dart';
@@ -253,6 +254,9 @@ class GitController extends ChangeNotifier {
     if (this.hostingRegistry.providers.isEmpty) {
       this.hostingRegistry.register(
         GhProvider(onCommandLogged: addCommandLog),
+      );
+      this.hostingRegistry.register(
+        GlabProvider(onCommandLogged: addCommandLog),
       );
     }
     if (prefs != null) {
@@ -561,6 +565,12 @@ class GitController extends ChangeNotifier {
   List<String> _gheHosts = const [];
   List<String> get gheHosts => List.unmodifiable(_gheHosts);
 
+  String? _customGlabPath;
+  String? get customGlabPath => _customGlabPath;
+
+  List<String> _gitlabHosts = const [];
+  List<String> get gitlabHosts => List.unmodifiable(_gitlabHosts);
+
   String? get customGitExecutable => _gitService.runner.customExecutablePath;
   String get systemUiFont => _systemUiFont ?? '';
   String get systemMonospaceFont => _systemMonospaceFont ?? '';
@@ -698,6 +708,13 @@ class GitController extends ChangeNotifier {
     if (gh != null) {
       gh.customExecutablePath = _customGhPath;
       gh.selfManagedHosts = _gheHosts;
+    }
+    _customGlabPath = prefs.getCustomGlabPath();
+    _gitlabHosts = prefs.getGitlabHosts();
+    final glab = hostingRegistry.byId('gitlab');
+    if (glab != null) {
+      glab.customExecutablePath = _customGlabPath;
+      glab.selfManagedHosts = _gitlabHosts;
     }
     _restorableSession = prefs.getLastSession();
     _themeMode = prefs.getThemeMode();
@@ -1738,6 +1755,24 @@ class GitController extends ChangeNotifier {
     ];
     hostingRegistry.byId('github')?.selfManagedHosts = _gheHosts;
     await _prefs?.setGheHosts(_gheHosts);
+    _notify();
+  }
+
+  Future<void> setCustomGlabPath(String? path) async {
+    final clean = (path == null || path.trim().isEmpty) ? null : path.trim();
+    _customGlabPath = clean;
+    hostingRegistry.byId('gitlab')?.customExecutablePath = clean;
+    await _prefs?.setCustomGlabPath(clean);
+    _notify();
+  }
+
+  Future<void> setGitlabHosts(List<String> hosts) async {
+    _gitlabHosts = [
+      for (final h in hosts)
+        if (h.trim().isNotEmpty) h.trim().toLowerCase(),
+    ];
+    hostingRegistry.byId('gitlab')?.selfManagedHosts = _gitlabHosts;
+    await _prefs?.setGitlabHosts(_gitlabHosts);
     _notify();
   }
 

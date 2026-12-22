@@ -27,18 +27,11 @@ class _HostingSettingsPageState extends State<HostingSettingsPage> {
     text: widget.controller.gheHosts.join('\n'),
   );
   late final TextEditingController _glabPathCtrl = TextEditingController(
-    text: widget.controller.hostingRegistry.byId('gitlab')?.customExecutablePath ??
-        '',
+    text: widget.controller.customGlabPath ?? '',
   );
   late final TextEditingController _gitlabHostsCtrl = TextEditingController(
-    text:
-        widget.controller.hostingRegistry
-            .byId('gitlab')
-            ?.selfManagedHosts
-            .join('\n') ??
-        '',
+    text: widget.controller.gitlabHosts.join('\n'),
   );
-  PreferencesService? _prefs;
   CliAvailability? _ghCli;
   AuthStatus? _ghAuth;
   CliAvailability? _glabCli;
@@ -66,7 +59,6 @@ class _HostingSettingsPageState extends State<HostingSettingsPage> {
 
   Future<void> _loadGitlabPrefs() async {
     final prefs = PreferencesService(await SharedPreferences.getInstance());
-    _prefs = prefs;
     final glab = widget.controller.hostingRegistry.byId('gitlab');
     final savedPath = prefs.getCustomGlabPath();
     final savedHosts = prefs.getGitlabHosts();
@@ -128,13 +120,7 @@ class _HostingSettingsPageState extends State<HostingSettingsPage> {
   }
 
   Future<void> _applyGlabPath(String rawPath) async {
-    final clean = rawPath.trim().isEmpty ? null : rawPath.trim();
-    final glab = widget.controller.hostingRegistry.byId('gitlab');
-    if (glab != null) glab.customExecutablePath = clean;
-    final prefs =
-        _prefs ?? PreferencesService(await SharedPreferences.getInstance());
-    _prefs = prefs;
-    await prefs.setCustomGlabPath(clean);
+    await widget.controller.setCustomGlabPath(rawPath);
     await _detect();
   }
 
@@ -144,12 +130,7 @@ class _HostingSettingsPageState extends State<HostingSettingsPage> {
         .map((l) => l.trim())
         .where((l) => l.isNotEmpty)
         .toList();
-    final glab = widget.controller.hostingRegistry.byId('gitlab');
-    if (glab != null) glab.selfManagedHosts = hosts;
-    final prefs =
-        _prefs ?? PreferencesService(await SharedPreferences.getInstance());
-    _prefs = prefs;
-    await prefs.setGitlabHosts(hosts);
+    await widget.controller.setGitlabHosts(hosts);
     await _detect();
     if (mounted) {
       DesktopUtils.showToast(
