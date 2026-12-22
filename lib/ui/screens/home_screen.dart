@@ -15,6 +15,7 @@ import '../../state/git_controller.dart';
 import '../dialogs/action_search_dialog.dart';
 import '../dialogs/auth_dialog.dart';
 import '../dialogs/bisect_dialog.dart';
+import '../dialogs/branch_dialogs.dart';
 import '../dialogs/clean_dialog.dart';
 import '../dialogs/clone_dialog.dart';
 import '../dialogs/conflict_resolver_dialog.dart';
@@ -71,13 +72,18 @@ class _HomeScreenState extends State<HomeScreen> {
   late final bool _ownsWindowService;
   late final AppLifecycleListener _lifecycle;
   bool _quitPromptOpen = false;
+  DateTime? _lastFocusRefresh;
+  final Map<String, String> _bisectHints = {};
 
   GitController get controller => widget.controller;
 
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
+    _lifecycle = AppLifecycleListener(
+      onExitRequested: _onExitRequested,
+      onResume: _onWindowResumed,
+    );
     _ownsWindowService = widget.windowService == null;
     _windowService = widget.windowService ?? WindowControlService();
     if (_ownsWindowService) {
@@ -125,6 +131,18 @@ class _HomeScreenState extends State<HomeScreen> {
     _lifecycle.dispose();
     if (_ownsWindowService) _windowService.dispose();
     super.dispose();
+  }
+
+  void _onWindowResumed() {
+    final now = DateTime.now();
+    if (_lastFocusRefresh != null &&
+        now.difference(_lastFocusRefresh!) < const Duration(seconds: 2)) {
+      return;
+    }
+    _lastFocusRefresh = now;
+    if (controller.activeTab != null) {
+      controller.refreshActive();
+    }
   }
 
   Future<bool> _confirmDiscardEditors(List<FileEditorState> editors) async {
@@ -269,11 +287,29 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _operationAction(RepoTabState tab, String action) async {
     final svc = controller.gitService;
     final op = tab.operationState.kind;
+    if (action == 'continue' && op == RepoOperationKind.merging) {
+      final hasConflicts = tab.files.any((f) => f.isConflicted);
+      if (hasConflicts) {
+        if (mounted) {
+          DesktopUtils.showToast(
+            context,
+            'Resolve all conflicts before continuing the merge.',
+            isError: true,
+          );
+        }
+        return;
+      }
+    }
     try {
       await controller.runCommand(tab, () async {
         switch (action) {
           case 'continue':
             switch (op) {
+              case RepoOperationKind.merging:
+                await svc.runner.run(
+                  const ['commit', '--no-edit'],
+                  workingDirectory: tab.repoRoot,
+                );
               case RepoOperationKind.rebasing:
                 await svc.rebaseContinue(tab.repoRoot);
               case RepoOperationKind.cherryPicking:
@@ -291,6 +327,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 await svc.rebaseSkip(tab.repoRoot);
               case RepoOperationKind.cherryPicking:
                 await svc.cherryPickSkip(tab.repoRoot);
+              case RepoOperationKind.reverting:
+                await svc.runner.run(
+                  const ['revert', '--skip'],
+                  workingDirectory: tab.repoRoot,
+                );
+              case RepoOperationKind.applyingMailbox:
+                await svc.runner.run(
+                  const ['am', '--skip'],
+                  workingDirectory: tab.repoRoot,
+                );
               default:
                 break;
             }
@@ -308,6 +354,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 await svc.amAbort(tab.repoRoot);
               case RepoOperationKind.bisecting:
                 await svc.bisectReset(tab.repoRoot);
+                _bisectHints.remove(tab.repoRoot);
               case RepoOperationKind.none:
                 break;
             }
@@ -315,6 +362,130 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     } catch (e) {
       if (mounted) DesktopUtils.showToast(context, '$e', isError: true);
+    }
+  }
+
+  Future<void> _handleBisectAction(RepoTabState repo, String action) async {
+    final svc = controller.gitService;
+    if (action == 'reset') {
+      await controller.runCommand(repo, () => svc.bisectReset(repo.repoRoot));
+      if (mounted) setState(() => _bisectHints.remove(repo.repoRoot));
+      return;
+    }
+
+    String output = '';
+    await controller.runCommand(repo, () async {
+      final res = switch (action) {
+        'good' => await svc.bisectGood(repo.repoRoot),
+        'bad' => await svc.bisectBad(repo.repoRoot),
+        'skip' => await svc.bisectSkip(repo.repoRoot),
+        _ => null,
+      };
+      if (res != null) {
+        output = '${res.stdout}\n${res.stderr}'.trim();
+      }
+    });
+    if (!mounted || output.isEmpty) return;
+
+    final firstBadMatch = RegExp(
+      r'^([0-9a-f]{7,40}) is the first bad commit',
+      multiLine: true,
+    ).firstMatch(output);
+
+    if (firstBadMatch != null) {
+      final shortSha = firstBadMatch.group(1)!;
+      String fullSha = shortSha;
+      String subject = '';
+      String author = '';
+      try {
+        final show = await svc.runner.run(
+          ['show', '--no-patch', '--format=%H%n%s%n%an <%ae>', shortSha],
+          workingDirectory: repo.repoRoot,
+          readOnly: true,
+          allowedExitCodes: const {0, 1, 128},
+        );
+        if (show.exitCode == 0) {
+          final lines = show.stdout.trim().split('\n');
+          if (lines.isNotEmpty && lines[0].isNotEmpty) fullSha = lines[0];
+          if (lines.length > 1) subject = lines[1];
+          if (lines.length > 2) author = lines[2];
+        }
+      } catch (_) {}
+
+      if (!mounted) return;
+      setState(() => _bisectHints.remove(repo.repoRoot));
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AppDialog(
+          title: 'First bad commit found',
+          icon: Icons.biotech_outlined,
+          width: 480,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close'),
+            ),
+            OutlinedButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                controller.openLogAtCommit(repo, fullSha);
+              },
+              child: const Text('Show in Log'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                await controller.runCommand(
+                  repo,
+                  () => svc.bisectReset(repo.repoRoot),
+                );
+              },
+              child: const Text('Finish bisect'),
+            ),
+          ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SelectableText(
+                fullSha,
+                style: AppTheme.monoStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (subject.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(subject, style: const TextStyle(fontSize: 13)),
+              ],
+              if (author.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Author: $author',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(ctx).colorScheme.onSurface.withValues(
+                      alpha: 0.75,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+      return;
+    }
+
+    final hintLine = output
+        .split('\n')
+        .map((l) => l.trim())
+        .firstWhere(
+          (l) => l.startsWith('Bisecting:') || l.contains('revision'),
+          orElse: () => '',
+        );
+    if (hintLine.isNotEmpty && mounted) {
+      setState(() => _bisectHints[repo.repoRoot] = hintLine);
     }
   }
 
@@ -812,10 +983,16 @@ class _HomeScreenState extends State<HomeScreen> {
       onResolveConflicts: () {
         if (tab != null) _openResolveConflicts(tab);
       },
-      onSwitchBranch: () =>
-          controller.setLeftPaneMode(LeftPaneMode.refs),
-      onNewBranch: () =>
-          controller.setLeftPaneMode(LeftPaneMode.refs),
+      onSwitchBranch: () {
+        if (tab != null) {
+          BranchQuickSwitcherDialog.show(context, controller: controller, tab: tab);
+        }
+      },
+      onNewBranch: () {
+        if (tab != null) {
+          CreateBranchDialog.show(context, controller: controller, tab: tab);
+        }
+      },
       onMerge: () {
         if (tab != null) MergeDialog.show(context, controller: controller, tab: tab);
       },
@@ -1051,7 +1228,11 @@ class _HomeScreenState extends State<HomeScreen> {
         );
         if (ok) await controller.discardFiles(tab, files);
       },
-      onBranch: () => controller.setLeftPaneMode(LeftPaneMode.refs),
+      onBranch: () {
+        if (tab != null) {
+          BranchQuickSwitcherDialog.show(context, controller: controller, tab: tab);
+        }
+      },
       onMerge: () {
         if (tab != null) MergeDialog.show(context, controller: controller, tab: tab);
       },
@@ -1097,6 +1278,11 @@ class _HomeScreenState extends State<HomeScreen> {
     bind(AppShortcutAction.quit, () => _windowService.close());
     bind(AppShortcutAction.newTab, controller.openNewTab);
     bind(AppShortcutAction.openRepository, _openRepository);
+    bind(AppShortcutAction.initRepository, _initRepository);
+    bind(
+      AppShortcutAction.openReviewPatch,
+      () => pickAndShowReviewPatch(context, controller),
+    );
     bind(AppShortcutAction.clone, _openClone);
     bind(
       AppShortcutAction.closeTab,
@@ -1104,15 +1290,46 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     bind(AppShortcutAction.nextTab, controller.selectNextTab);
     bind(AppShortcutAction.previousTab, controller.selectPreviousTab);
+    bind(AppShortcutAction.moveTabLeft, () {
+      if (controller.activeIndex > 0) {
+        controller.moveTab(controller.activeIndex, controller.activeIndex - 1);
+      }
+    });
+    bind(AppShortcutAction.moveTabRight, () {
+      if (controller.activeIndex < controller.entries.length - 1) {
+        controller.moveTab(controller.activeIndex, controller.activeIndex + 1);
+      }
+    });
     bind(AppShortcutAction.refresh, controller.refreshActive);
     bind(AppShortcutAction.toggleDirectoriesPane, controller.toggleLeftPane);
     bind(AppShortcutAction.toggleInspectorPane, controller.toggleInspectorPane);
     bind(AppShortcutAction.toggleExpandedDiff, controller.toggleDiffExpanded);
     bind(AppShortcutAction.toggleConsole, controller.toggleConsole);
     if (tab != null) {
+      bind(AppShortcutAction.selectAll, () => controller.selectAllFiles(tab));
+      bind(AppShortcutAction.clearSelection, () => controller.clearSelection(tab));
+      bind(AppShortcutAction.copySelectedPaths, () {
+        if (tab.selectedPaths.isNotEmpty) {
+          Clipboard.setData(
+            ClipboardData(text: tab.selectedPaths.join('\n')),
+          );
+          DesktopUtils.showToast(
+            context,
+            'Copied ${tab.selectedPaths.length} path(s).',
+          );
+        }
+      });
       bind(AppShortcutAction.fetch, () => _runFetch(tab));
       bind(AppShortcutAction.pull, () => _runPull(tab));
       bind(AppShortcutAction.push, () => _runPush(tab));
+      bind(
+        AppShortcutAction.switchBranch,
+        () => BranchQuickSwitcherDialog.show(
+          context,
+          controller: controller,
+          tab: tab,
+        ),
+      );
       bind(
         AppShortcutAction.merge,
         () => MergeDialog.show(context, controller: controller, tab: tab),
@@ -1140,6 +1357,20 @@ class _HomeScreenState extends State<HomeScreen> {
         AppShortcutAction.unstageSelected,
         () => controller.unstageFiles(tab, tab.selectedPaths.toList()),
       );
+      bind(AppShortcutAction.discardSelected, () async {
+        if (tab.selectedPaths.isEmpty) return;
+        final files = tab.files
+            .where((f) => tab.selectedPaths.contains(f.path))
+            .toList();
+        final ok = await showAppConfirmDialog(
+          context,
+          title: 'Discard changes?',
+          message: 'Discard changes in ${files.length} selected file(s)?',
+          confirmLabel: 'Discard',
+          destructive: true,
+        );
+        if (ok) await controller.discardFiles(tab, files);
+      });
     }
     return out;
   }
@@ -1218,23 +1449,10 @@ class _HomeScreenState extends State<HomeScreen> {
       RepoTabEntry(:final repo) => _RepositoryWorkspace(
         controller: controller,
         tab: repo,
+        bisectHint: _bisectHints[repo.repoRoot],
         onResolveConflicts: (paths) => _openResolveConflicts(repo, paths: paths),
         onOperationAction: (action) => _operationAction(repo, action),
-        onBisectAction: (action) async {
-          final svc = controller.gitService;
-          await controller.runCommand(repo, () async {
-            switch (action) {
-              case 'good':
-                await svc.bisectGood(repo.repoRoot);
-              case 'bad':
-                await svc.bisectBad(repo.repoRoot);
-              case 'skip':
-                await svc.bisectSkip(repo.repoRoot);
-              case 'reset':
-                await svc.bisectReset(repo.repoRoot);
-            }
-          });
-        },
+        onBisectAction: (action) => _handleBisectAction(repo, action),
       ),
     };
   }
@@ -1247,6 +1465,7 @@ class _RepositoryWorkspace extends StatelessWidget {
     required this.onResolveConflicts,
     required this.onOperationAction,
     required this.onBisectAction,
+    this.bisectHint,
   });
 
   final GitController controller;
@@ -1254,6 +1473,7 @@ class _RepositoryWorkspace extends StatelessWidget {
   final ValueChanged<List<String>?> onResolveConflicts;
   final ValueChanged<String> onOperationAction;
   final ValueChanged<String> onBisectAction;
+  final String? bisectHint;
 
   @override
   Widget build(BuildContext context) {
@@ -1337,6 +1557,7 @@ class _RepositoryWorkspace extends StatelessWidget {
                   OperationBanner(
                     controller: controller,
                     tab: tab,
+                    bisectHint: bisectHint,
                     onResolveAll: () => onResolveConflicts(null),
                     onContinue: () => onOperationAction('continue'),
                     onSkip: () => onOperationAction('skip'),
