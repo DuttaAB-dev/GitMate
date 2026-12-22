@@ -193,6 +193,7 @@ class _InspectorPaneState extends State<InspectorPane> {
           ignoreWhitespace: opts.ignoreWhitespace,
           contextLines: opts.contextLines,
           wordDiff: opts.wordDiff,
+          renameDetection: opts.renameDetection,
         ),
       };
       if (mounted && _loadedKey == key) {
@@ -261,6 +262,7 @@ class _InspectorPaneState extends State<InspectorPane> {
         ignoreWhitespace: opts.ignoreWhitespace,
         contextLines: opts.contextLines,
         wordDiff: opts.wordDiff,
+        renameDetection: opts.renameDetection,
       );
       if (mounted && _selectedCommit?.sha == commit.sha) {
         setState(() => _historyDiff = diff.files);

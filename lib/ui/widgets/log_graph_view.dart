@@ -230,6 +230,7 @@ class _LogGraphViewState extends State<LogGraphView> {
         ignoreWhitespace: opts.ignoreWhitespace,
         contextLines: opts.contextLines,
         wordDiff: opts.wordDiff,
+        renameDetection: opts.renameDetection,
       );
       if (mounted &&
           _selected?.sha == commit.sha &&
