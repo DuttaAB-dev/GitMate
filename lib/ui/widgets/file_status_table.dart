@@ -1081,8 +1081,11 @@ class _FileRowState extends State<_FileRow> {
                               children: [
                                 Text(
                                   widget.commit!.shortHash,
-                                  style: AppTheme.monoStyle(
-                                    fontSize: 11,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
                                     color: theme.textTheme.bodySmall?.color
                                         ?.withValues(alpha: 0.8),
                                   ),
