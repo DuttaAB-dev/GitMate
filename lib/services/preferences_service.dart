@@ -62,6 +62,7 @@ class PreferencesService {
   static const _keyLeftPaneVisible = '${_prefix}directories_pane_visible';
   static const _keyInspectorPaneVisible = '${_prefix}inspector_pane_visible';
   static const _keyLeftPaneMode = '${_prefix}left_pane_mode';
+  static const _keyPaneLayout = 'smart_git_pane_layout';
   static const _keyShortcuts = '${_prefix}keyboard_shortcuts';
   static const _keyLastSession = '${_prefix}last_session';
   static const _keyEditorSettings = '${_prefix}editor_settings';
@@ -416,6 +417,10 @@ class PreferencesService {
   String getLeftPaneMode() => _prefs.getString(_keyLeftPaneMode) ?? 'files';
   Future<void> setLeftPaneMode(String mode) =>
       _prefs.setString(_keyLeftPaneMode, mode);
+
+  String? getPaneLayoutJson() => _prefs.getString(_keyPaneLayout);
+  Future<void> setPaneLayoutJson(String json) =>
+      _prefs.setString(_keyPaneLayout, json);
 
   ShortcutMap getShortcuts() {
     final raw = _prefs.getString(_keyShortcuts);

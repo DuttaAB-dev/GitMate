@@ -629,6 +629,12 @@ List<AppSubmenu> buildAppMenuModel({
           controller.leftPaneMode == LeftPaneMode.refs,
           () => controller.setLeftPaneMode(LeftPaneMode.refs),
         ),
+        AppMenuCommand(
+          label: 'Reset Pane Layout',
+          description: 'Restore Project, Refs, and Inspector panes to their default docks.',
+          icon: Icons.view_quilt_outlined,
+          onPressed: controller.resetPaneLayout,
+        ),
         const AppMenuSeparator(),
         AppSubmenu(
           label: 'Diff Layout',

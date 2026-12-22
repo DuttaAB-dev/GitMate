@@ -36,6 +36,7 @@ import '../dialogs/stash_dialog.dart';
 import '../dialogs/tags_dialog.dart';
 import '../dialogs/tools_dialogs.dart';
 import '../dialogs/worktrees_dialog.dart';
+import '../layout/dock_layout.dart';
 import '../widgets/app_menu_bar.dart';
 import '../widgets/command_console_bar.dart';
 import '../widgets/diff_tab_view.dart';
@@ -1772,159 +1773,104 @@ class _RepositoryWorkspace extends StatelessWidget {
       );
     }
 
-    return ValueListenableBuilder<(double, double)>(
-      valueListenable: controller.paneWidths,
-      builder: (context, widths, _) {
-        final (leftWidth, rightWidth) = widths;
-        return Row(
-          children: [
-            if (controller.leftPaneVisible) ...[
-              SizedBox(
-                width: leftWidth,
-                child: Column(
-                  children: [
-                    AppTabStrip(
-                      tabs: const [
-                        AppTabItem('Files', icon: Icons.folder_outlined),
-                        AppTabItem('Refs', icon: Icons.alt_route_outlined),
-                      ],
-                      selectedIndex: controller.leftPaneMode.index,
-                      onSelected: (i) =>
-                          controller.setLeftPaneMode(LeftPaneMode.values[i]),
-                    ),
-                    Expanded(
-                      child: controller.leftPaneMode == LeftPaneMode.files
-                          ? DirectoryTreePane(
-                              controller: controller,
-                              tab: tab,
-                              onCollapse: () =>
-                                  controller.setLeftPaneVisible(false),
-                            )
-                          : RefsSidebarPane(
-                              controller: controller,
-                              tab: tab,
-                              onCollapse: () =>
-                                  controller.setLeftPaneVisible(false),
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-              _PaneSplitter(
-                onDrag: (dx) => controller.setLeftPaneWidth(leftWidth + dx),
-              ),
-            ],
-            Expanded(
-              child: Column(
-                children: [
-                  OperationBanner(
-                    controller: controller,
-                    tab: tab,
-                    bisectHint: bisectHint,
-                    onResolveAll: () => onResolveConflicts(null),
-                    onContinue: () => onOperationAction('continue'),
-                    onSkip: () => onOperationAction('skip'),
-                    onAbort: () => onOperationAction('abort'),
-                    onBisectGood: () => onBisectAction('good'),
-                    onBisectBad: () => onBisectAction('bad'),
-                    onBisectSkip: () => onBisectAction('skip'),
-                    onBisectReset: () => onBisectAction('reset'),
-                  ),
-                  if (tab.offlineNotice != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                      child: AppInlineMessage(
-                        tab.offlineNotice!,
-                        kind: AppMessageKind.warning,
-                      ),
-                    ),
-                  if (tab.lastError != null)
-                    Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: tab.lastErrorDetails != null
-                          ? ErrorDetails.fromException(
-                              error: tab.lastErrorDetails!,
-                              onDismiss: () {
-                                tab.lastError = null;
-                                controller.fileChanges.fire();
-                              },
-                            )
-                          : ErrorDetails(
-                              message: tab.lastError!,
-                              onDismiss: () {
-                                tab.lastError = null;
-                                controller.fileChanges.fire();
-                              },
-                            ),
-                    ),
-                  Expanded(
-                    child: FileStatusTable(
-                      controller: controller,
-                      tab: tab,
-                      onStageLines: (file) async {
-                        final diff = await controller.gitService.diffWorktree(
-                          tab.repoRoot,
-                          path: file.path,
-                        );
-                        if (context.mounted && diff.files.isNotEmpty) {
-                          await StageLinesDialog.show(
-                            context,
-                            controller: controller,
-                            tab: tab,
-                            diffFile: diff.files.first,
-                            staged: false,
-                          );
-                        }
-                      },
-                      onResolveConflict: (paths) => onResolveConflicts(paths),
-                      onShowDiffFullScreen: (file) =>
-                          controller.openWorkingCopyDiffTab(tab, file.path),
-                    ),
-                  ),
-                ],
-              ),
+    return ValueListenableBuilder<PaneLayout>(
+      valueListenable: controller.paneLayoutNotifier,
+      builder: (context, layout, _) {
+        return DockLayoutView(
+          layout: layout,
+          onMovePane: (pane, target, {index}) =>
+              controller.movePane(pane, target, index: index),
+          onSelectPane: controller.selectPane,
+          onSetCollapsed: controller.setDockCollapsed,
+          onSetDockSize: controller.setDockSize,
+          paneBuilder: (pane) => switch (pane) {
+            DockPane.project => DirectoryTreePane(
+              controller: controller,
+              tab: tab,
             ),
-            if (controller.inspectorPaneVisible) ...[
-              _PaneSplitter(
-                onDrag: (dx) => controller.setRightPaneWidth(rightWidth - dx),
+            DockPane.refs => RefsSidebarPane(
+              controller: controller,
+              tab: tab,
+            ),
+            DockPane.inspector => InspectorPane(
+              controller: controller,
+              tab: tab,
+              isDiffExpanded: false,
+              onToggleDiffExpand: controller.toggleDiffExpanded,
+              onCollapse: () => controller.setInspectorPaneVisible(false),
+              onJumpToCommit: (sha) => controller.openLogAtCommit(tab, sha),
+            ),
+          },
+          center: Column(
+            children: [
+              OperationBanner(
+                controller: controller,
+                tab: tab,
+                bisectHint: bisectHint,
+                onResolveAll: () => onResolveConflicts(null),
+                onContinue: () => onOperationAction('continue'),
+                onSkip: () => onOperationAction('skip'),
+                onAbort: () => onOperationAction('abort'),
+                onBisectGood: () => onBisectAction('good'),
+                onBisectBad: () => onBisectAction('bad'),
+                onBisectSkip: () => onBisectAction('skip'),
+                onBisectReset: () => onBisectAction('reset'),
               ),
-              SizedBox(
-                width: rightWidth,
-                child: InspectorPane(
+              if (tab.offlineNotice != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                  child: AppInlineMessage(
+                    tab.offlineNotice!,
+                    kind: AppMessageKind.warning,
+                  ),
+                ),
+              if (tab.lastError != null)
+                Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: tab.lastErrorDetails != null
+                      ? ErrorDetails.fromException(
+                          error: tab.lastErrorDetails!,
+                          onDismiss: () {
+                            tab.lastError = null;
+                            controller.fileChanges.fire();
+                          },
+                        )
+                      : ErrorDetails(
+                          message: tab.lastError!,
+                          onDismiss: () {
+                            tab.lastError = null;
+                            controller.fileChanges.fire();
+                          },
+                        ),
+                ),
+              Expanded(
+                child: FileStatusTable(
                   controller: controller,
                   tab: tab,
-                  isDiffExpanded: false,
-                  onToggleDiffExpand: controller.toggleDiffExpanded,
-                  onCollapse: () => controller.setInspectorPaneVisible(false),
-                  onJumpToCommit: (sha) => controller.openLogAtCommit(tab, sha),
+                  onStageLines: (file) async {
+                    final diff = await controller.gitService.diffWorktree(
+                      tab.repoRoot,
+                      path: file.path,
+                    );
+                    if (context.mounted && diff.files.isNotEmpty) {
+                      await StageLinesDialog.show(
+                        context,
+                        controller: controller,
+                        tab: tab,
+                        diffFile: diff.files.first,
+                        staged: false,
+                      );
+                    }
+                  },
+                  onResolveConflict: (paths) => onResolveConflicts(paths),
+                  onShowDiffFullScreen: (file) =>
+                      controller.openWorkingCopyDiffTab(tab, file.path),
                 ),
               ),
             ],
-          ],
+          ),
         );
       },
-    );
-  }
-}
-
-class _PaneSplitter extends StatelessWidget {
-  const _PaneSplitter({required this.onDrag});
-
-  final ValueChanged<double> onDrag;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return MouseRegion(
-      cursor: SystemMouseCursors.resizeLeftRight,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onHorizontalDragUpdate: (details) => onDrag(details.delta.dx),
-        child: Container(
-          width: 4,
-          color: theme.dividerColor.withValues(alpha: 0.6),
-        ),
-      ),
     );
   }
 }
