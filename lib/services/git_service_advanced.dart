@@ -320,6 +320,13 @@ extension GitServiceAdvanced on GitService {
     await stage(repoPath, [path]);
   }
 
+  Future<void> resolveByDelete(String repoPath, String path) async {
+    await runner.run(
+      ['rm', '--', path],
+      workingDirectory: repoPath,
+    );
+  }
+
   Future<void> markResolved(String repoPath, String path) =>
       stage(repoPath, [path]);
 

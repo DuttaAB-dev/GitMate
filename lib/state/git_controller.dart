@@ -470,11 +470,17 @@ class GitController extends ChangeNotifier {
 
   /// Diff options from user preferences for DISPLAY diffs only.
   /// Do NOT pass these to diffs used to build patches for staging/unstaging/discarding.
-  ({bool ignoreWhitespace, int contextLines, bool wordDiff})
+  ({
+    bool ignoreWhitespace,
+    int contextLines,
+    bool wordDiff,
+    bool renameDetection,
+  })
   get displayDiffOptions => (
     ignoreWhitespace: _diffIgnoreWhitespace,
     contextLines: _diffContextLines,
     wordDiff: _diffWordDiff,
+    renameDetection: _renameDetection,
   );
 
   String _untrackedFilesMode = 'all';
@@ -1194,6 +1200,7 @@ class GitController extends ChangeNotifier {
         tab.repoRoot,
         untrackedFiles: _untrackedFilesMode,
         showIgnored: wantIgnored,
+        ignoreSubmodules: !_showSubmoduleChanges,
       );
       var files = statusFiles;
       if (tab.filter == GitStatusFilter.all) {
@@ -1783,6 +1790,12 @@ class GitController extends ChangeNotifier {
     if (paths.isEmpty) return;
     await runCommand(tab, () async {
       for (final rel in paths) {
+        final entry = tab.files.where((f) => f.path == rel).firstOrNull;
+        final kind = entry != null ? conflictKindOf(entry) : null;
+        if (kind != null && accept.deletesFor(kind)) {
+          await _gitService.resolveByDelete(tab.repoRoot, rel);
+          continue;
+        }
         switch (accept) {
           case GitConflictAccept.working:
             await _gitService.markResolved(tab.repoRoot, rel);

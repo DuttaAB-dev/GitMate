@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:smart_git_client/models/conflict_models.dart';
 import 'package:smart_git_client/services/git_runner.dart';
 import 'package:smart_git_client/services/git_service.dart';
+import 'package:smart_git_client/state/git_controller.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 Future<void> _configureIdentity(GitService svc, String repo) async {
@@ -189,6 +191,198 @@ diff --git a/a.txt b/a.txt
     expect(diff.raw, contains('-v1'));
     expect(diff.raw, contains('+v2'));
   });
+
+  test('renameDetection toggles -M vs --no-renames in diffCommit, diffRange, changedFiles', () async {
+    final repo = p.join(tempRoot.path, 'rename_repo');
+    await git.init(repo, initialBranch: 'main');
+    await _configureIdentity(git, repo);
+
+    await File(p.join(repo, 'old.txt')).writeAsString('line1\nline2\nline3\n');
+    await git.stageAll(repo);
+    await git.commit(repo, message: 'Add old');
+    final sha1 = (await git.log(repo)).single.sha;
+
+    await File(p.join(repo, 'old.txt')).rename(p.join(repo, 'new.txt'));
+    await git.stageAll(repo);
+    await git.commit(repo, message: 'Rename old to new');
+    final sha2 = (await git.log(repo)).first.sha;
+
+    // Rename detection ON
+    final changedOn = await git.changedFiles(repo, sha2, renameDetection: true);
+    expect(changedOn.single.status, startsWith('R'));
+    final commitDiffOn = await git.diffCommit(repo, sha2, renameDetection: true);
+    expect(commitDiffOn.raw, contains('rename from old.txt'));
+    final rangeDiffOn = await git.diffRange(repo, sha1, sha2, renameDetection: true);
+    expect(rangeDiffOn.raw, contains('rename from old.txt'));
+
+    // Rename detection OFF
+    final changedOff = await git.changedFiles(repo, sha2, renameDetection: false);
+    expect(changedOff.map((f) => f.status).toSet(), {'D', 'A'});
+    final commitDiffOff = await git.diffCommit(repo, sha2, renameDetection: false);
+    expect(commitDiffOff.raw, isNot(contains('rename from old.txt')));
+    final rangeDiffOff = await git.diffRange(repo, sha1, sha2, renameDetection: false);
+    expect(rangeDiffOff.raw, isNot(contains('rename from old.txt')));
+  });
+
+  test('status passes --ignore-submodules=all when ignoreSubmodules is true', () async {
+    final recordedArgs = <List<String>>[];
+    final spyRunner = _RecordingGitRunner(
+      SystemCommandRunner(executableName: 'git'),
+      recordedArgs,
+    );
+    final spyGit = GitService(runner: spyRunner);
+    final repo = p.join(tempRoot.path, 'sub_repo');
+    await spyGit.init(repo, initialBranch: 'main');
+
+    recordedArgs.clear();
+    await spyGit.status(repo, ignoreSubmodules: false);
+    expect(recordedArgs.single, isNot(contains('--ignore-submodules=all')));
+
+    recordedArgs.clear();
+    await spyGit.status(repo, ignoreSubmodules: true);
+    expect(recordedArgs.single, contains('--ignore-submodules=all'));
+  });
+
+  test('resolveConflictPaths handles deleted-by-them and deleted-by-us via resolveByDelete', () async {
+    Future<void> runGit(String repo, List<String> args) async {
+      await git.runner.run(args, workingDirectory: repo);
+    }
+
+    Future<String> setupModifyDeleteConflict({
+      required String name,
+      required bool deleteOnOurs,
+    }) async {
+      final repo = p.join(tempRoot.path, name);
+      await git.init(repo, initialBranch: 'main');
+      await _configureIdentity(git, repo);
+      final file = File(p.join(repo, 'conflict.txt'));
+      await file.writeAsString('base\n');
+      await git.stageAll(repo);
+      await git.commit(repo, message: 'base');
+
+      await git.createBranch(repo, 'feature', checkout: true);
+      if (deleteOnOurs) {
+        await file.writeAsString('modified on feature\n');
+      } else {
+        await file.delete();
+      }
+      await git.stageAll(repo);
+      await git.commit(repo, message: 'feature change');
+
+      await runGit(repo, ['checkout', 'main']);
+      if (deleteOnOurs) {
+        await file.delete();
+      } else {
+        await file.writeAsString('modified on main\n');
+      }
+      await git.stageAll(repo);
+      await git.commit(repo, message: 'main change');
+
+      try {
+        await runGit(repo, ['merge', 'feature']);
+      } catch (_) {
+        // Expected merge conflict.
+      }
+      return repo;
+    }
+
+    final controller = GitController(gitService: git);
+
+    // Deleted by them (UD): Use Theirs deletes file; Use Ours keeps file.
+    final repoUdTheirs = await setupModifyDeleteConflict(
+      name: 'ud_theirs',
+      deleteOnOurs: false,
+    );
+    final tabUdTheirs = RepoTabState(repoRoot: repoUdTheirs);
+    await controller.refreshTab(tabUdTheirs);
+    await controller.resolveConflictPaths(
+      tabUdTheirs,
+      ['conflict.txt'],
+      GitConflictAccept.theirs,
+    );
+    expect(File(p.join(repoUdTheirs, 'conflict.txt')).existsSync(), isFalse);
+    expect(tabUdTheirs.files.where((f) => f.isConflicted), isEmpty);
+
+    final repoUdOurs = await setupModifyDeleteConflict(
+      name: 'ud_ours',
+      deleteOnOurs: false,
+    );
+    final tabUdOurs = RepoTabState(repoRoot: repoUdOurs);
+    await controller.refreshTab(tabUdOurs);
+    await controller.resolveConflictPaths(
+      tabUdOurs,
+      ['conflict.txt'],
+      GitConflictAccept.ours,
+    );
+    expect(File(p.join(repoUdOurs, 'conflict.txt')).existsSync(), isTrue);
+    expect(tabUdOurs.files.where((f) => f.isConflicted), isEmpty);
+
+    // Deleted by us (DU): Use Ours deletes file; Use Theirs keeps file.
+    final repoDuOurs = await setupModifyDeleteConflict(
+      name: 'du_ours',
+      deleteOnOurs: true,
+    );
+    final tabDuOurs = RepoTabState(repoRoot: repoDuOurs);
+    await controller.refreshTab(tabDuOurs);
+    await controller.resolveConflictPaths(
+      tabDuOurs,
+      ['conflict.txt'],
+      GitConflictAccept.ours,
+    );
+    expect(File(p.join(repoDuOurs, 'conflict.txt')).existsSync(), isFalse);
+    expect(tabDuOurs.files.where((f) => f.isConflicted), isEmpty);
+
+    final repoDuTheirs = await setupModifyDeleteConflict(
+      name: 'du_theirs',
+      deleteOnOurs: true,
+    );
+    final tabDuTheirs = RepoTabState(repoRoot: repoDuTheirs);
+    await controller.refreshTab(tabDuTheirs);
+    await controller.resolveConflictPaths(
+      tabDuTheirs,
+      ['conflict.txt'],
+      GitConflictAccept.theirs,
+    );
+    expect(File(p.join(repoDuTheirs, 'conflict.txt')).existsSync(), isTrue);
+    expect(tabDuTheirs.files.where((f) => f.isConflicted), isEmpty);
+  });
+}
+
+class _RecordingGitRunner extends _IsolatedGitRunner {
+  _RecordingGitRunner(super.runner, this.recordedArgs);
+  final List<List<String>> recordedArgs;
+
+  @override
+  Future<CommandResult> run(
+    List<String> args, {
+    String? workingDirectory,
+    String? stdin,
+    bool readOnly = false,
+    bool isDiff = false,
+    Set<int> allowedExitCodes = const {0},
+    Map<String, String>? environment,
+    void Function(GitProgress)? onProgress,
+    void Function(String)? onStderrLine,
+    CommandCancelToken? cancelToken,
+    String? editor,
+    Duration? timeout,
+  }) {
+    recordedArgs.add(List.of(args));
+    return super.run(
+      args,
+      workingDirectory: workingDirectory,
+      stdin: stdin,
+      readOnly: readOnly,
+      isDiff: isDiff,
+      allowedExitCodes: allowedExitCodes,
+      environment: environment,
+      onProgress: onProgress,
+      onStderrLine: onStderrLine,
+      cancelToken: cancelToken,
+      editor: editor,
+      timeout: timeout,
+    );
+  }
 }
 
 class _IsolatedGitRunner extends GitRunner {

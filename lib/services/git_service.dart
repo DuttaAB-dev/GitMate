@@ -137,6 +137,7 @@ class GitService {
     String repoPath, {
     String untrackedFiles = 'all',
     bool showIgnored = false,
+    bool ignoreSubmodules = false,
   }) async {
     final args = <String>[
       'status',
@@ -146,6 +147,7 @@ class GitService {
       '-z',
       '--untracked-files=$untrackedFiles',
       if (showIgnored) '--ignored=matching',
+      if (ignoreSubmodules) '--ignore-submodules=all',
     ];
     final res = await runner.run(
       args,
@@ -403,11 +405,12 @@ class GitService {
     bool ignoreWhitespace = false,
     int? contextLines,
     bool wordDiff = false,
+    bool renameDetection = true,
   }) {
     return _runDiff(repoPath, [
       'show',
       '--format=',
-      '-M',
+      renameDetection ? '-M' : '--no-renames',
       ..._diffOptions(
         ignoreWhitespace: ignoreWhitespace,
         contextLines: contextLines,
@@ -426,10 +429,11 @@ class GitService {
     bool ignoreWhitespace = false,
     int? contextLines,
     bool wordDiff = false,
+    bool renameDetection = true,
   }) {
     return _runDiff(repoPath, [
       'diff',
-      '-M',
+      renameDetection ? '-M' : '--no-renames',
       ..._diffOptions(
         ignoreWhitespace: ignoreWhitespace,
         contextLines: contextLines,
@@ -590,14 +594,18 @@ class GitService {
     return parseInBackground(res.stdout, GitParsers.parseLog);
   }
 
-  Future<List<GitChangedFile>> changedFiles(String repoPath, String sha) async {
+  Future<List<GitChangedFile>> changedFiles(
+    String repoPath,
+    String sha, {
+    bool renameDetection = true,
+  }) async {
     final res = await runner.run(
       [
         'diff-tree',
         '--root',
         '-r',
         '-z',
-        '-M',
+        renameDetection ? '-M' : '--no-renames',
         '--name-status',
         '--no-commit-id',
         sha,

@@ -32,6 +32,7 @@ class _FakeGitService extends GitService {
     String repoPath, {
     String untrackedFiles = 'all',
     bool showIgnored = false,
+    bool ignoreSubmodules = false,
   }) async => (const GitBranchStatus(head: 'main'), <GitFileStatus>[]);
 
   @override
