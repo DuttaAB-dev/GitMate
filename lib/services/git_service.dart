@@ -1038,4 +1038,20 @@ class GitService {
     );
     return GitParsers.parseConfigList(res.stdout);
   }
+
+  /// Lists all tracked directories at `HEAD` as POSIX-relative paths.
+  /// Returns an empty list for repositories with no `HEAD` commit.
+  Future<List<String>> trackedDirectories(String repoPath) async {
+    final res = await runner.run(
+      const ['ls-tree', '-r', '-d', '--name-only', '-z', 'HEAD'],
+      workingDirectory: repoPath,
+      readOnly: true,
+      allowedExitCodes: const {0, 128},
+    );
+    if (res.exitCode != 0 || res.stdout.isEmpty) return const [];
+    return res.stdout
+        .split('\x00')
+        .where((entry) => entry.isNotEmpty)
+        .toList();
+  }
 }

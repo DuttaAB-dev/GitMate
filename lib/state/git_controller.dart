@@ -148,6 +148,7 @@ class RepoTabState {
 
   DateTime? lastIndexMtime;
   DateTime? lastHeadMtime;
+  List<String> knownDirectoryPaths = const [];
 
   String get name => p.basename(repoRoot);
   String get displayName => name;
@@ -198,7 +199,11 @@ class RepoTabState {
     return result;
   }
 
-  RepoTreeNode get directoryTree => buildRepoTree(name, files);
+  RepoTreeNode get directoryTree => buildRepoTree(
+    name,
+    files,
+    knownDirectoryPaths: knownDirectoryPaths,
+  );
 }
 
 /// Central application controller managing workspace tabs (repositories,
@@ -1236,14 +1241,27 @@ class GitController extends ChangeNotifier {
       tab.refs = refs;
 
       final gDir = tab.gitDirPath;
+      DateTime? idxMtime;
+      DateTime? headMtime;
       if (gDir != null) {
         final idxFile = File(p.join(gDir, 'index'));
         final headFile = File(p.join(gDir, 'HEAD'));
-        tab.lastIndexMtime =
-            idxFile.existsSync() ? idxFile.lastModifiedSync() : null;
-        tab.lastHeadMtime =
-            headFile.existsSync() ? headFile.lastModifiedSync() : null;
+        idxMtime = idxFile.existsSync() ? idxFile.lastModifiedSync() : null;
+        headMtime = headFile.existsSync() ? headFile.lastModifiedSync() : null;
       }
+
+      final headOrIndexChanged =
+          idxMtime != tab.lastIndexMtime || headMtime != tab.lastHeadMtime;
+      if (headOrIndexChanged) {
+        try {
+          tab.knownDirectoryPaths = await _gitService.trackedDirectories(
+            tab.repoRoot,
+          );
+        } catch (_) {}
+      }
+
+      tab.lastIndexMtime = idxMtime;
+      tab.lastHeadMtime = headMtime;
       if (Directory(tab.repoRoot).existsSync()) {
         unawaited(refreshHostingInfo(tab));
       }
