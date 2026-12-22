@@ -647,54 +647,6 @@ class _InspectorPaneState extends State<InspectorPane> {
                     },
                   ),
                 ),
-              const Spacer(),
-              if (file != null) ...[
-                IconButton(
-                  tooltip: 'Refresh diff',
-                  icon: const Icon(Icons.refresh, size: 15),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 24,
-                    height: 24,
-                  ),
-                  onPressed: () {
-                    setState(() => _loadedKey = null);
-                    _ensureDiffLoaded();
-                  },
-                ),
-                IconButton(
-                  tooltip: 'Open diff in new tab',
-                  icon: const Icon(Icons.open_in_new, size: 15),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 24,
-                    height: 24,
-                  ),
-                  onPressed: () => widget.controller.openWorkingCopyDiffTab(
-                    widget.tab,
-                    file.path,
-                    staged: _diffSource == _DiffSource.staged,
-                  ),
-                ),
-                if (widget.onToggleDiffExpand != null)
-                  IconButton(
-                    tooltip: widget.isDiffExpanded
-                        ? 'Collapse diff'
-                        : 'Expand diff',
-                    icon: Icon(
-                      widget.isDiffExpanded
-                          ? Icons.close_fullscreen
-                          : Icons.open_in_full,
-                      size: 15,
-                    ),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 24,
-                      height: 24,
-                    ),
-                    onPressed: widget.onToggleDiffExpand,
-                  ),
-              ],
             ],
           ),
         ),
