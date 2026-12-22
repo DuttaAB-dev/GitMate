@@ -367,6 +367,9 @@ class DockPaneTabStrip extends StatelessWidget {
             onDragStarted: onDragStarted,
             onDragEnded: onDragEnded,
           ),
+        // Pin the overflow button to the panel's right edge (before the
+        // hide chevron on right/bottom docks), not right after the last tab.
+        if (hidden.isNotEmpty) const Spacer(),
         if (hidden.isNotEmpty)
           Tooltip(
             message: '${hidden.length} more tab${hidden.length == 1 ? '' : 's'}',
