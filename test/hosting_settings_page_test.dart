@@ -156,5 +156,12 @@ void main() {
     expect(find.text('New MR'), findsOneWidget);
     expect(find.text('No matching merge requests.'), findsOneWidget);
     expect(find.text('Select a merge request to view details.'), findsOneWidget);
+
+    // Squeezed between open docks: scrolls instead of overflowing, and the
+    // close button stays on screen.
+    tester.view.physicalSize = const Size(340, 300);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.getRect(find.byTooltip('Close')).right, lessThan(340));
   });
 }

@@ -411,6 +411,7 @@ class _ProcessGroupCommandRunner implements CommandRunner {
           stdout: '',
           stderr: 'Cancelled',
           duration: Duration.zero,
+          workingDirectory: workingDirectory,
         ),
       );
       return result;
@@ -543,6 +544,7 @@ class _ProcessGroupCommandRunner implements CommandRunner {
         stdout: stdoutStr,
         stderr: stderrStr,
         duration: sw.elapsed,
+        workingDirectory: workingDirectory,
       ),
     );
 

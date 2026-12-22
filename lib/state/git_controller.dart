@@ -150,6 +150,9 @@ class RepoTabState {
     }
   }
 
+  /// Git/hosting commands run in this repository, oldest first (console pane).
+  final List<CommandLogEntry> commandLog = [];
+
   String? offlineNotice;
 
   /// Optional cached combined diff paths when viewing multiple files.
@@ -324,6 +327,13 @@ class GitController extends ChangeNotifier {
   final List<WorkspaceTabEntry> _entries = [];
   List<WorkspaceTabEntry> get entries => List.unmodifiable(_entries);
 
+  /// Adds already-loaded repository tabs without running Git.
+  @visibleForTesting
+  void debugAddRepoTabs(List<RepoTabState> repos) {
+    _entries.addAll(repos.map(RepoTabEntry.new));
+    _activeIndex = _entries.length - 1;
+  }
+
   /// Repository tabs currently open (convenience list for callers/tests).
   List<RepoTabState> get tabs => [
     for (final e in _entries)
@@ -406,9 +416,6 @@ class GitController extends ChangeNotifier {
   // Command log & Git binary info
   // ---------------------------------------------------------------------------
 
-  final List<CommandLogEntry> _commandLog = [];
-  List<CommandLogEntry> get commandLog => List.unmodifiable(_commandLog);
-  List<CommandLogEntry> get commandLogs => commandLog;
 
   GitVersion? _gitVersion;
   GitVersion? get gitVersion => _gitVersion;
@@ -428,20 +435,32 @@ class GitController extends ChangeNotifier {
     }
   }
 
+  /// Records [entry] in the console log of the repository it ran in. Each
+  /// repository has its own log; commands outside any open one are dropped.
   void addCommandLog(CommandLogEntry entry) {
-    _commandLog.add(entry);
-    if (_commandLog.length > 300) {
-      _commandLog.removeAt(0);
+    final log = _tabForDirectory(entry.workingDirectory)?.commandLog;
+    if (log == null) return;
+    log.add(entry);
+    if (log.length > 300) log.removeAt(0);
+    _notify(logs: true);
+  }
+
+  /// The open repository containing [dir] (the innermost one when nested).
+  RepoTabState? _tabForDirectory(String? dir) {
+    if (dir == null) return null;
+    RepoTabState? best;
+    for (final tab in tabs) {
+      final root = tab.repoRoot;
+      if (!p.equals(root, dir) && !p.isWithin(root, dir)) continue;
+      if (best == null || root.length > best.repoRoot.length) best = tab;
     }
-    _notify();
+    return best;
   }
 
-  void clearCommandLog() {
-    _commandLog.clear();
-    _notify();
+  void clearCommandLog(RepoTabState tab) {
+    tab.commandLog.clear();
+    _notify(logs: true);
   }
-
-  void clearCommandLogs() => clearCommandLog();
 
   // ---------------------------------------------------------------------------
   // Recent items, session, appearance & chrome state
@@ -662,8 +681,10 @@ class GitController extends ChangeNotifier {
   InspectorTab _inspectorTab = InspectorTab.diff;
   InspectorTab get inspectorTab => _inspectorTab;
 
-  bool _consoleExpanded = false;
-  bool get consoleExpanded => _consoleExpanded;
+  /// Whether the console is the visible tab of its dock.
+  bool get consoleExpanded =>
+      _paneLayout.activePaneIn(_paneLayout.slotOf(DockPane.console)) ==
+      DockPane.console;
 
   bool _toolbarVisible = true;
   bool get toolbarVisible => _toolbarVisible;
@@ -2866,15 +2887,13 @@ class GitController extends ChangeNotifier {
   }
 
   void toggleConsole() {
-    _consoleExpanded = !_consoleExpanded;
-    _scheduleSaveSession();
-    _notify();
-  }
-
-  void setConsoleExpanded(bool value) {
-    _consoleExpanded = value;
-    _scheduleSaveSession();
-    _notify();
+    // The console belongs to a repository; other tabs have no docks.
+    if (activeTab == null) return;
+    if (consoleExpanded) {
+      minimizePane(DockPane.console);
+    } else {
+      selectPane(DockPane.console);
+    }
   }
 
   void setLeftPaneWidth(double width) {
@@ -2934,7 +2953,7 @@ class GitController extends ChangeNotifier {
       savedAt: DateTime.now(),
       leftPaneVisible: _leftPaneVisible,
       inspectorPaneVisible: _inspectorPaneVisible,
-      consoleExpanded: _consoleExpanded,
+      consoleExpanded: consoleExpanded,
       inspectorTab: _inspectorTab.name,
       leftPaneMode: _leftPaneMode.name,
       diffExpanded: _diffExpanded,
@@ -2966,7 +2985,6 @@ class GitController extends ChangeNotifier {
     _restorableSession = null;
     _leftPaneVisible = snap.leftPaneVisible;
     _inspectorPaneVisible = snap.inspectorPaneVisible;
-    _consoleExpanded = snap.consoleExpanded;
     _diffExpanded = snap.diffExpanded;
     if (snap.leftPaneMode == 'refs') _leftPaneMode = LeftPaneMode.refs;
     if (snap.inspectorTab != null) {
@@ -2989,6 +3007,10 @@ class GitController extends ChangeNotifier {
         leftPaneWidth: snap.leftPaneWidth,
         rightPaneWidth: snap.rightPaneWidth,
       );
+    }
+    // Sessions saved before the console became a dock pane.
+    if (snap.consoleExpanded && !PaneLayout.jsonHasConsole(snap.paneLayout)) {
+      _paneLayout = _paneLayout.selectPane(DockPane.console);
     }
     _syncLegacyFromLayout();
     for (final st in snap.tabs) {

@@ -1,0 +1,227 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:smart_git_client/services/git_runner.dart';
+import 'package:smart_git_client/services/git_service.dart';
+import 'package:smart_git_client/state/git_controller.dart';
+import 'package:smart_git_client/ui/layout/dock_layout.dart';
+import 'package:smart_git_client/ui/widgets/console_pane.dart';
+import 'package:smart_git_client/ui/widgets/log_graph_view.dart';
+import 'package:smart_vcs_kit/smart_vcs_kit.dart';
+
+CommandLogEntry _entry(String cmd, String? dir) => CommandLogEntry(
+  timestamp: DateTime(2026),
+  commandLine: cmd,
+  exitCode: 0,
+  stdout: '',
+  stderr: '',
+  duration: Duration.zero,
+  workingDirectory: dir,
+);
+
+class _NoopRunner extends GitRunner {
+  @override
+  Future<CommandResult> run(
+    List<String> args, {
+    String? workingDirectory,
+    bool readOnly = false,
+    bool isDiff = false,
+    String? stdin,
+    String? editor,
+    Map<String, String>? environment,
+    void Function(GitProgress progress)? onProgress,
+    void Function(String line)? onStderrLine,
+    CommandCancelToken? cancelToken,
+    Duration? timeout,
+    Set<int> allowedExitCodes = const {0},
+  }) async => CommandResult(
+    commandLine: args.join(' '),
+    exitCode: 0,
+    stdout: '',
+    stderr: '',
+    duration: Duration.zero,
+  );
+}
+
+Widget _harness(PaneLayout initial, {void Function(PaneLayout)? onChanged}) {
+  var layout = initial;
+  return MaterialApp(
+    home: Scaffold(
+      body: ContextMenuHost(
+        child: StatefulBuilder(
+          builder: (context, setState) {
+            void apply(PaneLayout l) {
+              setState(() => layout = l);
+              onChanged?.call(l);
+            }
+
+            return DockLayoutView(
+              layout: layout,
+              statusInfo: const Text('INFO'),
+              center: const SizedBox.expand(),
+              paneBuilder: (pane) => Text('BODY:${pane.name}'),
+              onMovePane: (p, t, {index}) =>
+                  apply(layout.movePane(p, t, index: index)),
+              onSelectPane: (p) => apply(layout.selectPane(p)),
+              onMinimizePane: (p) => apply(layout.minimizePane(p)),
+              onShowOnlyPane: (p) => apply(layout.openFromRail(p)),
+              onShowAllInDock: (s) => apply(layout.showAllInDock(s)),
+              onSetCollapsed: (s, c) => apply(layout.setCollapsed(s, c)),
+              onSetDockSize: (s, v) => apply(layout.setDockSize(s, v)),
+            );
+          },
+        ),
+      ),
+    ),
+  );
+}
+
+void main() {
+  const expand = Key('expand_dock_bottom_button');
+  const consoleIcon = Key('rail_pane_console');
+
+  testWidgets('status bar keeps its info and hosts the bottom dock controls', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _harness(
+        PaneLayout.defaults()
+            .minimizePane(DockPane.blame)
+            .movePane(DockPane.blame, DockSlot.bottom),
+      ),
+    );
+    final bar = find.byKey(const Key('status_bar'));
+    expect(find.descendant(of: bar, matching: find.text('INFO')), findsOneWidget);
+    // Icons sit left of the expand button, which is at the right edge.
+    final expandX = tester.getCenter(find.byKey(expand)).dx;
+    expect(tester.getCenter(find.byKey(consoleIcon)).dx, lessThan(expandX));
+    expect(tester.getRect(find.byKey(expand)).right, greaterThan(790));
+
+    await tester.tap(find.byKey(consoleIcon));
+    await tester.pump();
+    expect(find.text('BODY:console'), findsOneWidget);
+    expect(find.byKey(const Key('rail_pane_blame')), findsOneWidget);
+
+    await tester.tap(find.byKey(expand));
+    await tester.pump();
+    expect(find.byKey(const Key('dock_tab_console')), findsOneWidget);
+    expect(find.byKey(const Key('dock_tab_blame')), findsOneWidget);
+    expect(find.text('INFO'), findsOneWidget);
+
+    // Everything is open: the button now hides the dock.
+    await tester.tap(find.byKey(expand));
+    await tester.pump();
+    expect(find.byKey(const Key('dock_container_bottom')), findsNothing);
+    expect(find.byKey(consoleIcon), findsOneWidget);
+    expect(find.text('INFO'), findsOneWidget);
+  });
+
+  testWidgets('dropping before a tab accounts for minimized panes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    PaneLayout? latest;
+    await tester.pumpWidget(
+      _harness(
+        PaneLayout.defaults()
+            .setDockSize(DockSlot.left, 400)
+            .setDockSize(DockSlot.right, 600)
+            .minimizePane(DockPane.diff),
+        onChanged: (l) => latest = l,
+      ),
+    );
+    final g = await tester.startGesture(
+      tester.getCenter(find.byKey(const Key('dock_tab_refs'))),
+    );
+    await g.moveBy(const Offset(40, 0));
+    await tester.pump();
+    await g.moveTo(tester.getCenter(find.byKey(const Key('dock_tab_history'))));
+    await tester.pump();
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(latest!.panesIn(DockSlot.right), [
+      DockPane.diff,
+      DockPane.commit,
+      DockPane.refs,
+      DockPane.history,
+      DockPane.blame,
+    ]);
+  });
+
+  test('each repository has its own console log', () {
+    final c = GitController();
+    addTearDown(c.dispose);
+    final a = RepoTabState(repoRoot: '/r/a');
+    final nested = RepoTabState(repoRoot: '/r/a/sub');
+    final b = RepoTabState(repoRoot: '/r/ab');
+    c.debugAddRepoTabs([a, nested, b]);
+    c.addCommandLog(_entry('one', '/r/a'));
+    c.addCommandLog(_entry('two', '/r/a/sub/x'));
+    c.addCommandLog(_entry('three', '/r/ab'));
+    c.addCommandLog(_entry('nowhere', null));
+    c.addCommandLog(_entry('elsewhere', '/tmp'));
+    List<String> cmds(RepoTabState t) =>
+        [for (final e in t.commandLog) e.commandLine];
+    expect(cmds(a), ['one']);
+    expect(cmds(nested), ['two']);
+    expect(cmds(b), ['three']);
+    c.clearCommandLog(a);
+    expect(cmds(a), isEmpty);
+    expect(cmds(b), ['three']);
+
+    c.toggleConsole();
+    expect(c.consoleExpanded, isTrue);
+    c.toggleConsole();
+    expect(c.consoleExpanded, isFalse);
+  });
+
+  testWidgets('ConsolePane fits the narrowest dock', (tester) async {
+    final c = GitController();
+    addTearDown(c.dispose);
+    final tab = RepoTabState(repoRoot: '/r/a')
+      ..commandLog.add(_entry('git status --porcelain=v2', '/r/a'));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 160,
+              height: 300,
+              child: ConsolePane(controller: c, tab: tab),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('1 command'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('graph view fits between open docks', (tester) async {
+    final c = GitController(gitService: GitService(runner: _NoopRunner()));
+    addTearDown(c.dispose);
+    final tab = RepoTabState(repoRoot: '/r/a');
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    for (final size in const [Size(300, 170), Size(572, 424), Size(1200, 700)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: LogGraphView(controller: c, tab: tab, onClose: () {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '$size');
+      expect(
+        tester.getRect(find.byTooltip('Back to files')).right,
+        lessThanOrEqualTo(size.width),
+      );
+      await tester.tap(find.text('More'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '$size with filters');
+    }
+  });
+}

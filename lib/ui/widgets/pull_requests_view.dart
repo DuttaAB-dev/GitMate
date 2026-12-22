@@ -4,6 +4,7 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import '../../hosting/hosting_provider.dart';
 import '../../state/git_controller.dart';
 import '../dialogs/hosting_dialogs.dart';
+import 'min_width_scroll.dart';
 
 /// Workspace view for listing/reviewing/merging Pull Requests (or Merge
 /// Requests) and listing Issues for the repository's detected hosting provider.
@@ -86,7 +87,9 @@ class _PullRequestsViewState extends State<PullRequestsView> {
       if (!mounted) return;
       setState(() {
         _error = e.message;
-        if (e.isOffline && _section == 0 && widget.tab.cachedChangeRequests.isNotEmpty) {
+        if (e.isOffline &&
+            _section == 0 &&
+            widget.tab.cachedChangeRequests.isNotEmpty) {
           _usingCache = true;
           _prs = widget.tab.cachedChangeRequests;
           widget.tab.hostingOfflineNotice = e.message;
@@ -299,66 +302,80 @@ class _PullRequestsViewState extends State<PullRequestsView> {
           child: Row(
             children: [
               Expanded(
-                child: AppTabStrip(
-                  tabs: [
-                    AppTabItem('${noun}s', icon: Icons.merge_type),
-                    const AppTabItem('Issues', icon: Icons.bug_report_outlined),
-                  ],
-                  selectedIndex: _section,
-                  onSelected: (i) {
-                    setState(() => _section = i);
-                    _loadList();
-                  },
+                child: MinWidthScroll(
+                  minWidth: 480,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: AppTabStrip(
+                          tabs: [
+                            AppTabItem('${noun}s', icon: Icons.merge_type),
+                            const AppTabItem(
+                              'Issues',
+                              icon: Icons.bug_report_outlined,
+                            ),
+                          ],
+                          selectedIndex: _section,
+                          onSelected: (i) {
+                            setState(() => _section = i);
+                            _loadList();
+                          },
+                        ),
+                      ),
+                      if (_section == 0) ...[
+                        SizedBox(
+                          width: 120,
+                          child: AppDropdown<CrState>(
+                            value: _crState,
+                            dense: true,
+                            items: const [
+                              AppDropdownItem(CrState.open, 'Open'),
+                              AppDropdownItem(CrState.closed, 'Closed'),
+                              AppDropdownItem(CrState.merged, 'Merged'),
+                              AppDropdownItem(CrState.all, 'All'),
+                            ],
+                            onChanged: (s) {
+                              setState(() => _crState = s);
+                              _loadList();
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.icon(
+                          icon: const Icon(Icons.add, size: 15),
+                          label: Text(
+                            'New ${provider.capabilities.changeRequestShortNoun}',
+                          ),
+                          onPressed: () async {
+                            final created = await CreatePullRequestDialog.show(
+                              context,
+                              controller: widget.controller,
+                              tab: widget.tab,
+                            );
+                            if (created != null) await _loadList();
+                          },
+                        ),
+                      ] else
+                        SizedBox(
+                          width: 120,
+                          child: AppDropdown<IssueState>(
+                            value: _issueState,
+                            dense: true,
+                            items: const [
+                              AppDropdownItem(IssueState.open, 'Open'),
+                              AppDropdownItem(IssueState.closed, 'Closed'),
+                              AppDropdownItem(IssueState.all, 'All'),
+                            ],
+                            onChanged: (s) {
+                              setState(() => _issueState = s);
+                              _loadList();
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-              if (_section == 0) ...[
-                SizedBox(
-                  width: 120,
-                  child: AppDropdown<CrState>(
-                    value: _crState,
-                    dense: true,
-                    items: const [
-                      AppDropdownItem(CrState.open, 'Open'),
-                      AppDropdownItem(CrState.closed, 'Closed'),
-                      AppDropdownItem(CrState.merged, 'Merged'),
-                      AppDropdownItem(CrState.all, 'All'),
-                    ],
-                    onChanged: (s) {
-                      setState(() => _crState = s);
-                      _loadList();
-                    },
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton.icon(
-                  icon: const Icon(Icons.add, size: 15),
-                  label: Text('New ${provider.capabilities.changeRequestShortNoun}'),
-                  onPressed: () async {
-                    final created = await CreatePullRequestDialog.show(
-                      context,
-                      controller: widget.controller,
-                      tab: widget.tab,
-                    );
-                    if (created != null) await _loadList();
-                  },
-                ),
-              ] else
-                SizedBox(
-                  width: 120,
-                  child: AppDropdown<IssueState>(
-                    value: _issueState,
-                    dense: true,
-                    items: const [
-                      AppDropdownItem(IssueState.open, 'Open'),
-                      AppDropdownItem(IssueState.closed, 'Closed'),
-                      AppDropdownItem(IssueState.all, 'All'),
-                    ],
-                    onChanged: (s) {
-                      setState(() => _issueState = s);
-                      _loadList();
-                    },
-                  ),
-                ),
               const SizedBox(width: 6),
               IconButton(
                 tooltip: 'Refresh',
@@ -385,12 +402,15 @@ class _PullRequestsViewState extends State<PullRequestsView> {
         Expanded(
           child: _section == 1
               ? _buildIssuesList(theme)
-              : Row(
-                  children: [
-                    SizedBox(width: 340, child: _buildPrList(theme)),
-                    const VerticalDivider(width: 1),
-                    Expanded(child: _buildPrDetail(theme)),
-                  ],
+              : MinWidthScroll(
+                  minWidth: 760,
+                  child: Row(
+                    children: [
+                      SizedBox(width: 340, child: _buildPrList(theme)),
+                      const VerticalDivider(width: 1),
+                      Expanded(child: _buildPrDetail(theme)),
+                    ],
+                  ),
                 ),
         ),
       ],
@@ -423,7 +443,10 @@ class _PullRequestsViewState extends State<PullRequestsView> {
               '#${pr.number} ${pr.title}',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+              ),
             ),
             subtitle: Text(
               '${pr.author} · ${pr.headRef} → ${pr.baseRef}'
@@ -485,10 +508,15 @@ class _PullRequestsViewState extends State<PullRequestsView> {
                     );
                     await widget.controller.refreshTab(widget.tab);
                     if (mounted) {
-                      DesktopUtils.showToast(context, 'Checked out #${pr.number}');
+                      DesktopUtils.showToast(
+                        context,
+                        'Checked out #${pr.number}',
+                      );
                     }
                   } catch (e) {
-                    if (mounted) DesktopUtils.showToast(context, '$e', isError: true);
+                    if (mounted) {
+                      DesktopUtils.showToast(context, '$e', isError: true);
+                    }
                   }
                 },
                 child: const Text('Checkout'),
@@ -504,10 +532,7 @@ class _PullRequestsViewState extends State<PullRequestsView> {
                 child: const Text('Comment'),
               ),
               const SizedBox(width: 6),
-              FilledButton(
-                onPressed: _merge,
-                child: const Text('Merge'),
-              ),
+              FilledButton(onPressed: _merge, child: const Text('Merge')),
               if (pr.url != null)
                 IconButton(
                   tooltip: 'Open in browser',
@@ -565,8 +590,14 @@ class _PullRequestsViewState extends State<PullRequestsView> {
                           _ => theme.disabledColor,
                         },
                       ),
-                      title: Text(c.name, style: const TextStyle(fontSize: 12.5)),
-                      subtitle: Text(c.rawState, style: const TextStyle(fontSize: 11)),
+                      title: Text(
+                        c.name,
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                      subtitle: Text(
+                        c.rawState,
+                        style: const TextStyle(fontSize: 11),
+                      ),
                     ),
               ],
             ),
@@ -583,7 +614,10 @@ class _PullRequestsViewState extends State<PullRequestsView> {
                   const SizedBox(height: 16),
                   const Text(
                     'Reviews',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   for (final r in detail.reviews)
                     ListTile(
@@ -600,13 +634,19 @@ class _PullRequestsViewState extends State<PullRequestsView> {
                   const SizedBox(height: 16),
                   const Text(
                     'Comments',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   for (final c in detail.comments)
                     ListTile(
                       dense: true,
                       leading: const Icon(Icons.chat_bubble_outline, size: 15),
-                      title: Text(c.author, style: const TextStyle(fontSize: 12)),
+                      title: Text(
+                        c.author,
+                        style: const TextStyle(fontSize: 12),
+                      ),
                       subtitle: Text(c.body),
                     ),
                 ],

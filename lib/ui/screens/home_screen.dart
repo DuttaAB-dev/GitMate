@@ -39,7 +39,8 @@ import '../dialogs/tools_dialogs.dart';
 import '../dialogs/worktrees_dialog.dart';
 import '../layout/dock_layout.dart';
 import '../widgets/app_menu_bar.dart';
-import '../widgets/command_console_bar.dart';
+import '../widgets/console_pane.dart';
+import '../widgets/status_info.dart';
 import '../widgets/diff_tab_view.dart';
 import '../widgets/directory_tree_pane.dart';
 import '../widgets/error_details.dart';
@@ -1745,11 +1746,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       newTabShortcutLabel: newTabLabel,
                     ),
                     Expanded(child: _buildBody()),
-                    ListenableBuilder(
-                      listenable: controller.logChanges,
-                      builder: (context, _) =>
-                          CommandConsoleBar(controller: controller),
-                    ),
+                    // Repository tabs render their own status bar, which
+                    // also hosts the bottom dock's controls.
+                    if (controller.activeTab == null)
+                      DockStatusBar(info: StatusInfo(controller: controller)),
                   ],
                 ),
               ),
@@ -1810,6 +1810,65 @@ class _RepositoryWorkspace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder<PaneLayout>(
+      valueListenable: controller.paneLayoutNotifier,
+      builder: (context, layout, _) {
+        final stagedCount = tab.files.where((f) => f.isStaged).length;
+        return DockLayoutView(
+          layout: layout,
+          onMovePane: (pane, target, {index}) =>
+              controller.movePane(pane, target, index: index),
+          onSelectPane: controller.selectPane,
+          onMinimizePane: controller.minimizePane,
+          onShowOnlyPane: controller.showOnlyPane,
+          onShowAllInDock: controller.showAllInDock,
+          onSetCollapsed: controller.setDockCollapsed,
+          onSetDockSize: controller.setDockSize,
+          statusInfo: StatusInfo(controller: controller),
+          labelChanges: controller.logChanges,
+          labelBuilder: (pane) => switch (pane) {
+            DockPane.commit => 'Commit ($stagedCount)',
+            DockPane.console => 'Console (${tab.commandLog.length})',
+            _ => pane.label,
+          },
+          paneBuilder: (pane) => switch (pane) {
+            DockPane.project => DirectoryTreePane(
+              controller: controller,
+              tab: tab,
+            ),
+            DockPane.refs => RefsSidebarPane(
+              controller: controller,
+              tab: tab,
+            ),
+            DockPane.diff => DiffPane(
+              controller: controller,
+              tab: tab,
+              isDiffExpanded: controller.diffExpanded,
+              onToggleDiffExpand: controller.toggleDiffExpanded,
+            ),
+            DockPane.commit => CommitPane(
+              controller: controller,
+              tab: tab,
+            ),
+            DockPane.history => HistoryPane(
+              controller: controller,
+              tab: tab,
+            ),
+            DockPane.blame => BlamePane(
+              controller: controller,
+              tab: tab,
+              onJumpToCommit: (sha) => controller.openLogAtCommit(tab, sha),
+            ),
+            DockPane.console => ConsolePane(controller: controller, tab: tab),
+          },
+          center: _buildCenter(context),
+        );
+      },
+    );
+  }
+
+  /// The area between the docks; the docks stay put whichever view is shown.
+  Widget _buildCenter(BuildContext context) {
     if (tab.showPullRequestsView) {
       return PullRequestsView(
         key: ValueKey('prs_${tab.repoRoot}_${tab.pullRequestsInitialIssues}'),
@@ -1860,52 +1919,7 @@ class _RepositoryWorkspace extends StatelessWidget {
       );
     }
 
-    return ValueListenableBuilder<PaneLayout>(
-      valueListenable: controller.paneLayoutNotifier,
-      builder: (context, layout, _) {
-        final stagedCount = tab.files.where((f) => f.isStaged).length;
-        return DockLayoutView(
-          layout: layout,
-          onMovePane: (pane, target, {index}) =>
-              controller.movePane(pane, target, index: index),
-          onSelectPane: controller.selectPane,
-          onMinimizePane: controller.minimizePane,
-          onShowOnlyPane: controller.showOnlyPane,
-          onShowAllInDock: controller.showAllInDock,
-          onSetCollapsed: controller.setDockCollapsed,
-          onSetDockSize: controller.setDockSize,
-          labelBuilder: (pane) =>
-              pane == DockPane.commit ? 'Commit ($stagedCount)' : pane.label,
-          paneBuilder: (pane) => switch (pane) {
-            DockPane.project => DirectoryTreePane(
-              controller: controller,
-              tab: tab,
-            ),
-            DockPane.refs => RefsSidebarPane(
-              controller: controller,
-              tab: tab,
-            ),
-            DockPane.diff => DiffPane(
-              controller: controller,
-              tab: tab,
-              isDiffExpanded: false,
-              onToggleDiffExpand: controller.toggleDiffExpanded,
-            ),
-            DockPane.commit => CommitPane(
-              controller: controller,
-              tab: tab,
-            ),
-            DockPane.history => HistoryPane(
-              controller: controller,
-              tab: tab,
-            ),
-            DockPane.blame => BlamePane(
-              controller: controller,
-              tab: tab,
-              onJumpToCommit: (sha) => controller.openLogAtCommit(tab, sha),
-            ),
-          },
-          center: Column(
+    return Column(
             children: [
               OperationBanner(
                 controller: controller,
@@ -1971,15 +1985,11 @@ class _RepositoryWorkspace extends StatelessWidget {
                   // expanded (diff-only) workspace, not in a new tab.
                   onShowDiffFullScreen: (file) {
                     controller.selectFile(tab, file.path);
-                    controller.setInspectorTab(InspectorTab.diff);
                     controller.setDiffExpanded(true);
                   },
                 ),
               ),
             ],
-          ),
-        );
-      },
     );
   }
 }

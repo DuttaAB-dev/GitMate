@@ -722,12 +722,12 @@ List<AppSubmenu> buildAppMenuModel({
           () => controller.setShowIgnoredFiles(!controller.showIgnoredFiles),
         ),
         const AppMenuSeparator(),
-        check(
-          'Git Command Console',
+        AppMenuCommand(
+          label: 'Git Command Console',
+          checked: s.hasTab && controller.consoleExpanded,
           shortcut: s.keys(AppShortcutAction.toggleConsole),
-          description: 'Show or hide the bottom Git command output console.',
-          controller.consoleExpanded,
-          controller.toggleConsole,
+          description: "Show or hide this repository's Git command console.",
+          onPressed: s.hasTab ? controller.toggleConsole : null,
         ),
         AppMenuCommand(
           label: 'Expand / Restore Diff',

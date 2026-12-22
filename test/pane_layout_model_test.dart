@@ -12,7 +12,7 @@ void main() {
         DockPane.history,
         DockPane.blame,
       ]);
-      expect(layout.panesIn(DockSlot.bottom), isEmpty);
+      expect(layout.panesIn(DockSlot.bottom), [DockPane.console]);
       expect(layout.activePaneIn(DockSlot.left), DockPane.project);
       expect(layout.activePaneIn(DockSlot.right), DockPane.diff);
       expect(layout.activePaneIn(DockSlot.bottom), isNull);
@@ -28,7 +28,7 @@ void main() {
         DockPane.blame,
       ]);
       expect(layout.activePaneIn(DockSlot.right), DockPane.commit);
-      expect(layout.panesIn(DockSlot.bottom), [DockPane.diff]);
+      expect(layout.panesIn(DockSlot.bottom), [DockPane.console, DockPane.diff]);
       expect(layout.activePaneIn(DockSlot.bottom), DockPane.diff);
       expect(layout.isCollapsed(DockSlot.bottom), isFalse);
     });
@@ -155,7 +155,11 @@ void main() {
         },
       });
       expect(restored.isCollapsed(DockSlot.left), isTrue);
-      expect(restored.minimized, {DockPane.project, DockPane.refs});
+      expect(restored.minimized, {
+        DockPane.project,
+        DockPane.refs,
+        DockPane.console,
+      });
       expect(restored.activePaneIn(DockSlot.left), isNull);
     });
 
@@ -185,6 +189,34 @@ void main() {
           .openFromRail(DockPane.blame);
       expect(layout.shownPanesIn(DockSlot.right), [DockPane.blame]);
       expect(layout.isMinimized(DockPane.diff), isTrue);
+    });
+  });
+
+  group('console pane', () {
+    test('defaults to the bottom dock, minimized', () {
+      final l = PaneLayout.defaults();
+      expect(l.panesIn(DockSlot.bottom), [DockPane.console]);
+      expect(l.isMinimized(DockPane.console), isTrue);
+    });
+
+    test('is added minimized to layouts saved without it', () {
+      final old = PaneLayout.defaults().toJson()
+        ..['docks'] = {
+          'left': ['project', 'refs'],
+          'right': ['commit', 'history', 'blame'],
+          'bottom': ['diff'],
+        }
+        ..['minimized'] = <String>[];
+      expect(PaneLayout.jsonHasConsole(old), isFalse);
+      final l = PaneLayout.fromJson(old);
+      expect(l.panesIn(DockSlot.bottom), [DockPane.diff, DockPane.console]);
+      expect(l.shownPanesIn(DockSlot.bottom), [DockPane.diff]);
+    });
+
+    test('an open console round-trips', () {
+      final l = PaneLayout.defaults().selectPane(DockPane.console);
+      expect(PaneLayout.jsonHasConsole(l.toJson()), isTrue);
+      expect(PaneLayout.fromJson(l.toJson()), l);
     });
   });
 }

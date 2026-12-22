@@ -32,6 +32,11 @@ enum DockPane {
     label: 'Blame',
     icon: Icons.manage_search,
     tooltip: 'Show Blame pane',
+  ),
+  console(
+    label: 'Console',
+    icon: Icons.terminal,
+    tooltip: 'Show Git command console',
   );
 
   const DockPane({
@@ -104,8 +109,9 @@ class PaneLayout {
         DockPane.history,
         DockPane.blame,
       ],
-      DockSlot.bottom: [],
+      DockSlot.bottom: [DockPane.console],
     },
+    minimized: const {DockPane.console},
     activePanes: const {
       DockSlot.left: DockPane.project,
       DockSlot.right: DockPane.diff,
@@ -157,6 +163,13 @@ class PaneLayout {
 
   List<DockPane> minimizedPanesIn(DockSlot slot) =>
       panesIn(slot).where((p) => minimized.contains(p)).toList();
+
+  /// Whether saved layout [json] already knows about the console pane.
+  static bool jsonHasConsole(Object? json) {
+    final docks = json is Map ? json['docks'] : null;
+    return docks is Map &&
+        docks.values.any((v) => v is List && v.contains(DockPane.console.name));
+  }
 
   bool isMinimized(DockPane pane) => minimized.contains(pane);
 
@@ -341,7 +354,7 @@ class PaneLayout {
   }
 
   Map<String, dynamic> toJson() => {
-    'version': 2,
+    'version': 3,
     'docks': {
       for (final slot in DockSlot.values)
         slot.name: [for (final p in panesIn(slot)) p.name],
@@ -416,6 +429,8 @@ class PaneLayout {
         if (p != null) minimized.add(p);
       }
     }
+    // Layouts saved before the console became a pane: start it minimized.
+    if (!seen.contains(DockPane.console)) minimized.add(DockPane.console);
 
     // Convert legacy `collapsed` map: a collapsed dock minimizes all its panes.
     final rawCollapsed = json['collapsed'];
@@ -471,7 +486,7 @@ class PaneLayout {
           DockPane.history,
           DockPane.blame,
         ],
-        DockSlot.bottom: [],
+        DockSlot.bottom: [DockPane.console],
       },
       activePanes: {
         DockSlot.left: leftActive,
@@ -484,6 +499,7 @@ class PaneLayout {
         DockSlot.bottom: defaultBottomHeight,
       },
       minimized: {
+        DockPane.console,
         if (!leftPaneVisible) ...const [DockPane.project, DockPane.refs],
         if (!inspectorPaneVisible) ...const [
           DockPane.diff,

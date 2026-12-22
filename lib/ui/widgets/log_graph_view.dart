@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -10,6 +12,7 @@ import '../../services/git_service_advanced.dart';
 import '../../state/git_controller.dart';
 import '../../state/git_controller_refs_ext.dart';
 import '../dialogs/rebase_dialog.dart';
+import 'min_width_scroll.dart';
 
 /// Virtualised Log & Commit Graph view with 500-commit paging, full filters
 /// (branch, message, author, path, pickaxe `-S`, date range, first-parent,
@@ -371,7 +374,8 @@ class _LogGraphViewState extends State<LogGraphView> {
         label: 'Create patch…',
         onPressed: () => _handleCommitAction('patch', commit),
       ),
-      if (widget.tab.hostingProvider != null && widget.tab.remoteUrl != null) ...[
+      if (widget.tab.hostingProvider != null &&
+          widget.tab.remoteUrl != null) ...[
         const MenuSeparator(),
         ContextMenuItem(
           icon: Icons.open_in_browser,
@@ -591,80 +595,90 @@ class _LogGraphViewState extends State<LogGraphView> {
       1,
       (m, r) => r.laneCount > m ? r.laneCount : m,
     );
-    final graphWidth = (maxLanes.clamp(1, 16) * 14.0) + 12.0;
+    // At least wide enough for the column's "Graph" heading.
+    final graphWidth = math.max(44.0, maxLanes.clamp(1, 16) * 14.0 + 12.0);
     final minTableWidth = graphWidth + 280 + 140 + 120 + 68 + 16;
 
-    return Column(
-      children: [
-        _buildFilterBar(theme),
-        if (_showMoreFilters) _buildAdvancedFilters(theme),
-        if (_error != null)
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: AppInlineMessage(_error!),
-          ),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth < minTableWidth
-                  ? minTableWidth
-                  : constraints.maxWidth;
-              return Scrollbar(
-                controller: _hScrollCtrl,
-                notificationPredicate: (n) =>
-                    n.depth == 0 && n.metrics.axis == Axis.horizontal,
-                child: SingleChildScrollView(
-                  controller: _hScrollCtrl,
-                  scrollDirection: Axis.horizontal,
-                  child: SizedBox(
-                    width: width,
-                    child: Column(
-                      children: [
-                        _buildHeader(theme, graphWidth),
-                        Expanded(
-                          child: _rows.isEmpty && _loading
-                              ? const Center(child: DelayedSpinner())
-                              : ListView.builder(
-                                  controller: _scrollCtrl,
-                                  itemCount: _rows.length,
-                                  itemExtent: _rowHeight,
-                                  itemBuilder: (context, i) => _buildRow(
-                                    theme,
-                                    palette,
-                                    _rows[i],
-                                    graphWidth,
-                                  ),
-                                ),
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Filters, footer, splitter and a few rows always fit; the details pane
+        // takes at most what is left, and drops out when that is unusable.
+        final room =
+            box.maxHeight - 40 - (_showMoreFilters ? 36 : 0) - 30 - 4 - 80;
+        final detailsHeight = math.min(_detailsHeight, room);
+        return Column(
+          children: [
+            _buildFilterBar(theme),
+            if (_showMoreFilters) _buildAdvancedFilters(theme),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: AppInlineMessage(_error!),
+              ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth < minTableWidth
+                      ? minTableWidth
+                      : constraints.maxWidth;
+                  return Scrollbar(
+                    controller: _hScrollCtrl,
+                    notificationPredicate: (n) =>
+                        n.depth == 0 && n.metrics.axis == Axis.horizontal,
+                    child: SingleChildScrollView(
+                      controller: _hScrollCtrl,
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
+                        width: width,
+                        child: Column(
+                          children: [
+                            _buildHeader(theme, graphWidth),
+                            Expanded(
+                              child: _rows.isEmpty && _loading
+                                  ? const Center(child: DelayedSpinner())
+                                  : ListView.builder(
+                                      controller: _scrollCtrl,
+                                      itemCount: _rows.length,
+                                      itemExtent: _rowHeight,
+                                      itemBuilder: (context, i) => _buildRow(
+                                        theme,
+                                        palette,
+                                        _rows[i],
+                                        graphWidth,
+                                      ),
+                                    ),
+                            ),
+                            if (_loadingMore)
+                              const LinearProgressIndicator(minHeight: 2),
+                          ],
                         ),
-                        if (_loadingMore)
-                          const LinearProgressIndicator(minHeight: 2),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        _buildFooter(theme),
-        MouseRegion(
-          cursor: SystemMouseCursors.resizeUpDown,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onVerticalDragUpdate: (d) => setState(() {
-              _detailsHeight = (_detailsHeight - d.delta.dy).clamp(120, 520);
-            }),
-            child: Container(
-              height: 4,
-              color: theme.dividerColor.withValues(alpha: 0.7),
+                  );
+                },
+              ),
             ),
-          ),
-        ),
-        SizedBox(
-          height: _detailsHeight,
-          child: _buildDetailsPane(theme),
-        ),
-      ],
+            _buildFooter(theme),
+            MouseRegion(
+              cursor: SystemMouseCursors.resizeUpDown,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onVerticalDragUpdate: (d) => setState(() {
+                  // From the height on screen, so the splitter follows the cursor.
+                  _detailsHeight = (math.min(_detailsHeight, room) - d.delta.dy)
+                      .clamp(120, 520);
+                }),
+                child: Container(
+                  height: 4,
+                  color: theme.dividerColor.withValues(alpha: 0.7),
+                ),
+              ),
+            ),
+            if (detailsHeight >= 80)
+              SizedBox(height: detailsHeight, child: _buildDetailsPane(theme)),
+          ],
+        );
+      },
     );
   }
 
@@ -678,8 +692,7 @@ class _LogGraphViewState extends State<LogGraphView> {
     final branches = widget.tab.refs
         .where((r) => r.kind == GitRefKind.localBranch)
         .length;
-    final tags =
-        widget.tab.refs.where((r) => r.kind == GitRefKind.tag).length;
+    final tags = widget.tab.refs.where((r) => r.kind == GitRefKind.tag).length;
     return Container(
       height: 30,
       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -723,116 +736,127 @@ class _LogGraphViewState extends State<LogGraphView> {
       ),
       child: Row(
         children: [
-          SizedBox(
-            height: 30,
-            child: AppDropdown<String>(
-              value: _branchScope,
-              dense: true,
-              items: [
-                const AppDropdownItem('all', 'All branches'),
-                const AppDropdownItem('current', 'Current branch'),
-                for (final b in localBranches) AppDropdownItem(b, b),
-              ],
-              onChanged: (v) {
-                setState(() => _branchScope = v);
-                _load(reset: true);
-              },
-            ),
-          ),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 260,
-            height: 30,
-            child: TextField(
-              controller: _searchCtrl,
-              style: const TextStyle(fontSize: 12.5),
-              decoration: InputDecoration(
-                hintText: 'Search message, author, SHA…',
-                prefixIcon: const Icon(Icons.search, size: 15),
-                prefixIconConstraints: const BoxConstraints(
-                  minWidth: 30,
-                  minHeight: 30,
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 6,
-                ),
-                isDense: true,
-                border: _inputBorder(theme),
-                enabledBorder: _inputBorder(theme),
-                focusedBorder: _inputBorder(
-                  theme,
-                  color: theme.colorScheme.primary,
-                ),
+          // The filters scroll when the docks leave little room; refresh and
+          // close stay reachable.
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  SizedBox(
+                    height: 30,
+                    child: AppDropdown<String>(
+                      value: _branchScope,
+                      dense: true,
+                      items: [
+                        const AppDropdownItem('all', 'All branches'),
+                        const AppDropdownItem('current', 'Current branch'),
+                        for (final b in localBranches) AppDropdownItem(b, b),
+                      ],
+                      onChanged: (v) {
+                        setState(() => _branchScope = v);
+                        _load(reset: true);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 260,
+                    height: 30,
+                    child: TextField(
+                      controller: _searchCtrl,
+                      style: const TextStyle(fontSize: 12.5),
+                      decoration: InputDecoration(
+                        hintText: 'Search message, author, SHA…',
+                        prefixIcon: const Icon(Icons.search, size: 15),
+                        prefixIconConstraints: const BoxConstraints(
+                          minWidth: 30,
+                          minHeight: 30,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        isDense: true,
+                        border: _inputBorder(theme),
+                        enabledBorder: _inputBorder(theme),
+                        focusedBorder: _inputBorder(
+                          theme,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                      onSubmitted: (_) => _load(reset: true),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  SizedBox(
+                    width: 150,
+                    height: 30,
+                    child: TextField(
+                      controller: _pathCtrl,
+                      style: const TextStyle(fontSize: 12.5),
+                      decoration: InputDecoration(
+                        hintText: 'Path filter…',
+                        prefixIcon: const Icon(Icons.filter_list, size: 15),
+                        prefixIconConstraints: const BoxConstraints(
+                          minWidth: 30,
+                          minHeight: 30,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        isDense: true,
+                        border: _inputBorder(theme),
+                        enabledBorder: _inputBorder(theme),
+                        focusedBorder: _inputBorder(
+                          theme,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                      onSubmitted: (_) => _load(reset: true),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  _ToggleChip(
+                    label: 'First parent',
+                    icon: Icons.linear_scale,
+                    tooltip:
+                        'Follow only the first parent commit (--first-parent)',
+                    selected: _firstParent,
+                    onChanged: (v) {
+                      setState(() => _firstParent = v);
+                      _load(reset: true);
+                    },
+                  ),
+                  const SizedBox(width: 4),
+                  _ToggleChip(
+                    label: 'No merges',
+                    icon: Icons.merge_type,
+                    tooltip: 'Hide merge commits (--no-merges)',
+                    selected: _noMerges,
+                    onChanged: (v) {
+                      setState(() => _noMerges = v);
+                      _load(reset: true);
+                    },
+                  ),
+                  const SizedBox(width: 4),
+                  SizedBox(
+                    height: 30,
+                    child: TextButton.icon(
+                      icon: Icon(
+                        _showMoreFilters ? Icons.expand_less : Icons.tune,
+                        size: 14,
+                      ),
+                      label: const Text('More', style: TextStyle(fontSize: 12)),
+                      onPressed: () =>
+                          setState(() => _showMoreFilters = !_showMoreFilters),
+                    ),
+                  ),
+                ],
               ),
-              onSubmitted: (_) => _load(reset: true),
             ),
           ),
-          const SizedBox(width: 6),
-          SizedBox(
-            width: 150,
-            height: 30,
-            child: TextField(
-              controller: _pathCtrl,
-              style: const TextStyle(fontSize: 12.5),
-              decoration: InputDecoration(
-                hintText: 'Path filter…',
-                prefixIcon: const Icon(Icons.filter_list, size: 15),
-                prefixIconConstraints: const BoxConstraints(
-                  minWidth: 30,
-                  minHeight: 30,
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 6,
-                ),
-                isDense: true,
-                border: _inputBorder(theme),
-                enabledBorder: _inputBorder(theme),
-                focusedBorder: _inputBorder(
-                  theme,
-                  color: theme.colorScheme.primary,
-                ),
-              ),
-              onSubmitted: (_) => _load(reset: true),
-            ),
-          ),
-          const SizedBox(width: 6),
-          _ToggleChip(
-            label: 'First parent',
-            icon: Icons.linear_scale,
-            tooltip: 'Follow only the first parent commit (--first-parent)',
-            selected: _firstParent,
-            onChanged: (v) {
-              setState(() => _firstParent = v);
-              _load(reset: true);
-            },
-          ),
-          const SizedBox(width: 4),
-          _ToggleChip(
-            label: 'No merges',
-            icon: Icons.merge_type,
-            tooltip: 'Hide merge commits (--no-merges)',
-            selected: _noMerges,
-            onChanged: (v) {
-              setState(() => _noMerges = v);
-              _load(reset: true);
-            },
-          ),
-          const SizedBox(width: 4),
-          SizedBox(
-            height: 30,
-            child: TextButton.icon(
-              icon: Icon(
-                _showMoreFilters ? Icons.expand_less : Icons.tune,
-                size: 14,
-              ),
-              label: const Text('More', style: TextStyle(fontSize: 12)),
-              onPressed: () =>
-                  setState(() => _showMoreFilters = !_showMoreFilters),
-            ),
-          ),
-          const Spacer(),
           IconButton(
             tooltip: 'Refresh log',
             icon: const Icon(Icons.refresh, size: 16),
@@ -854,69 +878,74 @@ class _LogGraphViewState extends State<LogGraphView> {
       height: 36,
       padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.25),
+        color: theme.colorScheme.surfaceContainerHighest.withValues(
+          alpha: 0.25,
+        ),
         border: Border(bottom: BorderSide(color: theme.dividerColor)),
       ),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 150,
-            height: 24,
-            child: TextField(
-              controller: _authorCtrl,
-              style: const TextStyle(fontSize: 11.5),
-              decoration: const InputDecoration(
-                hintText: 'Author…',
-                contentPadding: EdgeInsets.symmetric(horizontal: 6),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            SizedBox(
+              width: 150,
+              height: 24,
+              child: TextField(
+                controller: _authorCtrl,
+                style: const TextStyle(fontSize: 11.5),
+                decoration: const InputDecoration(
+                  hintText: 'Author…',
+                  contentPadding: EdgeInsets.symmetric(horizontal: 6),
+                ),
+                onSubmitted: (_) => _load(reset: true),
               ),
-              onSubmitted: (_) => _load(reset: true),
             ),
-          ),
-          const SizedBox(width: 6),
-          SizedBox(
-            width: 150,
-            height: 24,
-            child: TextField(
-              controller: _pickaxeCtrl,
-              style: const TextStyle(fontSize: 11.5),
-              decoration: const InputDecoration(
-                hintText: 'Pickaxe (-S text)…',
-                contentPadding: EdgeInsets.symmetric(horizontal: 6),
+            const SizedBox(width: 6),
+            SizedBox(
+              width: 150,
+              height: 24,
+              child: TextField(
+                controller: _pickaxeCtrl,
+                style: const TextStyle(fontSize: 11.5),
+                decoration: const InputDecoration(
+                  hintText: 'Pickaxe (-S text)…',
+                  contentPadding: EdgeInsets.symmetric(horizontal: 6),
+                ),
+                onSubmitted: (_) => _load(reset: true),
               ),
-              onSubmitted: (_) => _load(reset: true),
             ),
-          ),
-          const SizedBox(width: 8),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.date_range, size: 13),
-            label: Text(
-              _since == null ? 'Since…' : 'From $_since',
-              style: const TextStyle(fontSize: 11),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.date_range, size: 13),
+              label: Text(
+                _since == null ? 'Since…' : 'From $_since',
+                style: const TextStyle(fontSize: 11),
+              ),
+              onPressed: () => _pickDate(isSince: true),
             ),
-            onPressed: () => _pickDate(isSince: true),
-          ),
-          const SizedBox(width: 6),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.date_range, size: 13),
-            label: Text(
-              _until == null ? 'Until…' : 'To $_until',
-              style: const TextStyle(fontSize: 11),
+            const SizedBox(width: 6),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.date_range, size: 13),
+              label: Text(
+                _until == null ? 'Until…' : 'To $_until',
+                style: const TextStyle(fontSize: 11),
+              ),
+              onPressed: () => _pickDate(isSince: false),
             ),
-            onPressed: () => _pickDate(isSince: false),
-          ),
-          if (_since != null || _until != null)
-            IconButton(
-              tooltip: 'Clear dates',
-              icon: const Icon(Icons.close, size: 14),
-              onPressed: () {
-                setState(() {
-                  _since = null;
-                  _until = null;
-                });
-                _load(reset: true);
-              },
-            ),
-        ],
+            if (_since != null || _until != null)
+              IconButton(
+                tooltip: 'Clear dates',
+                icon: const Icon(Icons.close, size: 14),
+                onPressed: () {
+                  setState(() {
+                    _since = null;
+                    _until = null;
+                  });
+                  _load(reset: true);
+                },
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -935,6 +964,7 @@ class _LogGraphViewState extends State<LogGraphView> {
             width: graphWidth,
             child: const Text(
               'Graph',
+              softWrap: false,
               style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
             ),
           ),
@@ -977,7 +1007,9 @@ class _LogGraphViewState extends State<LogGraphView> {
     if (diff.inSeconds < 60) return 'just now';
     if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
     if (diff.inHours < 24) return '${diff.inHours}h ago';
-    if (diff.inDays < 7) return '${diff.inDays} day${diff.inDays == 1 ? '' : 's'} ago';
+    if (diff.inDays < 7) {
+      return '${diff.inDays} day${diff.inDays == 1 ? '' : 's'} ago';
+    }
     if (diff.inDays < 30) {
       final w = diff.inDays ~/ 7;
       return '$w week${w == 1 ? '' : 's'} ago';
@@ -1004,8 +1036,13 @@ class _LogGraphViewState extends State<LogGraphView> {
     final visibleRefs = showRemotes
         ? c.refs
         : c.refs
-            .where((l) => l.startsWith('tag: ') || l.startsWith('HEAD') || !l.contains('/'))
-            .toList();
+              .where(
+                (l) =>
+                    l.startsWith('tag: ') ||
+                    l.startsWith('HEAD') ||
+                    !l.contains('/'),
+              )
+              .toList();
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -1034,8 +1071,9 @@ class _LogGraphViewState extends State<LogGraphView> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12.5,
-                        fontWeight:
-                            selected ? FontWeight.w600 : FontWeight.normal,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.normal,
                       ),
                     ),
                   ),
@@ -1081,9 +1119,7 @@ class _LogGraphViewState extends State<LogGraphView> {
     final isTag = label.startsWith('tag: ');
     final isHead = label.startsWith('HEAD -> ') || label == 'HEAD';
     final isRemote = label.contains('/') && !isTag;
-    final clean = label
-        .replaceFirst('tag: ', '')
-        .replaceFirst('HEAD -> ', '');
+    final clean = label.replaceFirst('tag: ', '').replaceFirst('HEAD -> ', '');
 
     final Color color;
     final IconData icon;
@@ -1150,142 +1186,160 @@ class _LogGraphViewState extends State<LogGraphView> {
         ? c.subject
         : '${c.subject}\n\n${c.body.trim()}';
 
-    return Row(
-      children: [
-        SizedBox(
-          width: 380,
-          child: ListView(
-            padding: const EdgeInsets.all(14),
+    return LayoutBuilder(
+      builder: (context, box) {
+        final infoWidth = (box.maxWidth * 0.42).clamp(220.0, 380.0);
+        return MinWidthScroll(
+          minWidth: infoWidth + 1 + 300,
+          child: Row(
             children: [
-              Row(
-                children: [
-                  SelectableText(
-                    c.shortSha,
-                    style: AppTheme.monoStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Copy full SHA',
-                    icon: const Icon(Icons.copy, size: 14),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 24,
-                      height: 24,
-                    ),
-                    onPressed: () =>
-                        Clipboard.setData(ClipboardData(text: c.sha)),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Wrap(
-                      spacing: 4,
-                      runSpacing: 4,
-                      children: [
-                        for (final refLabel in c.refs.take(4))
-                          _buildRefChip(theme, refLabel),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              SelectableText(
-                '${c.authorName} <${c.authorEmail}>'
-                '${c.authorTime != null ? '  ·  ${_dateFmt.format(c.authorTime!)}' : ''}',
-                style: TextStyle(fontSize: 12, color: muted),
-              ),
-              if (c.parents.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+              SizedBox(
+                width: infoWidth,
+                child: ListView(
+                  padding: const EdgeInsets.all(14),
                   children: [
-                    Text('Parents:', style: TextStyle(fontSize: 11.5, color: muted)),
-                    for (final pSha in c.parents)
-                      InkWell(
-                        onTap: () => _jumpToSha(pSha),
-                        child: Text(
-                          pSha.length >= 7 ? pSha.substring(0, 7) : pSha,
+                    Row(
+                      children: [
+                        SelectableText(
+                          c.shortSha,
                           style: AppTheme.monoStyle(
-                            fontSize: 11.5,
-                            color: theme.colorScheme.primary,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                      ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: 12),
-              Text('MESSAGE', style: labelStyle),
-              const SizedBox(height: 6),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: theme.scaffoldBackgroundColor.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: theme.dividerColor),
-                ),
-                child: SelectableText(
-                  fullMessage.trim().isEmpty
-                      ? '(no commit message)'
-                      : fullMessage.trim(),
-                  style: const TextStyle(fontSize: 12.5, height: 1.4),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text('CHANGED PATHS (${_changedFiles.length})', style: labelStyle),
-              const SizedBox(height: 6),
-              if (_detailsLoading)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Center(child: DelayedSpinner()),
-                )
-              else
-                for (final f in _changedFiles)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(6),
-                    onTap: () => _selectChangedFile(f),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _selectedFilePath == f.path
-                            ? theme.colorScheme.primary.withValues(alpha: 0.14)
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Row(
-                        children: [
-                          _ActionBadge(f.status),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              f.path,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTheme.monoStyle(fontSize: 11.5),
-                            ),
+                        IconButton(
+                          tooltip: 'Copy full SHA',
+                          icon: const Icon(Icons.copy, size: 14),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 24,
+                            height: 24,
                           ),
+                          onPressed: () =>
+                              Clipboard.setData(ClipboardData(text: c.sha)),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
+                            children: [
+                              for (final refLabel in c.refs.take(4))
+                                _buildRefChip(theme, refLabel),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    SelectableText(
+                      '${c.authorName} <${c.authorEmail}>'
+                      '${c.authorTime != null ? '  ·  ${_dateFmt.format(c.authorTime!)}' : ''}',
+                      style: TextStyle(fontSize: 12, color: muted),
+                    ),
+                    if (c.parents.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            'Parents:',
+                            style: TextStyle(fontSize: 11.5, color: muted),
+                          ),
+                          for (final pSha in c.parents)
+                            InkWell(
+                              onTap: () => _jumpToSha(pSha),
+                              child: Text(
+                                pSha.length >= 7 ? pSha.substring(0, 7) : pSha,
+                                style: AppTheme.monoStyle(
+                                  fontSize: 11.5,
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            ),
                         ],
                       ),
+                    ],
+                    const SizedBox(height: 12),
+                    Text('MESSAGE', style: labelStyle),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: theme.scaffoldBackgroundColor.withValues(
+                          alpha: 0.6,
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: theme.dividerColor),
+                      ),
+                      child: SelectableText(
+                        fullMessage.trim().isEmpty
+                            ? '(no commit message)'
+                            : fullMessage.trim(),
+                        style: const TextStyle(fontSize: 12.5, height: 1.4),
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'CHANGED PATHS (${_changedFiles.length})',
+                      style: labelStyle,
+                    ),
+                    const SizedBox(height: 6),
+                    if (_detailsLoading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Center(child: DelayedSpinner()),
+                      )
+                    else
+                      for (final f in _changedFiles)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () => _selectChangedFile(f),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _selectedFilePath == f.path
+                                  ? theme.colorScheme.primary.withValues(
+                                      alpha: 0.14,
+                                    )
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Row(
+                              children: [
+                                _ActionBadge(f.status),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    f.path,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTheme.monoStyle(fontSize: 11.5),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                  ],
+                ),
+              ),
+              const VerticalDivider(width: 1),
+              Expanded(
+                child: SvnDiffViewer(
+                  diffFiles: _fileDiff,
+                  viewMode: widget.controller.diffViewMode,
+                  onToggleViewMode: widget.controller.setDiffViewMode,
+                  emptyMessage: 'Select a changed file to view its diff.',
+                ),
+              ),
             ],
           ),
-        ),
-        const VerticalDivider(width: 1),
-        Expanded(
-          child: SvnDiffViewer(
-            diffFiles: _fileDiff,
-            viewMode: widget.controller.diffViewMode,
-            onToggleViewMode: widget.controller.setDiffViewMode,
-            emptyMessage: 'Select a changed file to view its diff.',
-          ),
-        ),
-      ],
+        );
+      },
     );
   }
 }
