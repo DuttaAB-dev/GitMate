@@ -1081,7 +1081,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
             onChanged: (v) => _apply(() async => c.setPushAutoSetupRemote(v)),
           ),
           AppSwitchRow(
-            title: 'Confirm before push',
+            title: 'Confirm before push and pull',
             value: c.confirmBeforePush,
             onChanged: (v) => _apply(() async => c.setConfirmBeforePush(v)),
           ),

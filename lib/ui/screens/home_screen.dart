@@ -33,6 +33,7 @@ import '../dialogs/resolve_conflict_dialog.dart';
 import '../dialogs/review_patch_viewer_dialog.dart';
 import '../dialogs/stage_lines_dialog.dart';
 import '../dialogs/stash_dialog.dart';
+import '../dialogs/sync_preview_dialog.dart';
 import '../dialogs/tags_dialog.dart';
 import '../dialogs/tools_dialogs.dart';
 import '../dialogs/worktrees_dialog.dart';
@@ -622,6 +623,55 @@ class _HomeScreenState extends State<HomeScreen> {
     String? remote,
     String? branch,
   }) async {
+    var effectiveAutostash = autostash;
+    if (controller.confirmBeforePush) {
+      final fetchRes = await runWithProgressDialog(
+        context,
+        title: 'Fetching…',
+        subtitle: tab.name,
+        icon: Icons.sync_outlined,
+        task: (onProgress, cancel) => controller.fetchTab(
+          tab,
+          remote: remote,
+          onProgress: onProgress,
+          cancelToken: cancel,
+        ),
+      );
+      if (!mounted) return;
+      if (fetchRes.cancelled) {
+        DesktopUtils.showToast(context, 'Pull cancelled.');
+        return;
+      }
+      if (fetchRes.error != null) {
+        await _handleRemoteError(
+          tab,
+          fetchRes.error!,
+          retry: () => _runPull(
+            tab,
+            mode: mode,
+            autostash: autostash,
+            remote: remote,
+            branch: branch,
+          ),
+        );
+        return;
+      }
+      final preview = await controller.gitService.buildPullPreview(
+        tab.repoRoot,
+        remote: remote,
+        branch: branch,
+        pullMode: mode ?? controller.pullMode,
+      );
+      if (!mounted) return;
+      final choice = await showPullPreviewDialog(context, preview: preview);
+      if (choice.dontAskAgain) {
+        controller.setConfirmBeforePush(false);
+      }
+      if (!mounted || choice.action == PullPreviewAction.cancel) return;
+      if (choice.action == PullPreviewAction.stashAndPull) {
+        effectiveAutostash = true;
+      }
+    }
     final res = await runWithProgressDialog(
       context,
       title: 'Pulling…',
@@ -630,7 +680,7 @@ class _HomeScreenState extends State<HomeScreen> {
       task: (onProgress, cancel) => controller.pullTab(
         tab,
         mode: mode,
-        autostash: autostash,
+        autostash: effectiveAutostash,
         remote: remote,
         branch: branch,
         onProgress: onProgress,
@@ -662,18 +712,21 @@ class _HomeScreenState extends State<HomeScreen> {
     String? remote,
     bool tags = false,
   }) async {
-    final ok = await showAppConfirmDialog(
-      context,
-      title: 'Force Push with Lease?',
-      message:
-          'Force pushing "${tab.branchStatus.displayBranch}" rewrites remote '
-          'history using --force-with-lease --force-if-includes.\n\n'
-          'Remote commits you have not fetched will be protected.',
-      confirmLabel: 'Force Push with Lease',
-      destructive: true,
+    final preview = await controller.gitService.buildPushPreview(
+      tab.repoRoot,
+      remote: remote,
+      forceWithLease: true,
     );
-    if (!ok || !mounted) return;
-    await _runPush(tab, remote: remote, forceWithLease: true, tags: tags);
+    if (!mounted) return;
+    final choice = await showPushPreviewDialog(context, preview: preview);
+    if (!mounted || choice.action != PushPreviewAction.push) return;
+    await _runPush(
+      tab,
+      remote: remote,
+      forceWithLease: true,
+      tags: tags,
+      skipPreview: true,
+    );
   }
 
   Future<void> _runPush(
@@ -682,15 +735,24 @@ class _HomeScreenState extends State<HomeScreen> {
     bool? setUpstream,
     bool forceWithLease = false,
     bool tags = false,
+    bool skipPreview = false,
   }) async {
-    if (controller.confirmBeforePush && !forceWithLease) {
-      final ok = await showAppConfirmDialog(
-        context,
-        title: 'Push commits?',
-        message: 'Push "${tab.branchStatus.displayBranch}" to remote?',
-        confirmLabel: 'Push',
+    if (controller.confirmBeforePush && !forceWithLease && !skipPreview) {
+      final preview = await controller.gitService.buildPushPreview(
+        tab.repoRoot,
+        remote: remote,
+        forceWithLease: forceWithLease,
       );
-      if (!ok || !mounted) return;
+      if (!mounted) return;
+      final choice = await showPushPreviewDialog(context, preview: preview);
+      if (choice.dontAskAgain) {
+        controller.setConfirmBeforePush(false);
+      }
+      if (!mounted || choice.action == PushPreviewAction.cancel) return;
+      if (choice.action == PushPreviewAction.pullFirst) {
+        await _runPull(tab, remote: remote);
+        return;
+      }
     }
     final res = await runWithProgressDialog(
       context,

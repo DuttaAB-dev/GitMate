@@ -896,4 +896,377 @@ extension GitServiceAdvanced on GitService {
       );
     }
   }
+
+  /// Builds a [PushPreview] for [repoPath] (reads current local refs/tracking).
+  Future<PushPreview> buildPushPreview(
+    String repoPath, {
+    String? remote,
+    String? branch,
+    bool forceWithLease = false,
+  }) async {
+    final currentBranch =
+        branch ?? await _currentBranchName(repoPath) ?? 'HEAD';
+    final upstream = await _upstreamRef(repoPath, currentBranch);
+    final willSetUpstream = upstream == null;
+    final resolvedRemote =
+        remote ??
+        (upstream != null ? upstream.split('/').first : 'origin');
+    final resolvedRemoteBranch = upstream != null
+        ? upstream.substring(upstream.indexOf('/') + 1)
+        : currentBranch;
+
+    final compareRef = upstream ?? await _defaultRemoteRef(repoPath, resolvedRemote);
+    final outgoingCommits = compareRef != null
+        ? await _readSyncCommits(repoPath, '$compareRef..HEAD')
+        : await _readSyncCommits(repoPath, 'HEAD', maxCount: 50);
+    final outgoingFiles = compareRef != null
+        ? await _readSyncFiles(repoPath, '$compareRef...HEAD')
+        : const <SyncFileChange>[];
+
+    final remoteAheadCommits = upstream != null
+        ? await _readSyncCommits(repoPath, 'HEAD..$upstream')
+        : const <SyncCommit>[];
+
+    return PushPreview(
+      localBranch: currentBranch,
+      remote: resolvedRemote,
+      remoteBranch: resolvedRemoteBranch,
+      willSetUpstream: willSetUpstream,
+      forceWithLease: forceWithLease,
+      outgoingCommits: outgoingCommits,
+      outgoingFiles: outgoingFiles,
+      remoteAheadCommits: remoteAheadCommits,
+    );
+  }
+
+  /// Builds a [PullPreview] for [repoPath] (caller should fetch first).
+  Future<PullPreview> buildPullPreview(
+    String repoPath, {
+    String? remote,
+    String? branch,
+    PullMode pullMode = PullMode.merge,
+  }) async {
+    final currentBranch =
+        branch ?? await _currentBranchName(repoPath) ?? 'HEAD';
+    final upstream = await _upstreamRef(repoPath, currentBranch);
+    final resolvedRemote =
+        remote ??
+        (upstream != null ? upstream.split('/').first : 'origin');
+    final resolvedRemoteBranch = upstream != null
+        ? upstream.substring(upstream.indexOf('/') + 1)
+        : currentBranch;
+    final targetRef = upstream ?? '$resolvedRemote/$resolvedRemoteBranch';
+
+    final targetExists = await _refExists(repoPath, targetRef);
+    if (!targetExists) {
+      return PullPreview(
+        localBranch: currentBranch,
+        remote: resolvedRemote,
+        remoteBranch: resolvedRemoteBranch,
+        pullMode: pullMode,
+        incomingCommits: const [],
+        incomingFiles: const [],
+        diverged: false,
+        predictedConflicts: const [],
+        overlappingLocalChanges: const [],
+      );
+    }
+
+    final incomingCommits = await _readSyncCommits(
+      repoPath,
+      'HEAD..$targetRef',
+    );
+    final incomingFiles = await _readSyncFiles(
+      repoPath,
+      'HEAD...$targetRef',
+    );
+    final aheadCommits = await _readSyncCommits(repoPath, '$targetRef..HEAD');
+    final diverged = aheadCommits.isNotEmpty && incomingCommits.isNotEmpty;
+
+    final predictedConflicts = incomingCommits.isEmpty
+        ? const <String>[]
+        : await _predictConflicts(repoPath, 'HEAD', targetRef);
+
+    final dirtyFiles = await _readDirtyPaths(repoPath);
+    final incomingPaths = incomingFiles.map((f) => f.path).toSet();
+    final overlapping = dirtyFiles.where(incomingPaths.contains).toList()
+      ..sort();
+
+    return PullPreview(
+      localBranch: currentBranch,
+      remote: resolvedRemote,
+      remoteBranch: resolvedRemoteBranch,
+      pullMode: pullMode,
+      incomingCommits: incomingCommits,
+      incomingFiles: incomingFiles,
+      diverged: diverged,
+      predictedConflicts: predictedConflicts,
+      overlappingLocalChanges: overlapping,
+    );
+  }
+
+  Future<String?> _currentBranchName(String repoPath) async {
+    final res = await runner.run(
+      const ['rev-parse', '--abbrev-ref', 'HEAD'],
+      workingDirectory: repoPath,
+      readOnly: true,
+      allowedExitCodes: const {0, 128},
+    );
+    if (res.exitCode != 0) return null;
+    final name = res.stdout.trim();
+    if (name.isEmpty || name == 'HEAD') return null;
+    return name;
+  }
+
+  Future<String?> _upstreamRef(String repoPath, String branch) async {
+    final res = await runner.run(
+      ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '$branch@{u}'],
+      workingDirectory: repoPath,
+      readOnly: true,
+      allowedExitCodes: const {0, 128},
+    );
+    if (res.exitCode != 0) return null;
+    final ref = res.stdout.trim();
+    return ref.isEmpty ? null : ref;
+  }
+
+  Future<String?> _defaultRemoteRef(String repoPath, String remote) async {
+    final res = await runner.run(
+      ['symbolic-ref', '--short', 'refs/remotes/$remote/HEAD'],
+      workingDirectory: repoPath,
+      readOnly: true,
+      allowedExitCodes: const {0, 128},
+    );
+    if (res.exitCode == 0) {
+      final ref = res.stdout.trim();
+      if (ref.isNotEmpty) return ref;
+    }
+    return null;
+  }
+
+  Future<bool> _refExists(String repoPath, String ref) async {
+    final res = await runner.run(
+      ['rev-parse', '--verify', '--quiet', ref],
+      workingDirectory: repoPath,
+      readOnly: true,
+      allowedExitCodes: const {0, 1, 128},
+    );
+    return res.exitCode == 0;
+  }
+
+  Future<List<SyncCommit>> _readSyncCommits(
+    String repoPath,
+    String revRange, {
+    int maxCount = 200,
+  }) async {
+    final res = await runner.run(
+      [
+        'log',
+        '-n',
+        '$maxCount',
+        '--format=%H%x00%h%x00%an%x00%s',
+        revRange,
+      ],
+      workingDirectory: repoPath,
+      readOnly: true,
+      allowedExitCodes: const {0, 128},
+    );
+    if (res.exitCode != 0) return const [];
+    final out = <SyncCommit>[];
+    for (final line in res.stdout.split('\n')) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) continue;
+      final parts = trimmed.split('\x00');
+      if (parts.length < 4) continue;
+      out.add(
+        SyncCommit(
+          hash: parts[0],
+          shortHash: parts[1],
+          author: parts[2],
+          subject: parts.sublist(3).join('\x00'),
+        ),
+      );
+    }
+    return out;
+  }
+
+  Future<List<SyncFileChange>> _readSyncFiles(
+    String repoPath,
+    String range,
+  ) async {
+    final res = await runner.run(
+      ['diff', '--name-status', range],
+      workingDirectory: repoPath,
+      readOnly: true,
+      isDiff: true,
+      allowedExitCodes: const {0, 128},
+    );
+    if (res.exitCode != 0) return const [];
+    final out = <SyncFileChange>[];
+    for (final line in res.stdout.split('\n')) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) continue;
+      final parts = trimmed.split('\t');
+      if (parts.length < 2) continue;
+      final status = parts[0].substring(0, 1);
+      final path = parts.length >= 3 ? parts[2] : parts[1];
+      out.add(SyncFileChange(status: status, path: path));
+    }
+    return out;
+  }
+
+  Future<List<String>> _readDirtyPaths(String repoPath) async {
+    final res = await runner.run(
+      const ['status', '--porcelain'],
+      workingDirectory: repoPath,
+      readOnly: true,
+      allowedExitCodes: const {0, 128},
+    );
+    if (res.exitCode != 0) return const [];
+    final paths = <String>[];
+    for (final line in res.stdout.split('\n')) {
+      if (line.length < 4) continue;
+      if (line.startsWith('??')) continue;
+      final raw = line.substring(3).trim();
+      final path = raw.contains(' -> ') ? raw.split(' -> ').last : raw;
+      if (path.isNotEmpty) paths.add(path);
+    }
+    return paths;
+  }
+
+  Future<List<String>> _predictConflicts(
+    String repoPath,
+    String ours,
+    String theirs,
+  ) async {
+    // Git >= 2.38 supports `git merge-tree --write-tree --name-only`.
+    final res = await runner.run(
+      ['merge-tree', '--write-tree', '--name-only', ours, theirs],
+      workingDirectory: repoPath,
+      readOnly: true,
+      allowedExitCodes: const {0, 1, 128, 129},
+    );
+    if (res.exitCode == 0) return const [];
+    if (res.exitCode == 1) {
+      final lines = res.stdout
+          .split('\n')
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty)
+          .toList();
+      if (lines.isEmpty) return const [];
+      // First line is the tree OID; subsequent non-empty lines before any
+      // blank line / informational message are conflicting paths.
+      final conflicts = <String>[];
+      for (final line in lines.skip(1)) {
+        if (line.startsWith('Auto-merging ') ||
+            line.startsWith('CONFLICT ') ||
+            line.startsWith('Merge conflict ')) {
+          break;
+        }
+        conflicts.add(line);
+      }
+      return conflicts..sort();
+    }
+
+    // Fallback for older git: intersection of files changed on both sides
+    // since merge-base.
+    final baseRes = await runner.run(
+      ['merge-base', ours, theirs],
+      workingDirectory: repoPath,
+      readOnly: true,
+      allowedExitCodes: const {0, 1, 128},
+    );
+    if (baseRes.exitCode != 0) return const [];
+    final base = baseRes.stdout.trim();
+    if (base.isEmpty) return const [];
+    final oursFiles = (await _readSyncFiles(repoPath, '$base..$ours'))
+        .map((f) => f.path)
+        .toSet();
+    final theirsFiles = (await _readSyncFiles(repoPath, '$base..$theirs'))
+        .map((f) => f.path)
+        .toSet();
+    return oursFiles.intersection(theirsFiles).toList()..sort();
+  }
+}
+
+/// Summary of a commit shown in the push/pull preview dialog.
+class SyncCommit {
+  const SyncCommit({
+    required this.hash,
+    required this.shortHash,
+    required this.author,
+    required this.subject,
+  });
+
+  final String hash;
+  final String shortHash;
+  final String author;
+  final String subject;
+}
+
+/// Summary of a file change shown in the push/pull preview dialog.
+class SyncFileChange {
+  const SyncFileChange({
+    required this.status,
+    required this.path,
+  });
+
+  final String status;
+  final String path;
+}
+
+/// Preview payload for a push confirmation dialog.
+class PushPreview {
+  const PushPreview({
+    required this.localBranch,
+    required this.remote,
+    required this.remoteBranch,
+    required this.willSetUpstream,
+    required this.forceWithLease,
+    required this.outgoingCommits,
+    required this.outgoingFiles,
+    required this.remoteAheadCommits,
+  });
+
+  final String localBranch;
+  final String remote;
+  final String remoteBranch;
+  final bool willSetUpstream;
+  final bool forceWithLease;
+  final List<SyncCommit> outgoingCommits;
+  final List<SyncFileChange> outgoingFiles;
+  final List<SyncCommit> remoteAheadCommits;
+
+  bool get hasRemoteAhead => remoteAheadCommits.isNotEmpty;
+  bool get isNothingToPush => outgoingCommits.isEmpty && !hasRemoteAhead;
+}
+
+/// Preview payload for a pull confirmation dialog.
+class PullPreview {
+  const PullPreview({
+    required this.localBranch,
+    required this.remote,
+    required this.remoteBranch,
+    required this.pullMode,
+    required this.incomingCommits,
+    required this.incomingFiles,
+    required this.diverged,
+    required this.predictedConflicts,
+    required this.overlappingLocalChanges,
+  });
+
+  final String localBranch;
+  final String remote;
+  final String remoteBranch;
+  final PullMode pullMode;
+  final List<SyncCommit> incomingCommits;
+  final List<SyncFileChange> incomingFiles;
+  final bool diverged;
+  final List<String> predictedConflicts;
+  final List<String> overlappingLocalChanges;
+
+  bool get isUpToDate => incomingCommits.isEmpty;
+  bool get ffOnlyWillFail => diverged && pullMode == PullMode.ffOnly;
+  bool get hasPredictedConflicts => predictedConflicts.isNotEmpty;
+  bool get hasOverlappingLocalChanges => overlappingLocalChanges.isNotEmpty;
 }
