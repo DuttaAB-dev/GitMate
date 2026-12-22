@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -53,7 +54,7 @@ class _InspectorPaneState extends State<InspectorPane> {
   )..addListener(_storeDraft);
   final TextEditingController _authorCtrl = TextEditingController();
   bool _amend = false;
-  bool _signoff = false;
+  late bool _signoff = widget.controller.signOffDefault;
   bool _gpgSign = false;
   bool _noVerify = false;
   bool _commitBusy = false;
@@ -61,6 +62,7 @@ class _InspectorPaneState extends State<InspectorPane> {
 
   // History tab state
   String? _historyPath;
+  String? _historyError;
   final TextEditingController _historySearchCtrl = TextEditingController();
   List<GitCommit> _history = const [];
   GitCommit? _selectedCommit;
@@ -68,7 +70,7 @@ class _InspectorPaneState extends State<InspectorPane> {
   bool _historyLoading = false;
 
   // Blame tab state
-  String? _blamePath;
+  String? _blameKey;
   List<GitBlameLine> _blame = const [];
   bool _blameLoading = false;
 
@@ -83,7 +85,8 @@ class _InspectorPaneState extends State<InspectorPane> {
       _msgCtrl.text = widget.tab.commitMessageDraft;
       _loadedKey = null;
       _historyPath = null;
-      _blamePath = null;
+      _historyError = null;
+      _blameKey = null;
     }
   }
 
@@ -132,19 +135,20 @@ class _InspectorPaneState extends State<InspectorPane> {
       if (_isImage(file.path)) {
         Uint8List? oldBytes;
         Uint8List? newBytes;
+        if (!file.isUntracked) {
+          try {
+            oldBytes = await widget.controller.gitService.catBlobAsBytes(
+              tab.repoRoot,
+              'HEAD',
+              file.path,
+            );
+          } catch (_) {}
+        }
         try {
-          oldBytes = await widget.controller.gitService.catBlobAsBytes(
-            tab.repoRoot,
-            'HEAD',
-            file.path,
-          );
-        } catch (_) {}
-        try {
-          newBytes = await widget.controller.gitService.catBlobAsBytes(
-            tab.repoRoot,
-            ':0',
-            file.path,
-          );
+          final wtFile = File(p.join(tab.repoRoot, file.path));
+          if (await wtFile.exists()) {
+            newBytes = await wtFile.readAsBytes();
+          }
         } catch (_) {}
         if (mounted && _loadedKey == key) {
           setState(() {
@@ -157,26 +161,37 @@ class _InspectorPaneState extends State<InspectorPane> {
         return;
       }
 
+      final opts = widget.controller.displayDiffOptions;
       final result = switch (_diffSource) {
         _DiffSource.unstaged =>
           file.isUntracked
               ? await widget.controller.gitService.diffUntracked(
                   tab.repoRoot,
                   file.path,
+                  contextLines: opts.contextLines,
                 )
               : await widget.controller.gitService.diffWorktree(
                   tab.repoRoot,
                   path: file.path,
+                  ignoreWhitespace: opts.ignoreWhitespace,
+                  contextLines: opts.contextLines,
+                  wordDiff: opts.wordDiff,
                 ),
         _DiffSource.staged => await widget.controller.gitService.diffStaged(
           tab.repoRoot,
           path: file.path,
+          ignoreWhitespace: opts.ignoreWhitespace,
+          contextLines: opts.contextLines,
+          wordDiff: opts.wordDiff,
         ),
         _DiffSource.head => await widget.controller.gitService.diffRange(
           tab.repoRoot,
           'HEAD',
           '',
           path: file.path,
+          ignoreWhitespace: opts.ignoreWhitespace,
+          contextLines: opts.contextLines,
+          wordDiff: opts.wordDiff,
         ),
       };
       if (mounted && _loadedKey == key) {
@@ -201,6 +216,7 @@ class _InspectorPaneState extends State<InspectorPane> {
     _historyPath = path;
     setState(() {
       _historyLoading = true;
+      _historyError = null;
       _history = const [];
       _selectedCommit = null;
       _historyDiff = const [];
@@ -220,9 +236,12 @@ class _InspectorPaneState extends State<InspectorPane> {
           _historyLoading = false;
         });
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted && _historyPath == path) {
-        setState(() => _historyLoading = false);
+        setState(() {
+          _historyError = e.toString();
+          _historyLoading = false;
+        });
       }
     }
   }
@@ -233,10 +252,14 @@ class _InspectorPaneState extends State<InspectorPane> {
       _historyDiff = const [];
     });
     try {
+      final opts = widget.controller.displayDiffOptions;
       final diff = await widget.controller.gitService.diffCommit(
         widget.tab.repoRoot,
         commit.sha,
         path: _historyPath,
+        ignoreWhitespace: opts.ignoreWhitespace,
+        contextLines: opts.contextLines,
+        wordDiff: opts.wordDiff,
       );
       if (mounted && _selectedCommit?.sha == commit.sha) {
         setState(() => _historyDiff = diff.files);
@@ -246,8 +269,12 @@ class _InspectorPaneState extends State<InspectorPane> {
 
   Future<void> _ensureBlameLoaded() async {
     final path = widget.tab.focusedPath;
-    if (path == null || path == _blamePath) return;
-    _blamePath = path;
+    if (path == null) return;
+    final file = widget.tab.entryFor(path);
+    final key =
+        '${widget.tab.repoRoot}|$path|${widget.tab.branchStatus.oid}|${file?.xyBadge}';
+    if (key == _blameKey) return;
+    _blameKey = key;
     setState(() {
       _blameLoading = true;
       _blame = const [];
@@ -257,14 +284,14 @@ class _InspectorPaneState extends State<InspectorPane> {
         widget.tab.repoRoot,
         path,
       );
-      if (mounted && _blamePath == path) {
+      if (mounted && _blameKey == key) {
         setState(() {
           _blame = lines;
           _blameLoading = false;
         });
       }
     } catch (_) {
-      if (mounted && _blamePath == path) {
+      if (mounted && _blameKey == key) {
         setState(() => _blameLoading = false);
       }
     }
@@ -334,28 +361,46 @@ class _InspectorPaneState extends State<InspectorPane> {
       _commitError = null;
     });
     try {
-      await widget.controller.gitService.commit(
-        tab.repoRoot,
-        message: msg,
-        amend: _amend,
-        signoff: _signoff,
-        gpgSign: _gpgSign,
-        noVerify: _noVerify,
-        author: _authorCtrl.text.trim().isEmpty
-            ? null
-            : _authorCtrl.text.trim(),
+      var shouldPush = push;
+      if (shouldPush && widget.controller.confirmBeforePush && mounted) {
+        shouldPush = await showAppConfirmDialog(
+          context,
+          title: 'Commit & Push',
+          message:
+              'Commit and push "${tab.branchStatus.displayBranch}" to remote?',
+          confirmLabel: 'Commit & Push',
+        );
+      }
+      await widget.controller.runCommand(
+        tab,
+        () async {
+          await widget.controller.gitService.commit(
+            tab.repoRoot,
+            message: msg,
+            amend: _amend,
+            signoff: _signoff,
+            gpgSign: _gpgSign,
+            noVerify: _noVerify,
+            author: _authorCtrl.text.trim().isEmpty
+                ? null
+                : _authorCtrl.text.trim(),
+          );
+          await widget.controller.recordCommitMessage(msg);
+        },
+        refreshAfter: !shouldPush,
       );
-      await widget.controller.recordCommitMessage(msg);
-      if (push) {
-        await widget.controller.gitService.push(tab.repoRoot);
+      if (tab.lastError != null) {
+        throw Exception(tab.lastError);
+      }
+      if (shouldPush) {
+        await widget.controller.pushTab(tab);
       }
       _msgCtrl.clear();
       _amend = false;
-      await widget.controller.refreshTab(tab);
       if (mounted) {
         DesktopUtils.showToast(
           context,
-          push ? 'Committed and pushed.' : 'Committed successfully.',
+          shouldPush ? 'Committed and pushed.' : 'Committed successfully.',
         );
       }
     } catch (e) {
@@ -746,8 +791,9 @@ class _InspectorPaneState extends State<InspectorPane> {
             controller: _msgCtrl,
             maxLines: 5,
             style: AppTheme.monoStyle(fontSize: 12.5),
-            decoration: const InputDecoration(
-              hintText: 'Summary (50 chars)\n\nDescription (wrap at 72 chars)',
+            decoration: InputDecoration(
+              hintText:
+                  'Summary (${widget.controller.subjectLengthGuide} chars)\n\nDescription (wrap at 72 chars)',
             ),
             onChanged: (_) => setState(() {}),
           ),
@@ -900,11 +946,13 @@ class _InspectorPaneState extends State<InspectorPane> {
                   onPressed: _commitBusy ? null : () => _doCommit(),
                 ),
               ),
-              const SizedBox(width: 8),
-              OutlinedButton(
-                onPressed: _commitBusy ? null : () => _doCommit(push: true),
-                child: const Text('Commit & Push'),
-              ),
+              if (widget.controller.showCommitAndPush) ...[
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: _commitBusy ? null : () => _doCommit(push: true),
+                  child: const Text('Commit & Push'),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 6),
@@ -960,6 +1008,24 @@ class _InspectorPaneState extends State<InspectorPane> {
         Expanded(
           child: _historyLoading
               ? const Center(child: DelayedSpinner())
+              : _historyError != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AppInlineMessage(_historyError!),
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.refresh, size: 15),
+                          label: const Text('Retry'),
+                          onPressed: () => _ensureHistoryLoaded(force: true),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
               : ListView.builder(
                   itemCount: _history.length,
                   itemBuilder: (context, i) {

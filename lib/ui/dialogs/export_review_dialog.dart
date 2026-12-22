@@ -13,7 +13,8 @@ import '../../state/git_controller.dart';
 enum ReviewScope {
   staged('Staged files'),
   selected('Select files'),
-  all('All local changes');
+  all('All local changes'),
+  range('Commit range A..B');
 
   const ReviewScope(this.label);
   final String label;
@@ -85,6 +86,8 @@ class ExportReviewDialog extends StatefulWidget {
 class _ExportReviewDialogState extends State<ExportReviewDialog> {
   final _titleCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
+  final _revACtrl = TextEditingController(text: 'HEAD~1');
+  final _revBCtrl = TextEditingController(text: 'HEAD');
   late ReviewScope _scope = widget.initialScope;
   bool _html = true;
   bool _markdown = false;
@@ -112,6 +115,8 @@ class _ExportReviewDialogState extends State<ExportReviewDialog> {
   void dispose() {
     _titleCtrl.dispose();
     _descCtrl.dispose();
+    _revACtrl.dispose();
+    _revBCtrl.dispose();
     super.dispose();
   }
 
@@ -126,6 +131,7 @@ class _ExportReviewDialogState extends State<ExportReviewDialog> {
         for (final e in tab.files)
           if (!e.isIgnored) e,
       ],
+      ReviewScope.range => const [],
     };
   }
 
@@ -136,11 +142,17 @@ class _ExportReviewDialogState extends State<ExportReviewDialog> {
       _error = null;
     });
     try {
-      final export = await widget.controller.buildReviewExport(
-        widget.tab,
-        files: _filesFor(_scope),
-        stagedOnly: _scope == ReviewScope.staged,
-      );
+      final export = _scope == ReviewScope.range
+          ? await widget.controller.buildRangeReviewExport(
+              widget.tab,
+              revA: _revACtrl.text.trim(),
+              revB: _revBCtrl.text.trim(),
+            )
+          : await widget.controller.buildReviewExport(
+              widget.tab,
+              files: _filesFor(_scope),
+              stagedOnly: _scope == ReviewScope.staged,
+            );
       if (!mounted || request != _request) return;
       setState(() {
         _export = export;
@@ -295,8 +307,10 @@ class _ExportReviewDialogState extends State<ExportReviewDialog> {
                       : (s) {
                           if (s == _scope) return;
                           final recollect =
+                              s == ReviewScope.range ||
+                              _scope == ReviewScope.range ||
                               _filesFor(s).map((f) => f.path).join('\n') !=
-                              _filesFor(_scope).map((f) => f.path).join('\n');
+                                  _filesFor(_scope).map((f) => f.path).join('\n');
                           setState(() => _scope = s);
                           if (recollect) _collect();
                         },
@@ -321,6 +335,41 @@ class _ExportReviewDialogState extends State<ExportReviewDialog> {
               ],
             ],
           ),
+          if (_scope == ReviewScope.range) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _revACtrl,
+                    style: const TextStyle(fontSize: 12.5),
+                    decoration: const InputDecoration(
+                      labelText: 'From (rev A)',
+                      isDense: true,
+                    ),
+                    onSubmitted: (_) => _collect(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _revBCtrl,
+                    style: const TextStyle(fontSize: 12.5),
+                    decoration: const InputDecoration(
+                      labelText: 'To (rev B)',
+                      isDense: true,
+                    ),
+                    onSubmitted: (_) => _collect(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: _loading || _saving ? null : _collect,
+                  child: const Text('Load'),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 10),
           TextField(
             controller: _titleCtrl,
