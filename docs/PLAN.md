@@ -784,6 +784,9 @@ Parse large output on a background isolate, reusing the `parseInBackground` patt
 ## Phase 16 (optional, do last, coordinate with the user first): Move the SVN app onto the kit
 
 Only run this when the user confirms no other agent is editing Smart-SVN-Client.
+
+**Done in a separate project:** the user asked for this work to live in `../Smart-SVN-Client-Kit`, a copy of the SVN app. `Smart-SVN-Client` stays read-only and unchanged.
+
 1. Add the `smart_vcs_kit` path dependency to the SVN app.
 2. One module group at a time (theme, then widgets, then diff, then editor, then window, then process), delete the SVN copy, point imports at the kit, and rename `SvnDiff*` to `Diff*`. Run the SVN tests after each group.
 3. Pass `accent: AppAccent.svnBlue` so the SVN app looks the same as before.
