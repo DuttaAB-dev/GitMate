@@ -70,7 +70,7 @@ extension GitServiceAdvanced on GitService {
       if (message != null && message.isNotEmpty) ...['-m', message],
       ref,
     ];
-    return runner.run(args, workingDirectory: repoPath);
+    return runner.runConflict(args, workingDirectory: repoPath);
   }
 
   Future<void> abortMerge(String repoPath) async {
@@ -82,14 +82,14 @@ extension GitServiceAdvanced on GitService {
     String onto, {
     bool autostash = false,
   }) {
-    return runner.run(
+    return runner.runConflict(
       ['rebase', if (autostash) '--autostash', onto],
       workingDirectory: repoPath,
     );
   }
 
   Future<CommandResult> rebaseContinue(String repoPath) {
-    return runner.run(
+    return runner.runConflict(
       const ['rebase', '--continue'],
       workingDirectory: repoPath,
       editor: 'true',
@@ -202,7 +202,7 @@ extension GitServiceAdvanced on GitService {
     bool noCommit = false,
     int? mainline,
   }) {
-    return runner.run(
+    return runner.runConflict(
       [
         'cherry-pick',
         if (noCommit) '--no-commit',
@@ -214,7 +214,7 @@ extension GitServiceAdvanced on GitService {
   }
 
   Future<void> cherryPickContinue(String repoPath) async {
-    await runner.run(
+    await runner.runConflict(
       const ['cherry-pick', '--continue'],
       workingDirectory: repoPath,
       editor: 'true',
@@ -241,7 +241,7 @@ extension GitServiceAdvanced on GitService {
     bool noCommit = false,
     int? mainline,
   }) {
-    return runner.run(
+    return runner.runConflict(
       [
         'revert',
         if (noCommit) '--no-commit',
@@ -253,7 +253,7 @@ extension GitServiceAdvanced on GitService {
   }
 
   Future<void> revertContinue(String repoPath) async {
-    await runner.run(
+    await runner.runConflict(
       const ['revert', '--continue'],
       workingDirectory: repoPath,
       editor: 'true',
@@ -375,7 +375,7 @@ extension GitServiceAdvanced on GitService {
     int index, {
     bool restoreIndex = false,
   }) async {
-    await runner.run(
+    await runner.runConflict(
       ['stash', 'apply', if (restoreIndex) '--index', 'stash@{$index}'],
       workingDirectory: repoPath,
     );
@@ -386,7 +386,7 @@ extension GitServiceAdvanced on GitService {
     int index = 0,
     bool restoreIndex = false,
   }) async {
-    await runner.run(
+    await runner.runConflict(
       ['stash', 'pop', if (restoreIndex) '--index', 'stash@{$index}'],
       workingDirectory: repoPath,
     );
@@ -687,7 +687,7 @@ extension GitServiceAdvanced on GitService {
     String repoPath,
     List<String> files, {
     bool threeWay = false,
-  }) => runner.run(
+  }) => runner.runConflict(
     ['am', if (threeWay) '-3', ...files],
     workingDirectory: repoPath,
   );
@@ -697,7 +697,10 @@ extension GitServiceAdvanced on GitService {
   }
 
   Future<void> amContinue(String repoPath) async {
-    await runner.run(const ['am', '--continue'], workingDirectory: repoPath);
+    await runner.runConflict(
+      const ['am', '--continue'],
+      workingDirectory: repoPath,
+    );
   }
 
   Future<void> applyFile(

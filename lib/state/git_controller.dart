@@ -98,7 +98,8 @@ class RepoTabState {
     this.showLogView = false,
     this.logJumpSha,
     this.commitMessageDraft = '',
-    this.lastError,
+    this._lastError,
+    this.lastErrorDetails,
     this.offlineNotice,
   }) : selectedPaths = selectedPaths ?? {};
 
@@ -123,7 +124,29 @@ class RepoTabState {
   bool showLogView;
   String? logJumpSha;
   String commitMessageDraft;
-  String? lastError;
+  String? _lastError;
+
+  /// Structured error details when the last error was a [GitException] (PLAN D3).
+  GitException? lastErrorDetails;
+
+  /// Short message for the last error (kept as `String?` for existing callers).
+  String? get lastError => lastErrorDetails?.message ?? _lastError;
+  set lastError(String? value) {
+    _lastError = value;
+    if (value == null) lastErrorDetails = null;
+  }
+
+  /// Stores a structured [GitException] when available, or plain text otherwise.
+  void setError(Object error) {
+    if (error is GitException) {
+      lastErrorDetails = error;
+      _lastError = error.message;
+    } else {
+      lastErrorDetails = null;
+      _lastError = error.toString();
+    }
+  }
+
   String? offlineNotice;
 
   /// Optional cached combined diff paths when viewing multiple files.
@@ -204,6 +227,11 @@ class RepoTabState {
     files,
     knownDirectoryPaths: knownDirectoryPaths,
   );
+}
+
+/// A listenable that can be fired from outside (one change "channel").
+class ChangeSignal extends ChangeNotifier {
+  void fire() => notifyListeners();
 }
 
 /// Central application controller managing workspace tabs (repositories,
@@ -642,6 +670,7 @@ class GitController extends ChangeNotifier {
     _mergeToolCommand = prefs.getMergeToolCommand();
     _mergeConflictStyle = prefs.getMergeConflictStyle();
     _rerereEnabled = prefs.getRerereEnabled();
+    _syncConflictConfig();
     _autoOpenConflictResolver = prefs.getAutoOpenConflictResolver();
     _diffIgnoreWhitespace = prefs.getDiffIgnoreWhitespace();
     _diffContextLines = prefs.getDiffContextLines();
@@ -745,8 +774,50 @@ class GitController extends ChangeNotifier {
     }
   }
 
-  void _notify() {
-    if (!_isDisposed) notifyListeners();
+  /// Window chrome: tabs, settings, pane layout, busy state, inspector tab.
+  final ChangeSignal chromeChanges = ChangeSignal();
+
+  /// File list: entries, tree, filters, selection, commit checks.
+  final ChangeSignal fileChanges = ChangeSignal();
+
+  /// Inspector content: diff, history, blame and properties.
+  final ChangeSignal inspectorChanges = ChangeSignal();
+
+  /// The Git command console log.
+  final ChangeSignal logChanges = ChangeSignal();
+
+  void _syncConflictConfig() {
+    _gitService.runner.extraConfig = [
+      '-c',
+      'merge.conflictStyle=$_mergeConflictStyle',
+      '-c',
+      'rerere.enabled=$_rerereEnabled',
+    ];
+  }
+
+  void _notify({
+    bool chrome = false,
+    bool files = false,
+    bool inspector = false,
+    bool logs = false,
+  }) {
+    if (_isDisposed) return;
+    final all = !chrome && !files && !inspector && !logs;
+    if (all || chrome) chromeChanges.fire();
+    if (all || files) fileChanges.fire();
+    if (all || inspector) inspectorChanges.fire();
+    if (all || logs) logChanges.fire();
+    super.notifyListeners();
+  }
+
+  @override
+  void notifyListeners() {
+    if (_isDisposed) return;
+    chromeChanges.fire();
+    fileChanges.fire();
+    inspectorChanges.fire();
+    logChanges.fire();
+    super.notifyListeners();
   }
 
   // ---------------------------------------------------------------------------
@@ -1488,12 +1559,14 @@ class GitController extends ChangeNotifier {
 
   void setMergeConflictStyle(String style) {
     _mergeConflictStyle = style;
+    _syncConflictConfig();
     unawaited(_prefs?.setMergeConflictStyle(style));
     _notify();
   }
 
   void setRerereEnabled(bool value) {
     _rerereEnabled = value;
+    _syncConflictConfig();
     unawaited(_prefs?.setRerereEnabled(value));
     _notify();
   }
@@ -2783,6 +2856,10 @@ class GitController extends ChangeNotifier {
       }
     }
     paneWidths.dispose();
+    chromeChanges.dispose();
+    fileChanges.dispose();
+    inspectorChanges.dispose();
+    logChanges.dispose();
     super.dispose();
   }
 }
