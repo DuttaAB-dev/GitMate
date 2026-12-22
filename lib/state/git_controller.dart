@@ -46,7 +46,7 @@ enum LeftPaneMode { files, refs }
 
 enum InspectorTab { diff, commit, history, blame }
 
-enum FileSortColumn { status, name, path }
+enum FileSortColumn { status, name, path, commit }
 
 /// Asks whether unsaved edits in [editors] may be discarded.
 typedef DiscardEditorsCallback = Future<bool> Function(
@@ -217,6 +217,7 @@ class RepoTabState {
             .compareTo(p.basename(b.path).toLowerCase()),
         FileSortColumn.path =>
           a.path.toLowerCase().compareTo(b.path.toLowerCase()),
+        FileSortColumn.commit => 0,
       };
       return sortAscending ? cmp : -cmp;
     });

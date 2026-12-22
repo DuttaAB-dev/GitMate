@@ -138,7 +138,7 @@ class _CreateBranchDialogState extends State<CreateBranchDialog> {
             controller: _nameCtrl,
             autofocus: true,
             enabled: !_busy,
-            style: AppTheme.monoStyle(fontSize: 12.5),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 13),
             decoration: const InputDecoration(
               labelText: 'Branch name',
               hintText: 'feature/my-branch',
@@ -149,7 +149,7 @@ class _CreateBranchDialogState extends State<CreateBranchDialog> {
           TextField(
             controller: _startPointCtrl,
             enabled: !_busy,
-            style: AppTheme.monoStyle(fontSize: 12.5),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 13),
             decoration: const InputDecoration(
               labelText: 'Start point',
               hintText: 'HEAD',
@@ -333,7 +333,7 @@ class _BranchQuickSwitcherDialogState
           TextField(
             controller: _query,
             autofocus: true,
-            style: const TextStyle(fontSize: 12.5),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 13),
             decoration: const InputDecoration(
               hintText: 'Search branches…',
               prefixIcon: Icon(Icons.search, size: 16),
@@ -349,20 +349,23 @@ class _BranchQuickSwitcherDialogState
                 final r = branches[i];
                 return ListTile(
                   dense: true,
+                  visualDensity: VisualDensity.compact,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 8),
                   leading: Icon(
-                    r.kind == GitRefKind.localBranch
-                        ? Icons.alt_route_outlined
-                        : Icons.cloud_outlined,
-                    size: 15,
+                    r.isHead
+                        ? Icons.check
+                        : (r.kind == GitRefKind.localBranch
+                            ? Icons.alt_route_outlined
+                            : Icons.cloud_outlined),
+                    size: 16,
                     color: r.isHead ? theme.colorScheme.primary : null,
                   ),
                   title: Text(
                     r.shortName,
-                    style: AppTheme.monoStyle(
-                      fontSize: 12,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontSize: 13,
                       fontWeight:
-                          r.isHead ? FontWeight.w700 : FontWeight.normal,
-                      color: r.isHead ? theme.colorScheme.primary : null,
+                          r.isHead ? FontWeight.w600 : FontWeight.normal,
                     ),
                   ),
                   onTap: () => _checkoutRef(r),

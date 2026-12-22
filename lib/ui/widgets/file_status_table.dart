@@ -40,7 +40,7 @@ class FileStatusTable extends StatefulWidget {
   final ValueChanged<List<GitFileStatus>>? onDeleteSelected;
   final ValueChanged<GitFileStatus>? onShowDiffFullScreen;
 
-  static const double _minTableWidth = 16 + 32 + 56 + 160 + 180 + 105;
+  static const double _minTableWidth = 16 + 32 + 56 + 160 + 180 + 180 + 105;
 
   @override
   State<FileStatusTable> createState() => _FileStatusTableState();
@@ -51,6 +51,8 @@ class _FileStatusTableState extends State<FileStatusTable> {
   bool _authorSortActive = false;
   bool _authorSortAscending = true;
   bool _authorLoadScheduled = false;
+  double _commitWidth = 220;
+  double _authorWidth = 105;
 
   GitController get controller => widget.controller;
   RepoTabState get tab => widget.tab;
@@ -109,16 +111,32 @@ class _FileStatusTableState extends State<FileStatusTable> {
 
   List<GitFileStatus> _sortedFiles() {
     final files = tab.filteredFiles;
-    if (!_authorSortActive) return files;
-    final copy = List<GitFileStatus>.of(files);
-    copy.sort((a, b) {
-      final aa = (_authorCache.authorFor(a.path) ?? '').toLowerCase();
-      final bb = (_authorCache.authorFor(b.path) ?? '').toLowerCase();
-      final cmp = aa.compareTo(bb);
-      if (cmp != 0) return _authorSortAscending ? cmp : -cmp;
-      return a.path.compareTo(b.path);
-    });
-    return copy;
+    if (_authorSortActive) {
+      final copy = List<GitFileStatus>.of(files);
+      copy.sort((a, b) {
+        final aa = (_authorCache.authorFor(a.path) ?? '').toLowerCase();
+        final bb = (_authorCache.authorFor(b.path) ?? '').toLowerCase();
+        final cmp = aa.compareTo(bb);
+        if (cmp != 0) return _authorSortAscending ? cmp : -cmp;
+        return a.path.compareTo(b.path);
+      });
+      return copy;
+    }
+    if (tab.sortColumn == FileSortColumn.commit) {
+      final copy = List<GitFileStatus>.of(files);
+      copy.sort((a, b) {
+        final da = _authorCache.commitFor(a.path)?.date;
+        final db = _authorCache.commitFor(b.path)?.date;
+        if (da == null && db == null) return a.path.compareTo(b.path);
+        if (da == null) return 1;
+        if (db == null) return -1;
+        final cmp = da.compareTo(db);
+        if (cmp != 0) return tab.sortAscending ? cmp : -cmp;
+        return a.path.compareTo(b.path);
+      });
+      return copy;
+    }
+    return files;
   }
 
   Widget _buildOfflineBanner(ThemeData theme, String message) {
@@ -260,14 +278,19 @@ class _FileStatusTableState extends State<FileStatusTable> {
                                   itemExtent: _FileRow.height,
                                   itemBuilder: (context, index) {
                                     final entry = files[index];
+                                    final hideMeta =
+                                        entry.isUntracked ||
+                                        entry.indexStatus == 'A';
+                                    final commit = hideMeta
+                                        ? null
+                                        : _authorCache.commitFor(entry.path);
                                     return _FileRow(
                                       repoRoot: tab.repoRoot,
                                       entry: entry,
-                                      author:
-                                          entry.isUntracked ||
-                                              entry.indexStatus == 'A'
-                                          ? null
-                                          : _authorCache.authorFor(entry.path),
+                                      commit: commit,
+                                      commitWidth: _commitWidth,
+                                      author: hideMeta ? null : commit?.author,
+                                      authorWidth: _authorWidth,
                                       isAlternate: index.isOdd,
                                       isSelected: tab.selectedPaths.contains(
                                         entry.path,
@@ -380,9 +403,31 @@ class _FileStatusTableState extends State<FileStatusTable> {
               controller.toggleSort(tab, FileSortColumn.path);
             },
           ),
+          _ResizeHandle(
+            onDrag: (dx) => setState(
+              () => _commitWidth = (_commitWidth - dx).clamp(90.0, 520.0),
+            ),
+          ),
+          _HeaderCell(
+            label: 'Commit',
+            width: _commitWidth,
+            column: FileSortColumn.commit,
+            activeColumn: tab.sortColumn,
+            ascending: tab.sortAscending,
+            isActiveOverride: _authorSortActive ? false : null,
+            onTap: () {
+              setState(() => _authorSortActive = false);
+              controller.toggleSort(tab, FileSortColumn.commit);
+            },
+          ),
+          _ResizeHandle(
+            onDrag: (dx) => setState(
+              () => _authorWidth = (_authorWidth - dx).clamp(64.0, 320.0),
+            ),
+          ),
           _HeaderCell(
             label: 'Author',
-            width: 105,
+            width: _authorWidth,
             column: FileSortColumn.path,
             activeColumn: tab.sortColumn,
             ascending: _authorSortAscending,
@@ -749,6 +794,34 @@ class _FileStatusTableState extends State<FileStatusTable> {
   }
 }
 
+class _ResizeHandle extends StatelessWidget {
+  const _ResizeHandle({required this.onDrag});
+
+  final ValueChanged<double> onDrag;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.resizeColumn,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragUpdate: (details) => onDrag(details.delta.dx),
+        child: SizedBox(
+          width: 6,
+          height: double.infinity,
+          child: Center(
+            child: Container(
+              width: 1,
+              height: 14,
+              color: Theme.of(context).dividerColor.withValues(alpha: 0.7),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _HeaderCell extends StatelessWidget {
   const _HeaderCell({
     required this.label,
@@ -785,8 +858,7 @@ class _HeaderCell extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: isActive ? Theme.of(context).colorScheme.primary : null,
+                  fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
                 ),
               ),
             ),
@@ -794,8 +866,7 @@ class _HeaderCell extends StatelessWidget {
               const SizedBox(width: 2),
               Icon(
                 ascending ? Icons.arrow_drop_up : Icons.arrow_drop_down,
-                size: 16,
-                color: Theme.of(context).colorScheme.primary,
+                size: 14,
               ),
             ],
           ],
@@ -811,7 +882,10 @@ class _FileRow extends StatefulWidget {
   const _FileRow({
     required this.repoRoot,
     required this.entry,
+    required this.commit,
+    required this.commitWidth,
     required this.author,
+    required this.authorWidth,
     required this.isAlternate,
     required this.isSelected,
     required this.isContextTarget,
@@ -825,7 +899,10 @@ class _FileRow extends StatefulWidget {
 
   final String repoRoot;
   final GitFileStatus entry;
+  final FileCommitInfo? commit;
+  final double commitWidth;
   final String? author;
+  final double authorWidth;
   final bool isAlternate;
   final bool isSelected;
   final bool isContextTarget;
@@ -982,8 +1059,50 @@ class _FileRowState extends State<_FileRow> {
                     ),
                   ),
                 ),
+                const SizedBox(width: 6),
                 SizedBox(
-                  width: 105,
+                  width: widget.commitWidth,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: widget.commit == null
+                        ? const Text('-', style: TextStyle(fontSize: 11.5))
+                        : Tooltip(
+                            message: [
+                              widget.commit!.hash,
+                              if (widget.commit!.author.isNotEmpty)
+                                'Author: ${widget.commit!.author}',
+                              if (widget.commit!.date != null)
+                                'Date: ${widget.commit!.date!.toLocal()}',
+                              if (widget.commit!.subject.isNotEmpty)
+                                widget.commit!.subject,
+                            ].join('\n'),
+                            waitDuration: const Duration(milliseconds: 400),
+                            child: Row(
+                              children: [
+                                Text(
+                                  widget.commit!.shortHash,
+                                  style: AppTheme.monoStyle(
+                                    fontSize: 11,
+                                    color: theme.textTheme.bodySmall?.color
+                                        ?.withValues(alpha: 0.8),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    widget.commit!.subject,
+                                    style: const TextStyle(fontSize: 11.5),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: widget.authorWidth,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: Text(

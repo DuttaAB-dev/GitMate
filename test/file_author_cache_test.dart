@@ -54,12 +54,33 @@ void main() {
     });
   });
 
+  group('FileAuthorCache.parseGitLogCommits', () {
+    test('extracts first (most recent) commit info per wanted path', () {
+      const stdout =
+          '\x1e0123456789abcdef\x1fAlice\x1f2026-01-02T10:00:00Z\x1fFix bug\x1f\na.dart\x00b.dart\x00'
+          '\x1efedcba9876543210\x1fBob\x1f2026-01-01T10:00:00Z\x1fInitial\x1f\nb.dart\x00c.dart\x00';
+      final result = FileAuthorCache.parseGitLogCommits(stdout, {
+        'a.dart',
+        'b.dart',
+        'c.dart',
+      });
+      expect(result['a.dart']?.shortHash, '0123456');
+      expect(result['a.dart']?.author, 'Alice');
+      expect(result['a.dart']?.subject, 'Fix bug');
+      expect(result['b.dart']?.shortHash, '0123456');
+      expect(result['c.dart']?.shortHash, 'fedcba9');
+      expect(result['c.dart']?.author, 'Bob');
+    });
+  });
+
   group('FileAuthorCache', () {
     test('batches paths into one git log call and caches results', () async {
       final runner = _FakeGitRunner((args) async {
         return const CommandResult(
           exitCode: 0,
-          stdout: '\x1eAlice\x1f\na.dart\x00\x1eBob\x1f\nb.dart\x00',
+          stdout:
+              '\x1e11111112222222\x1fAlice\x1f2026-01-02T00:00:00Z\x1fCommit A\x1f\na.dart\x00'
+              '\x1e33333334444444\x1fBob\x1f2026-01-01T00:00:00Z\x1fCommit B\x1f\nb.dart\x00',
           stderr: '',
           duration: Duration.zero,
           commandLine: 'git log',
@@ -76,6 +97,8 @@ void main() {
       expect(runner.calls.length, 1);
       expect(cache.authorFor('a.dart'), 'Alice');
       expect(cache.authorFor('b.dart'), 'Bob');
+      expect(cache.commitFor('a.dart')?.shortHash, '1111111');
+      expect(cache.commitFor('b.dart')?.subject, 'Commit B');
 
       // Second call for same HEAD and paths does not spawn git.
       await cache.ensureLoaded(
@@ -94,8 +117,8 @@ void main() {
         return CommandResult(
           exitCode: 0,
           stdout: callNum == 1
-              ? '\x1eAlice\x1f\na.dart\x00'
-              : '\x1eCarol\x1f\na.dart\x00',
+              ? '\x1e11111112222222\x1fAlice\x1f2026-01-02T00:00:00Z\x1fFirst\x1f\na.dart\x00'
+              : '\x1e55555556666666\x1fCarol\x1f2026-01-03T00:00:00Z\x1fSecond\x1f\na.dart\x00',
           stderr: '',
           duration: Duration.zero,
           commandLine: 'git log',

@@ -316,6 +316,7 @@ class TopToolbar extends StatelessWidget {
           label: item.label,
           tooltip: tooltip,
           showLabel: !iconsOnly,
+          selected: item == ToolbarItem.graph && (tab?.showLogView ?? false),
           accentColor: _accent(item, theme),
           onPressed: onPressed,
           dropdownItems: menuItems,
@@ -443,6 +444,9 @@ class MenuBarToolbarStrip extends StatelessWidget {
               size: buttonSize,
               icon: item.icon,
               tooltip: '${item.menuLabel} — $tooltip',
+              selected:
+                  item == ToolbarItem.graph &&
+                  (controller.activeTab?.showLogView ?? false),
               accentColor: _accent(item, Theme.of(context)),
               onPressed: onPressed,
             ),
@@ -641,6 +645,7 @@ class _CompactToolbarButton extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.onPressed,
+    this.selected = false,
     this.accentColor,
   });
 
@@ -648,24 +653,35 @@ class _CompactToolbarButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
   final VoidCallback? onPressed;
+  final bool selected;
   final Color? accentColor;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final enabled = onPressed != null;
+    final primary = theme.colorScheme.primary;
     final color = !enabled
         ? theme.disabledColor
-        : (accentColor ?? theme.colorScheme.onSurface.withValues(alpha: 0.85));
+        : (selected
+            ? primary
+            : (accentColor ??
+                theme.colorScheme.onSurface.withValues(alpha: 0.85)));
     return Tooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 400),
-      child: HoverSurface(
-        onTap: onPressed,
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: Icon(icon, size: 17, color: color),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: selected ? primary.withValues(alpha: 0.14) : null,
+          borderRadius: BorderRadius.circular(AppRadii.control),
+        ),
+        child: HoverSurface(
+          onTap: onPressed,
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Icon(icon, size: 17, color: color),
+          ),
         ),
       ),
     );
@@ -679,6 +695,7 @@ class _ToolbarButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     required this.showLabel,
+    this.selected = false,
     this.accentColor,
     this.dropdownItems = const [],
   });
@@ -688,6 +705,7 @@ class _ToolbarButton extends StatelessWidget {
   final String tooltip;
   final VoidCallback? onPressed;
   final bool showLabel;
+  final bool selected;
   final Color? accentColor;
   final List<Widget> dropdownItems;
 
@@ -695,38 +713,50 @@ class _ToolbarButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final enabled = onPressed != null;
     final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
     final color = !enabled
         ? theme.disabledColor
-        : (accentColor ?? theme.colorScheme.onSurface);
+        : (selected
+            ? primary
+            : (accentColor ?? theme.colorScheme.onSurface));
 
     final mainButton = Tooltip(
       message: showLabel ? tooltip : '$label — $tooltip',
-      child: HoverSurface(
-        onTap: onPressed,
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: showLabel ? 8 : 7,
-            vertical: 5,
-          ),
-          child: showLabel
-              ? Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(icon, size: 18, color: color),
-                    const SizedBox(height: 2),
-                    Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w500,
-                        color: enabled
-                            ? theme.colorScheme.onSurface
-                            : theme.disabledColor,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: selected ? primary.withValues(alpha: 0.14) : null,
+          borderRadius: BorderRadius.circular(AppRadii.control),
+        ),
+        child: HoverSurface(
+          onTap: onPressed,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: showLabel ? 8 : 7,
+              vertical: 5,
+            ),
+            child: showLabel
+                ? Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(icon, size: 18, color: color),
+                      const SizedBox(height: 2),
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight:
+                              selected ? FontWeight.w600 : FontWeight.w500,
+                          color: !enabled
+                              ? theme.disabledColor
+                              : (selected
+                                  ? primary
+                                  : theme.colorScheme.onSurface),
+                        ),
                       ),
-                    ),
-                  ],
-                )
-              : Icon(icon, size: 18, color: color),
+                    ],
+                  )
+                : Icon(icon, size: 18, color: color),
+          ),
         ),
       ),
     );
