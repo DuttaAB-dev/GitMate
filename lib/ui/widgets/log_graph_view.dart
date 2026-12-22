@@ -8,6 +8,8 @@ import '../../models/commit_graph.dart';
 import '../../models/git_models.dart';
 import '../../services/git_service_advanced.dart';
 import '../../state/git_controller.dart';
+import '../../state/git_controller_refs_ext.dart';
+import '../dialogs/rebase_dialog.dart';
 
 /// Virtualised Log & Commit Graph view with 500-commit paging, full filters
 /// (branch, message, author, path, pickaxe `-S`, date range, first-parent,
@@ -32,7 +34,7 @@ class LogGraphView extends StatefulWidget {
 }
 
 class _LogGraphViewState extends State<LogGraphView> {
-  static const int _pageSize = 500;
+  int get _pageSize => widget.controller.logPageSize;
   static const double _rowHeight = 22.0;
 
   final ScrollController _scrollCtrl = ScrollController();
@@ -124,30 +126,35 @@ class _LogGraphViewState extends State<LogGraphView> {
     final path = _pathCtrl.text.trim();
     final pickaxe = _pickaxeCtrl.text.trim();
     try {
-      final batch = await widget.controller.gitService.log(
-        widget.tab.repoRoot,
-        all: _branchScope == 'all',
-        refs: _branchScope == 'all' || _branchScope == 'current'
-            ? const []
-            : [_branchScope],
-        maxCount: _pageSize,
+      final showRemotes = widget.controller.showRemoteBranchesInGraph;
+      final isAll = _branchScope == 'all';
+      final effectiveAll = isAll && showRemotes;
+      final effectiveRefs = isAll
+          ? (showRemotes ? const <String>[] : const ['--branches', '--tags'])
+          : (_branchScope == 'current' ? const <String>[] : [_branchScope]);
+      final pageSize = _pageSize;
+      final batch = await widget.controller.searchLogOr(
+        widget.tab,
+        query: query,
+        all: effectiveAll,
+        refs: effectiveRefs,
+        maxCount: pageSize,
         skip: skip,
         path: path.isEmpty ? null : path,
         author: author.isEmpty ? null : author,
-        grep: query.isEmpty ? null : query,
         pickaxe: pickaxe.isEmpty ? null : pickaxe,
         since: _since,
         until: _until,
         firstParent: _firstParent,
         noMerges: _noMerges,
-        topoOrder: true,
+        topoOrder: widget.controller.graphTopoOrder,
       );
       if (!mounted) return;
       final merged = reset ? batch : [..._commits, ...batch];
       setState(() {
         _commits = merged;
         _rows = computeCommitGraph(merged);
-        _hasMore = batch.length >= _pageSize;
+        _hasMore = batch.length >= pageSize;
         _loading = false;
         _loadingMore = false;
       });
@@ -316,10 +323,19 @@ class _LogGraphViewState extends State<LogGraphView> {
       ContextMenuItem(
         icon: Icons.rebase_edit,
         label: 'Interactive rebase from here…',
-        onPressed: () => DesktopUtils.showToast(
-          context,
-          'Interactive rebase editor arrives in Phase 12.',
-        ),
+        onPressed: commit.parents.isEmpty
+            ? null
+            : () async {
+                final done = await InteractiveRebaseDialog.show(
+                  context,
+                  controller: widget.controller,
+                  tab: widget.tab,
+                  baseSha: '${commit.sha}^',
+                );
+                if (done && mounted) {
+                  await _load(reset: true);
+                }
+              },
       ),
       const MenuSeparator(),
       ContextMenuItem(
@@ -682,7 +698,7 @@ class _LogGraphViewState extends State<LogGraphView> {
               controller: _searchCtrl,
               style: const TextStyle(fontSize: 12),
               decoration: const InputDecoration(
-                hintText: 'Search message…',
+                hintText: 'Search message, author, SHA…',
                 prefixIcon: Icon(Icons.search, size: 14),
                 contentPadding: EdgeInsets.symmetric(horizontal: 8),
                 isDense: true,
@@ -877,6 +893,26 @@ class _LogGraphViewState extends State<LogGraphView> {
     );
   }
 
+  String _formatDate(DateTime? dt) {
+    if (dt == null) return '';
+    if (!widget.controller.relativeDates) return _dateFmt.format(dt);
+    final diff = DateTime.now().difference(dt);
+    if (diff.inSeconds < 60) return 'just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    if (diff.inDays < 7) return '${diff.inDays} day${diff.inDays == 1 ? '' : 's'} ago';
+    if (diff.inDays < 30) {
+      final w = diff.inDays ~/ 7;
+      return '$w week${w == 1 ? '' : 's'} ago';
+    }
+    if (diff.inDays < 365) {
+      final m = diff.inDays ~/ 30;
+      return '$m month${m == 1 ? '' : 's'} ago';
+    }
+    final y = diff.inDays ~/ 365;
+    return '$y year${y == 1 ? '' : 's'} ago';
+  }
+
   Widget _buildRow(
     ThemeData theme,
     List<Color> palette,
@@ -886,7 +922,13 @@ class _LogGraphViewState extends State<LogGraphView> {
     final c = row.commit;
     final selected = _selected?.sha == c.sha;
     final primary = theme.colorScheme.primary;
-    final dateStr = c.commitTime == null ? '' : _dateFmt.format(c.commitTime!);
+    final dateStr = _formatDate(c.commitTime);
+    final showRemotes = widget.controller.showRemoteBranchesInGraph;
+    final visibleRefs = showRemotes
+        ? c.refs
+        : c.refs
+            .where((l) => l.startsWith('tag: ') || l.startsWith('HEAD') || !l.contains('/'))
+            .toList();
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -907,7 +949,7 @@ class _LogGraphViewState extends State<LogGraphView> {
             Expanded(
               child: Row(
                 children: [
-                  for (final refLabel in c.refs.take(4))
+                  for (final refLabel in visibleRefs.take(4))
                     _buildRefChip(theme, refLabel),
                   Expanded(
                     child: Text(

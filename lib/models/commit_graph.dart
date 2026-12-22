@@ -156,19 +156,10 @@ List<GraphRow> computeCommitGraph(List<GitCommit> commits) {
           ),
         );
       } else {
-        if (existingFirst > col) {
-          // Keep the first-parent trunk in this smaller lane; pull the
-          // existing lane expecting `firstParent` into `col`.
-          lanes[existingFirst] = null;
-          edges.add(
-            GraphEdge(
-              fromCol: existingFirst,
-              toCol: col,
-              kind: GraphEdgeKind.branchOut,
-              colorIndex: laneColors[existingFirst],
-            ),
-          );
-        }
+        // When `existingFirst > col`, keep both `col` and `existingFirst`
+        // expecting `firstParent` so the rightward duplicate lane continues
+        // cleanly and merges into `col` at the parent's row (step 2) without
+        // emitting a half-row stub alongside its pass-through edge.
         lanes[col] = firstParent;
         edges.add(
           GraphEdge(
@@ -228,12 +219,12 @@ List<Color> graphLanePalette(ThemeData theme) {
   final isDark = theme.brightness == Brightness.dark;
   return [
     theme.colorScheme.primary, // lane 0: accent green
-    isDark ? const Color(0xFF58A6FF) : const Color(0xFF0969DA),
-    isDark ? const Color(0xFFBC8CFF) : const Color(0xFF8250DF),
-    isDark ? const Color(0xFFD29922) : const Color(0xFF9A6700),
-    isDark ? const Color(0xFF39C5CF) : const Color(0xFF1B7C83),
-    isDark ? const Color(0xFFF778BA) : const Color(0xFFBF3989),
-    isDark ? const Color(0xFFF85149) : const Color(0xFFCF222E),
-    isDark ? const Color(0xFFA5D6FF) : const Color(0xFF218BFF),
+    isDark ? const Color(0xFFFFA657) : const Color(0xFFBC4C00), // orange
+    isDark ? const Color(0xFFBC8CFF) : const Color(0xFF8250DF), // purple
+    isDark ? const Color(0xFFD29922) : const Color(0xFF9A6700), // yellow
+    isDark ? const Color(0xFF39C5CF) : const Color(0xFF1B7C83), // teal
+    isDark ? const Color(0xFFF778BA) : const Color(0xFFBF3989), // pink
+    isDark ? const Color(0xFFF85149) : const Color(0xFFCF222E), // red
+    isDark ? const Color(0xFFD4A373) : const Color(0xFF8C5A2B), // bronze
   ];
 }

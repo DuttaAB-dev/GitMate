@@ -66,4 +66,61 @@ void main() {
     expect(rows[1].column, 0);
     expect(rows[2].column, 0);
   });
+
+  test('two branches converging on the same parent merge at parent row', () {
+    // Tip 'a' on lane 0 and tip 'b' on lane 1 both have parent 'p'.
+    // When 'a' is processed, lane 0 keeps 'p'; when 'b' is processed,
+    // lane 1 converges back into lane 0 with no dangling stubs.
+    final rows = computeCommitGraph([
+      _c('a', ['p']),
+      _c('b', ['p']),
+      _c('p', []),
+    ]);
+    expect(rows[0].column, 0);
+    expect(rows[1].column, 1);
+    expect(rows[2].column, 0);
+    final bBranchOut = rows[1].edges
+        .where((e) => e.kind == GraphEdgeKind.branchOut)
+        .toList();
+    expect(bBranchOut.length, 1);
+    expect(bBranchOut.first.fromCol, 1);
+    expect(bBranchOut.first.toCol, 0);
+  });
+
+  test('first parent already tracked on rightward lane has no pass+stub overlap', () {
+    // 'm' branches to 'r' (lane 1) and keeps 'l' (lane 0).
+    // 'r' is processed? No, first we want a commit on lane 0 whose firstParent
+    // is already expected on lane 1:
+    //   m -> (l, p)  => lane 0 expects l, lane 1 expects p
+    //   l -> (p)     => l's firstParent 'p' is already on lane 1!
+    //   p -> ()
+    final rows = computeCommitGraph([
+      _c('m', ['l', 'p']),
+      _c('l', ['p']),
+      _c('p', []),
+    ]);
+    expect(rows[0].column, 0);
+    expect(rows[1].column, 0);
+    expect(rows[2].column, 0);
+
+    // On row 'l', lane 1 must NOT have both a pass edge and a branchOut edge.
+    final lEdges = rows[1].edges;
+    final lPassCols = lEdges
+        .where((e) => e.kind == GraphEdgeKind.pass)
+        .map((e) => e.fromCol)
+        .toSet();
+    final lBranchFromCols = lEdges
+        .where((e) => e.kind == GraphEdgeKind.branchOut)
+        .map((e) => e.fromCol)
+        .toSet();
+    expect(lPassCols.intersection(lBranchFromCols), isEmpty);
+    expect(lPassCols, contains(1));
+
+    // At parent row 'p', lane 1 cleanly merges into lane 0.
+    final pMergeIn = rows[2].edges
+        .where((e) => e.kind == GraphEdgeKind.mergeIn && e.fromCol == 1)
+        .toList();
+    expect(pMergeIn.length, 1);
+    expect(pMergeIn.first.toCol, 0);
+  });
 }
