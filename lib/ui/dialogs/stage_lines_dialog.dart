@@ -5,9 +5,11 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import '../../services/patch_builder.dart';
 import '../../state/git_controller.dart';
 
-/// Dialog allowing the user to select individual hunks or lines to stage,
-/// unstage, or discard via `git apply`. Features line-number gutters,
-/// Shift-click range selection, Select All / None, and discard confirmation.
+/// Opens the dialog for staging, unstaging, or discarding individual lines
+/// of [diffFile] via `git apply`.
+///
+/// Selected lines are grouped into one patch per hunk and applied in
+/// descending hunk order so line offsets never drift across hunks.
 class StageLinesDialog extends StatefulWidget {
   const StageLinesDialog({
     super.key,
@@ -44,45 +46,117 @@ class StageLinesDialog extends StatefulWidget {
   State<StageLinesDialog> createState() => _StageLinesDialogState();
 }
 
+sealed class _Row {}
+
+class _HunkRow extends _Row {
+  _HunkRow(this.hunkIndex, this.hunk);
+  final int hunkIndex;
+  final DiffHunk hunk;
+}
+
+class _LineRow extends _Row {
+  _LineRow(this.hunkIndex, this.lineIndex, this.line);
+  final int hunkIndex;
+  final int lineIndex;
+  final DiffLine line;
+}
+
 class _StageLinesDialogState extends State<StageLinesDialog> {
   final Map<int, Set<int>> _selected = {};
+  late final List<_Row> _rows;
   (int, int)? _lastClicked;
+  bool _submitting = false;
   String? _error;
-  bool _busy = false;
 
   @override
   void initState() {
     super.initState();
+    _rows = [
+      for (var h = 0; h < widget.diffFile.hunks.length; h++) ...[
+        _HunkRow(h, widget.diffFile.hunks[h]),
+        for (var l = 0; l < widget.diffFile.hunks[h].lines.length; l++)
+          _LineRow(h, l, widget.diffFile.hunks[h].lines[l]),
+      ],
+    ];
     for (var h = 0; h < widget.diffFile.hunks.length; h++) {
       _selected[h] = {};
     }
-  }
-
-  bool? _hunkState(int hIdx) {
-    final hunk = widget.diffFile.hunks[hIdx];
-    final changeIndices = [
-      for (var i = 0; i < hunk.lines.length; i++)
-        if (_isChange(hunk.lines[i])) i,
-    ];
-    if (changeIndices.isEmpty) return false;
-    final sel = _selected[hIdx]!;
-    if (sel.length == changeIndices.length) return true;
-    if (sel.isNotEmpty) return null;
-    return false;
+    if (_totalChanged == 0) {
+      _error = 'No text changes to select in this file.';
+    }
   }
 
   bool _isChange(DiffLine line) =>
       line.type == DiffLineType.added || line.type == DiffLineType.removed;
 
-  void _toggleHunk(int hIdx, bool selectAll) {
+  List<(int, int)> get _orderedIds => [
+    for (final r in _rows)
+      if (r is _LineRow && _isChange(r.line)) (r.hunkIndex, r.lineIndex),
+  ];
+
+  int get _totalSelected =>
+      _selected.values.fold(0, (sum, set) => sum + set.length);
+
+  int get _totalChanged => widget.diffFile.hunks.fold(
+    0,
+    (sum, h) => sum + h.lines.where(_isChange).length,
+  );
+
+  bool? _hunkState(int hIdx) {
     final hunk = widget.diffFile.hunks[hIdx];
+    final changeCount = hunk.lines.where(_isChange).length;
+    if (changeCount == 0) return false;
+    final sel = _selected[hIdx]!;
+    if (sel.length == changeCount) return true;
+    if (sel.isNotEmpty) return null;
+    return false;
+  }
+
+  void _toggleLine(int hIdx, int lIdx) {
+    final id = (hIdx, lIdx);
+    setState(() {
+      final shift = HardwareKeyboard.instance.isShiftPressed;
+      final anchor = _lastClicked;
+      if (shift && anchor != null && anchor != id) {
+        // Shift-click applies the anchor's state to the whole range.
+        final ids = _orderedIds;
+        final a = ids.indexOf(anchor);
+        final b = ids.indexOf(id);
+        if (a != -1 && b != -1) {
+          final lo = a < b ? a : b;
+          final hi = a < b ? b : a;
+          final select = _selected[anchor.$1]!.contains(anchor.$2);
+          for (var i = lo; i <= hi; i++) {
+            final (rh, rl) = ids[i];
+            if (select) {
+              _selected[rh]!.add(rl);
+            } else {
+              _selected[rh]!.remove(rl);
+            }
+          }
+        }
+      } else {
+        final sel = _selected[hIdx]!;
+        if (!sel.remove(lIdx)) sel.add(lIdx);
+      }
+      _lastClicked = id;
+    });
+  }
+
+  void _toggleHunk(int hIdx) {
+    final hunk = widget.diffFile.hunks[hIdx];
+    final changeIndices = [
+      for (var i = 0; i < hunk.lines.length; i++)
+        if (_isChange(hunk.lines[i])) i,
+    ];
     setState(() {
       final sel = _selected[hIdx]!;
-      sel.clear();
-      if (selectAll) {
-        for (var i = 0; i < hunk.lines.length; i++) {
-          if (_isChange(hunk.lines[i])) sel.add(i);
-        }
+      if (sel.length == changeIndices.length) {
+        sel.clear();
+      } else {
+        sel
+          ..clear()
+          ..addAll(changeIndices);
       }
     });
   }
@@ -102,48 +176,27 @@ class _StageLinesDialogState extends State<StageLinesDialog> {
     });
   }
 
-  void _toggleLine(int hIdx, int lIdx) {
-    final shift = HardwareKeyboard.instance.isShiftPressed;
-    setState(() {
-      if (shift && _lastClicked != null && _lastClicked!.$1 == hIdx) {
-        final lo = _lastClicked!.$2 < lIdx ? _lastClicked!.$2 : lIdx;
-        final hi = _lastClicked!.$2 < lIdx ? lIdx : _lastClicked!.$2;
-        final hunk = widget.diffFile.hunks[hIdx];
-        for (var i = lo; i <= hi; i++) {
-          if (_isChange(hunk.lines[i])) _selected[hIdx]!.add(i);
-        }
-      } else {
-        final sel = _selected[hIdx]!;
-        if (!sel.remove(lIdx)) sel.add(lIdx);
-      }
-      _lastClicked = (hIdx, lIdx);
-    });
-  }
-
-  int get _totalSelected =>
-      _selected.values.fold(0, (sum, set) => sum + set.length);
-
-  int get _totalChanged => widget.diffFile.hunks.fold(
-    0,
-    (sum, h) => sum + h.lines.where(_isChange).length,
-  );
-
   Future<void> _apply({required bool reverse}) async {
+    final total = _totalSelected;
+    if (total == 0) return;
+
     if (reverse && !widget.staged) {
       final ok = await showAppConfirmDialog(
         context,
         title: 'Discard selected lines?',
         message:
-            'Permanently discard $_totalSelected selected line'
-            '${_totalSelected == 1 ? '' : 's'} from ${widget.diffFile.path}?',
+            'Permanently discard $total selected line'
+            '${total == 1 ? '' : 's'} from ${widget.diffFile.path}?',
         confirmLabel: 'Discard',
         destructive: true,
       );
       if (!ok || !mounted) return;
     }
 
+    // Build ONE patch per hunk and apply in descending hunk order so line
+    // offsets never drift when earlier hunks are patched.
     final patches = <String>[];
-    for (var h = 0; h < widget.diffFile.hunks.length; h++) {
+    for (var h = widget.diffFile.hunks.length - 1; h >= 0; h--) {
       final sel = _selected[h]!;
       if (sel.isEmpty) continue;
       final patch = PatchBuilder.buildLinePatch(
@@ -157,7 +210,7 @@ class _StageLinesDialogState extends State<StageLinesDialog> {
     if (patches.isEmpty) return;
 
     setState(() {
-      _busy = true;
+      _submitting = true;
       _error = null;
     });
     try {
@@ -174,8 +227,8 @@ class _StageLinesDialogState extends State<StageLinesDialog> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = e.toString();
-          _busy = false;
+          _submitting = false;
+          _error = 'Apply failed: $e';
         });
       }
     }
@@ -184,184 +237,204 @@ class _StageLinesDialogState extends State<StageLinesDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
     final total = _totalSelected;
+    final totalChanged = _totalChanged;
+    final canSelect = totalChanged > 0;
 
     return AppDialog(
-      title: widget.staged ? 'Unstage lines' : 'Stage lines',
-      subtitle:
-          '${widget.diffFile.path}  •  $total of $_totalChanged changed line${_totalChanged == 1 ? '' : 's'} selected',
+      title: widget.staged ? 'Unstage Selected Lines' : 'Stage Selected Lines',
+      subtitle: widget.diffFile.path,
       icon: Icons.difference_outlined,
-      width: 860,
-      height: 580,
-      busy: _busy,
+      width: 1000,
+      height: 700,
+      busy: _submitting,
+      dismissible: !_submitting,
       scrollable: false,
-      actions: [
+      headerTrailing: [
+        Text(
+          '$total of $totalChanged changed line(s) selected',
+          style: TextStyle(fontSize: 12, color: theme.hintColor),
+        ),
+        const SizedBox(width: 6),
         TextButton(
-          onPressed: _busy ? null : () => _setAll(true),
+          onPressed: canSelect && !_submitting ? () => _setAll(true) : null,
           child: const Text('Select All'),
         ),
         TextButton(
-          onPressed: _busy ? null : () => _setAll(false),
+          onPressed: canSelect && !_submitting ? () => _setAll(false) : null,
           child: const Text('Select None'),
         ),
-        const Spacer(),
+      ],
+      actions: [
         TextButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
         if (!widget.staged)
           AppDestructiveButton(
             label: 'Discard selected',
-            onPressed: _busy || total == 0 ? null : () => _apply(reverse: true),
+            onPressed: _submitting || total == 0
+                ? null
+                : () => _apply(reverse: true),
           ),
-        FilledButton(
-          onPressed: _busy || total == 0
-              ? null
-              : () => _apply(reverse: widget.staged),
-          child: Text(
+        FilledButton.icon(
+          icon: Icon(
+            widget.staged ? Icons.remove_circle_outline : Icons.playlist_add,
+            size: 16,
+          ),
+          label: Text(
             widget.staged
                 ? 'Unstage $total line${total == 1 ? '' : 's'}'
                 : 'Stage $total line${total == 1 ? '' : 's'}',
           ),
+          onPressed: _submitting || total == 0
+              ? null
+              : () => _apply(reverse: widget.staged),
         ),
       ],
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: AppInlineMessage(_error!),
-            ),
+          Text(
+            widget.staged
+                ? 'Tick the changes to unstage (click a hunk header to toggle '
+                      'the hunk, Shift+click for a range). Unticked changes stay staged.'
+                : 'Tick the changes to stage or discard (click a hunk header to '
+                      'toggle the hunk, Shift+click for a range). Unticked changes '
+                      'stay in your working tree.',
+            style: TextStyle(fontSize: 11.5, color: theme.hintColor),
+          ),
+          const SizedBox(height: 8),
           Expanded(
-            child: ListView.builder(
-              itemCount: widget.diffFile.hunks.length,
-              itemBuilder: (context, hIdx) {
-                final hunk = widget.diffFile.hunks[hIdx];
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Container(
-                      color: theme.colorScheme.surfaceContainerHighest
-                          .withValues(alpha: 0.5),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      child: Row(
-                        children: [
-                          StageCheckbox(
-                            value: _hunkState(hIdx),
-                            onChanged: (v) => _toggleHunk(hIdx, v),
-                            tooltip: 'Toggle hunk',
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              hunk.header,
-                              style: AppTheme.monoStyle(
-                                fontSize: 11.5,
-                                color: theme.colorScheme.onSurface.withValues(
-                                  alpha: 0.75,
-                                ),
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    for (var lIdx = 0; lIdx < hunk.lines.length; lIdx++)
-                      _buildLineRow(
-                        theme,
-                        isDark,
-                        hIdx,
-                        lIdx,
-                        hunk.lines[lIdx],
-                      ),
-                  ],
-                );
-              },
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(AppRadii.control),
+              child: AppInsetBox(
+                padding: EdgeInsets.zero,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: _buildDiffList(theme),
+                ),
+              ),
             ),
           ),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            AppInlineMessage(_error!),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildLineRow(
-    ThemeData theme,
-    bool isDark,
-    int hIdx,
-    int lIdx,
-    DiffLine line,
-  ) {
-    final isChange = _isChange(line);
-    final selected = _selected[hIdx]!.contains(lIdx);
-    final bg = switch (line.type) {
-      DiffLineType.added =>
-        (isDark ? const Color(0xFF238636) : const Color(0xFF1A7F37))
-            .withValues(alpha: selected ? 0.28 : 0.14),
-      DiffLineType.removed =>
-        (isDark ? const Color(0xFFDA3633) : const Color(0xFFCF222E))
-            .withValues(alpha: selected ? 0.28 : 0.14),
-      _ => Colors.transparent,
-    };
-    final prefix = switch (line.type) {
-      DiffLineType.added => '+',
-      DiffLineType.removed => '-',
-      _ => ' ',
-    };
+  Widget _buildDiffList(ThemeData theme) {
+    if (_rows.isEmpty) {
+      return const Center(child: Text('No changes.'));
+    }
+    final isDark = theme.brightness == Brightness.dark;
+    final addBg = isDark ? const Color(0x283FB950) : const Color(0x221A7F37);
+    final delBg = isDark ? const Color(0x28F85149) : const Color(0x22CF222E);
+    final hunkBg = theme.colorScheme.surfaceContainerHighest.withValues(
+      alpha: 0.6,
+    );
+    final gutter = AppTheme.monoStyle(fontSize: 11, color: theme.hintColor);
+    final code = AppTheme.monoStyle(fontSize: 12, height: 1.35);
 
-    return InkWell(
-      onTap: isChange ? () => _toggleLine(hIdx, lIdx) : null,
-      child: Container(
-        color: bg,
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 28,
+    return ListView.builder(
+      itemCount: _rows.length,
+      itemExtent: 22,
+      itemBuilder: (context, i) {
+        final row = _rows[i];
+        switch (row) {
+          case _HunkRow(:final hunkIndex, :final hunk):
+            return InkWell(
+              onTap: () => _toggleHunk(hunkIndex),
+              child: Container(
+                color: hunkBg,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Row(
+                  children: [
+                    StageCheckbox(
+                      value: _hunkState(hunkIndex),
+                      onChanged: (_) => _toggleHunk(hunkIndex),
+                      tooltip: 'Toggle hunk',
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        hunk.header,
+                        style: code.copyWith(
+                          color: theme.colorScheme.onSurface.withValues(
+                            alpha: 0.78,
+                          ),
+                        ),
+                        overflow: TextOverflow.clip,
+                        softWrap: false,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          case _LineRow(:final hunkIndex, :final lineIndex, :final line):
+            final isChange = _isChange(line);
+            final selected = _selected[hunkIndex]!.contains(lineIndex);
+            final (marker, bg) = switch (line.type) {
+              DiffLineType.added => ('+', addBg),
+              DiffLineType.removed => ('-', delBg),
+              _ => (' ', null),
+            };
+            final content = Row(
+              children: [
+                SizedBox(
+                  width: 24,
+                  child: isChange
+                      ? StageCheckbox(
+                          value: selected,
+                          onChanged: (_) => _toggleLine(hunkIndex, lineIndex),
+                        )
+                      : null,
+                ),
+                SizedBox(
+                  width: 44,
+                  child: Text(
+                    '${line.oldLineNumber ?? ''}',
+                    textAlign: TextAlign.right,
+                    style: gutter,
+                  ),
+                ),
+                SizedBox(
+                  width: 44,
+                  child: Text(
+                    '${line.newLineNumber ?? ''}',
+                    textAlign: TextAlign.right,
+                    style: gutter,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '$marker ${line.text.replaceAll('\r', '')}',
+                    style: code.copyWith(
+                      // Unselected changes are dimmed: they stay untouched.
+                      color: isChange && !selected ? theme.hintColor : null,
+                    ),
+                    overflow: TextOverflow.clip,
+                    softWrap: false,
+                  ),
+                ),
+              ],
+            );
+            return Container(
+              color: isChange && !selected ? bg?.withAlpha(16) : bg,
               child: isChange
-                  ? StageCheckbox(
-                      value: selected,
-                      onChanged: (_) => _toggleLine(hIdx, lIdx),
+                  ? InkWell(
+                      onTap: () => _toggleLine(hunkIndex, lineIndex),
+                      child: content,
                     )
-                  : const SizedBox.shrink(),
-            ),
-            SizedBox(
-              width: 38,
-              child: Text(
-                line.oldLineNumber?.toString() ?? '',
-                textAlign: TextAlign.right,
-                style: AppTheme.monoStyle(
-                  fontSize: 10.5,
-                  color: theme.hintColor,
-                ),
-              ),
-            ),
-            const SizedBox(width: 4),
-            SizedBox(
-              width: 38,
-              child: Text(
-                line.newLineNumber?.toString() ?? '',
-                textAlign: TextAlign.right,
-                style: AppTheme.monoStyle(
-                  fontSize: 10.5,
-                  color: theme.hintColor,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '$prefix${line.text}',
-                style: AppTheme.monoStyle(fontSize: 12),
-              ),
-            ),
-          ],
-        ),
-      ),
+                  : content,
+            );
+        }
+      },
     );
   }
 }
