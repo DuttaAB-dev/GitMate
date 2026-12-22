@@ -1967,8 +1967,13 @@ class _RepositoryWorkspace extends StatelessWidget {
                     }
                   },
                   onResolveConflict: (paths) => onResolveConflicts(paths),
-                  onShowDiffFullScreen: (file) =>
-                      controller.openWorkingCopyDiffTab(tab, file.path),
+                  // SVN parity: double-click shows the file's diff in the
+                  // expanded (diff-only) workspace, not in a new tab.
+                  onShowDiffFullScreen: (file) {
+                    controller.selectFile(tab, file.path);
+                    controller.setInspectorTab(InspectorTab.diff);
+                    controller.setDiffExpanded(true);
+                  },
                 ),
               ),
             ],
