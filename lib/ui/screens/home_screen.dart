@@ -1869,6 +1869,9 @@ class _RepositoryWorkspace extends StatelessWidget {
           onMovePane: (pane, target, {index}) =>
               controller.movePane(pane, target, index: index),
           onSelectPane: controller.selectPane,
+          onMinimizePane: controller.minimizePane,
+          onShowOnlyPane: controller.showOnlyPane,
+          onShowAllInDock: controller.showAllInDock,
           onSetCollapsed: controller.setDockCollapsed,
           onSetDockSize: controller.setDockSize,
           labelBuilder: (pane) =>

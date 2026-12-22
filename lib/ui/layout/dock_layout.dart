@@ -3,12 +3,14 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import 'pane_layout_model.dart';
 
-/// Thin strip shown in place of a collapsed dock: an expand button and
-/// quick-open icons for each pane assigned to that dock.
-/// Clicking the empty rest of the strip expands the dock too.
+/// Thin strip shown for any dock that has at least one minimized pane: an
+/// expand-all button and quick-open icons for each minimized pane in that dock.
+/// Clicking a pane icon solo-shows that pane; clicking the expand chevron or
+/// empty rest of the strip shows all panes in the dock.
 ///
 /// Adapted from Smart-SVN-Client's `_CollapsedPaneRail`, extended to also
-/// support a horizontal rail for [DockSlot.bottom].
+/// support a horizontal rail for [DockSlot.bottom] as well as drag-and-drop
+/// and context-menu moves for minimized panes.
 class CollapsedPaneRail extends StatelessWidget {
   const CollapsedPaneRail({
     super.key,
@@ -16,6 +18,9 @@ class CollapsedPaneRail extends StatelessWidget {
     required this.panes,
     required this.onExpand,
     required this.onSelectPane,
+    this.onMovePane,
+    this.onDragStarted,
+    this.onDragEnded,
   });
 
   static const double thickness = 28;
@@ -24,6 +29,22 @@ class CollapsedPaneRail extends StatelessWidget {
   final List<DockPane> panes;
   final VoidCallback onExpand;
   final ValueChanged<DockPane> onSelectPane;
+  final void Function(DockPane pane, DockSlot target, {int? index})? onMovePane;
+  final VoidCallback? onDragStarted;
+  final VoidCallback? onDragEnded;
+
+  void _showContextMenu(BuildContext context, DockPane pane, Offset globalPos) {
+    final onMove = onMovePane;
+    final host = ContextMenuHost.maybeOf(context);
+    if (onMove == null || host == null) return;
+    host.show(globalPos, [
+      for (final target in DockSlot.values)
+        ContextMenuItem(
+          label: 'Move to ${target.label}',
+          onPressed: target == slot ? null : () => onMove(pane, target),
+        ),
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -32,8 +53,10 @@ class CollapsedPaneRail extends StatelessWidget {
     final isBottom = slot == DockSlot.bottom;
     final isLeft = slot == DockSlot.left;
 
-    Widget button(IconData icon, String tooltip, VoidCallback onPressed) {
+    Widget iconButton(IconData icon, String tooltip, VoidCallback onPressed,
+        {Key? key}) {
       return IconButton(
+        key: key,
         tooltip: tooltip,
         icon: Icon(icon, size: 16),
         padding: EdgeInsets.zero,
@@ -42,6 +65,45 @@ class CollapsedPaneRail extends StatelessWidget {
           height: isBottom ? thickness : 30,
         ),
         onPressed: onPressed,
+      );
+    }
+
+    Widget paneButton(DockPane pane) {
+      final btn = iconButton(
+        pane.icon,
+        pane.label,
+        () => onSelectPane(pane),
+        key: Key('rail_pane_${pane.name}'),
+      );
+      if (onMovePane == null) return btn;
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onSecondaryTapUp: (d) => _showContextMenu(context, pane, d.globalPosition),
+        child: Draggable<DockPane>(
+          data: pane,
+          onDragStarted: onDragStarted,
+          onDragCompleted: onDragEnded,
+          onDragEnd: (_) => onDragEnded?.call(),
+          onDraggableCanceled: (_, _) => onDragEnded?.call(),
+          feedback: Material(
+            elevation: 4,
+            borderRadius: BorderRadius.circular(6),
+            color: theme.cardColor,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(pane.icon, size: 14),
+                  const SizedBox(width: 4),
+                  Text(pane.label, style: const TextStyle(fontSize: 12)),
+                ],
+              ),
+            ),
+          ),
+          childWhenDragging: Opacity(opacity: 0.4, child: btn),
+          child: btn,
+        ),
       );
     }
 
@@ -59,9 +121,13 @@ class CollapsedPaneRail extends StatelessWidget {
 
     final children = <Widget>[
       if (isBottom) const SizedBox(width: 3) else const SizedBox(height: 3),
-      button(expandIcon, expandTooltip, onExpand),
-      for (final pane in panes)
-        button(pane.icon, pane.label, () => onSelectPane(pane)),
+      iconButton(
+        expandIcon,
+        expandTooltip,
+        onExpand,
+        key: Key('expand_dock_${slot.name}_button'),
+      ),
+      for (final pane in panes) paneButton(pane),
       if (isBottom) const SizedBox(width: 6) else const SizedBox(height: 6),
       Expanded(
         child: GestureDetector(
@@ -133,7 +199,8 @@ class DockSplitter extends StatelessWidget {
 }
 
 /// Pill-tab strip for a dock. Supports clicking to select, right-clicking to
-/// move to another dock, and dragging tabs to reorder or move between docks.
+/// minimize or move to another dock, dragging tabs to reorder or move between
+/// docks, per-tab minimize button, and an overflow menu when narrow.
 class DockPaneTabStrip extends StatelessWidget {
   const DockPaneTabStrip({
     super.key,
@@ -141,6 +208,7 @@ class DockPaneTabStrip extends StatelessWidget {
     required this.panes,
     required this.activePane,
     required this.onSelectPane,
+    required this.onMinimizePane,
     required this.onMovePane,
     required this.onCollapse,
     required this.onDragStarted,
@@ -153,12 +221,170 @@ class DockPaneTabStrip extends StatelessWidget {
   final List<DockPane> panes;
   final DockPane? activePane;
   final ValueChanged<DockPane> onSelectPane;
+  final ValueChanged<DockPane> onMinimizePane;
   final void Function(DockPane pane, DockSlot target, {int? index}) onMovePane;
   final VoidCallback onCollapse;
   final VoidCallback onDragStarted;
   final VoidCallback onDragEnded;
   final bool isDragging;
   final String Function(DockPane pane)? labelBuilder;
+
+  static const double _overflowButtonWidth = 22;
+
+  /// Measures the rendered pixel width of a single [_DockPaneTab].
+  double _measureTabWidth(BuildContext context, String label, bool selected) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+        ),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    // margin(4) + padding(16) + border(2) + icon(13.5) + gap(4) + text + gap(2) + minBtn(16)
+    return 4 + 16 + 2 + 13.5 + 4 + painter.width + 2 + 16;
+  }
+
+  Future<void> _showOverflowMenu(
+    BuildContext context,
+    GlobalKey buttonKey,
+    List<DockPane> hidden,
+  ) async {
+    final box = buttonKey.currentContext?.findRenderObject() as RenderBox?;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (box == null || overlay == null) return;
+    final pos = box.localToGlobal(Offset(0, box.size.height), ancestor: overlay);
+    final selected = await showMenu<DockPane>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        pos.dx,
+        pos.dy,
+        overlay.size.width - pos.dx,
+        overlay.size.height - pos.dy,
+      ),
+      items: [
+        for (final pane in hidden)
+          PopupMenuItem<DockPane>(
+            value: pane,
+            height: 30,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(pane.icon, size: 14),
+                const SizedBox(width: 8),
+                Text(
+                  labelBuilder?.call(pane) ?? pane.label,
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+    if (selected != null) onSelectPane(selected);
+  }
+
+  Widget _buildTabRow(BuildContext context, double maxWidth) {
+    if (panes.isEmpty || maxWidth <= 0) return const SizedBox.shrink();
+
+    final widths = [
+      for (final p in panes)
+        _measureTabWidth(
+          context,
+          labelBuilder?.call(p) ?? p.label,
+          p == activePane,
+        ),
+    ];
+
+    double total = 0;
+    for (final w in widths) {
+      total += w;
+    }
+
+    List<int> visibleIndices;
+    if (total <= maxWidth) {
+      visibleIndices = [for (var i = 0; i < panes.length; i++) i];
+    } else {
+      final avail = maxWidth - _overflowButtonWidth;
+      final activeIndex = activePane == null ? -1 : panes.indexOf(activePane!);
+      visibleIndices = [];
+      double used = 0;
+      for (var i = 0; i < panes.length; i++) {
+        if (used + widths[i] <= avail) {
+          visibleIndices.add(i);
+          used += widths[i];
+        } else {
+          break;
+        }
+      }
+      // Ensure the active tab is always visible (in the last visible slot if needed).
+      if (activeIndex >= 0 && !visibleIndices.contains(activeIndex)) {
+        final activeW = widths[activeIndex];
+        while (visibleIndices.isNotEmpty && used + activeW > avail) {
+          final removed = visibleIndices.removeLast();
+          used -= widths[removed];
+        }
+        visibleIndices.add(activeIndex);
+      }
+    }
+
+    final visibleSet = visibleIndices.toSet();
+    final hidden = [
+      for (var i = 0; i < panes.length; i++)
+        if (!visibleSet.contains(i)) panes[i],
+    ];
+
+    final overflowKey = GlobalKey();
+    final cs = Theme.of(context).colorScheme;
+
+    return Row(
+      children: [
+        for (final i in visibleIndices)
+          _DockPaneTab(
+            key: Key('dock_tab_${panes[i].name}'),
+            pane: panes[i],
+            label: labelBuilder?.call(panes[i]) ?? panes[i].label,
+            slot: slot,
+            index: i,
+            selected: panes[i] == activePane,
+            isDragging: isDragging,
+            onSelect: () => onSelectPane(panes[i]),
+            onMinimize: () => onMinimizePane(panes[i]),
+            onMove: (target) => onMovePane(panes[i], target),
+            onDropBefore: (dragged) {
+              onDragEnded();
+              onMovePane(dragged, slot, index: i);
+            },
+            onDragStarted: onDragStarted,
+            onDragEnded: onDragEnded,
+          ),
+        if (hidden.isNotEmpty)
+          Tooltip(
+            message: '${hidden.length} more tab${hidden.length == 1 ? '' : 's'}',
+            child: InkWell(
+              key: overflowKey,
+              onTap: () => _showOverflowMenu(context, overflowKey, hidden),
+              child: SizedBox(
+                key: Key('dock_tab_overflow_${slot.name}'),
+                width: _overflowButtonWidth,
+                height: 26,
+                child: Center(
+                  child: Icon(
+                    Icons.expand_more,
+                    size: 14,
+                    color: cs.onSurface.withValues(alpha: 0.55),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -210,30 +436,9 @@ class DockPaneTabStrip extends StatelessWidget {
                 const SizedBox(width: 2),
               ],
               Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < panes.length; i++)
-                        _DockPaneTab(
-                          key: Key('dock_tab_${panes[i].name}'),
-                          pane: panes[i],
-                          label: labelBuilder?.call(panes[i]) ?? panes[i].label,
-                          slot: slot,
-                          index: i,
-                          selected: panes[i] == activePane,
-                          isDragging: isDragging,
-                          onSelect: () => onSelectPane(panes[i]),
-                          onMove: (target) => onMovePane(panes[i], target),
-                          onDropBefore: (dragged) {
-                            onDragEnded();
-                            onMovePane(dragged, slot, index: i);
-                          },
-                          onDragStarted: onDragStarted,
-                          onDragEnded: onDragEnded,
-                        ),
-                    ],
-                  ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) =>
+                      _buildTabRow(context, constraints.maxWidth),
                 ),
               ),
               if (slot != DockSlot.left) collapseButton,
@@ -245,7 +450,7 @@ class DockPaneTabStrip extends StatelessWidget {
   }
 }
 
-class _DockPaneTab extends StatelessWidget {
+class _DockPaneTab extends StatefulWidget {
   const _DockPaneTab({
     super.key,
     required this.pane,
@@ -255,6 +460,7 @@ class _DockPaneTab extends StatelessWidget {
     required this.selected,
     required this.isDragging,
     required this.onSelect,
+    required this.onMinimize,
     required this.onMove,
     required this.onDropBefore,
     required this.onDragStarted,
@@ -268,19 +474,31 @@ class _DockPaneTab extends StatelessWidget {
   final bool selected;
   final bool isDragging;
   final VoidCallback onSelect;
+  final VoidCallback onMinimize;
   final ValueChanged<DockSlot> onMove;
   final ValueChanged<DockPane> onDropBefore;
   final VoidCallback onDragStarted;
   final VoidCallback onDragEnded;
 
+  @override
+  State<_DockPaneTab> createState() => _DockPaneTabState();
+}
+
+class _DockPaneTabState extends State<_DockPaneTab> {
+  bool _hovered = false;
+
   void _showContextMenu(BuildContext context, Offset globalPosition) {
     final host = ContextMenuHost.maybeOf(context);
     if (host == null) return;
     host.show(globalPosition, [
+      ContextMenuItem(
+        label: 'Minimize',
+        onPressed: widget.onMinimize,
+      ),
       for (final target in DockSlot.values)
         ContextMenuItem(
           label: 'Move to ${target.label}',
-          onPressed: target == slot ? null : () => onMove(target),
+          onPressed: target == widget.slot ? null : () => widget.onMove(target),
         ),
     ]);
   }
@@ -289,17 +507,18 @@ class _DockPaneTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final showMinimize = widget.selected || _hovered;
 
     final pill = Container(
       margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: selected
+        color: widget.selected
             ? cs.primary.withValues(alpha: 0.16)
             : Colors.transparent,
         borderRadius: BorderRadius.circular(6),
         border: Border.all(
-          color: selected
+          color: widget.selected
               ? cs.primary.withValues(alpha: 0.45)
               : Colors.transparent,
         ),
@@ -308,21 +527,44 @@ class _DockPaneTab extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            pane.icon,
+            widget.pane.icon,
             size: 13.5,
-            color: selected
+            color: widget.selected
                 ? cs.primary
                 : cs.onSurface.withValues(alpha: 0.72),
           ),
           const SizedBox(width: 4),
           Text(
-            label,
+            widget.label,
             style: TextStyle(
               fontSize: 12,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              color: selected
+              fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
+              color: widget.selected
                   ? cs.primary
                   : cs.onSurface.withValues(alpha: 0.85),
+            ),
+          ),
+          const SizedBox(width: 2),
+          Opacity(
+            opacity: showMinimize ? 1.0 : 0.0,
+            child: Tooltip(
+              message: 'Minimize ${widget.pane.label}',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onMinimize,
+                child: SizedBox(
+                  key: Key('minimize_pane_${widget.pane.name}_button'),
+                  width: 16,
+                  height: 16,
+                  child: Center(
+                    child: Icon(
+                      Icons.remove,
+                      size: 12,
+                      color: cs.onSurface.withValues(alpha: 0.55),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         ],
@@ -330,36 +572,41 @@ class _DockPaneTab extends StatelessWidget {
     );
 
     return DragTarget<DockPane>(
-      onWillAcceptWithDetails: (details) => details.data != pane,
-      onAcceptWithDetails: (details) => onDropBefore(details.data),
+      onWillAcceptWithDetails: (details) => details.data != widget.pane,
+      onAcceptWithDetails: (details) => widget.onDropBefore(details.data),
       builder: (context, candidates, _) {
-        final showInsert = isDragging && candidates.isNotEmpty;
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onSelect,
-          onSecondaryTapUp: (d) => _showContextMenu(context, d.globalPosition),
-          child: Draggable<DockPane>(
-            data: pane,
-            onDragStarted: onDragStarted,
-            onDragCompleted: onDragEnded,
-            onDragEnd: (_) => onDragEnded(),
-            onDraggableCanceled: (_, _) => onDragEnded(),
-            feedback: Material(
-              elevation: 4,
-              borderRadius: BorderRadius.circular(8),
-              color: theme.cardColor,
-              child: pill,
-            ),
-            childWhenDragging: Opacity(opacity: 0.4, child: pill),
-            child: Container(
-              decoration: showInsert
-                  ? BoxDecoration(
-                      border: Border(
-                        left: BorderSide(color: cs.primary, width: 2),
-                      ),
-                    )
-                  : null,
-              child: pill,
+        final showInsert = widget.isDragging && candidates.isNotEmpty;
+        return MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onSelect,
+            onSecondaryTapUp: (d) =>
+                _showContextMenu(context, d.globalPosition),
+            child: Draggable<DockPane>(
+              data: widget.pane,
+              onDragStarted: widget.onDragStarted,
+              onDragCompleted: widget.onDragEnded,
+              onDragEnd: (_) => widget.onDragEnded(),
+              onDraggableCanceled: (_, _) => widget.onDragEnded(),
+              feedback: Material(
+                elevation: 4,
+                borderRadius: BorderRadius.circular(8),
+                color: theme.cardColor,
+                child: pill,
+              ),
+              childWhenDragging: Opacity(opacity: 0.4, child: pill),
+              child: Container(
+                decoration: showInsert
+                    ? BoxDecoration(
+                        border: Border(
+                          left: BorderSide(color: cs.primary, width: 2),
+                        ),
+                      )
+                    : null,
+                child: pill,
+              ),
             ),
           ),
         );
@@ -369,8 +616,8 @@ class _DockPaneTab extends StatelessWidget {
 }
 
 /// Renders the 3 dock slots (left, right, bottom) around a fixed [center]
-/// widget, complete with collapsed rails, splitters, tab strips, and
-/// drag-and-drop edge drop zones.
+/// widget, complete with side rails for minimized panes, splitters, tab
+/// strips, and drag-and-drop edge drop zones.
 class DockLayoutView extends StatefulWidget {
   const DockLayoutView({
     super.key,
@@ -381,6 +628,9 @@ class DockLayoutView extends StatefulWidget {
     required this.onSelectPane,
     required this.onSetCollapsed,
     required this.onSetDockSize,
+    this.onMinimizePane,
+    this.onShowOnlyPane,
+    this.onShowAllInDock,
     this.labelBuilder,
   });
 
@@ -391,6 +641,9 @@ class DockLayoutView extends StatefulWidget {
   final ValueChanged<DockPane> onSelectPane;
   final void Function(DockSlot slot, bool collapsed) onSetCollapsed;
   final void Function(DockSlot slot, double size) onSetDockSize;
+  final ValueChanged<DockPane>? onMinimizePane;
+  final ValueChanged<DockPane>? onShowOnlyPane;
+  final ValueChanged<DockSlot>? onShowAllInDock;
   final String Function(DockPane pane)? labelBuilder;
 
   @override
@@ -405,8 +658,8 @@ class _DockLayoutViewState extends State<DockLayoutView> {
     setState(() => _dragging = value);
   }
 
-  Widget _buildDock(DockSlot slot, List<DockPane> panes) {
-    final active = widget.layout.activePaneIn(slot) ?? panes.first;
+  Widget _buildDock(DockSlot slot, List<DockPane> shownPanes) {
+    final active = widget.layout.activePaneIn(slot) ?? shownPanes.first;
     final theme = Theme.of(context);
     return Container(
       key: Key('dock_container_${slot.name}'),
@@ -415,11 +668,13 @@ class _DockLayoutViewState extends State<DockLayoutView> {
         children: [
           DockPaneTabStrip(
             slot: slot,
-            panes: panes,
+            panes: shownPanes,
             activePane: active,
             isDragging: _dragging,
             labelBuilder: widget.labelBuilder,
             onSelectPane: widget.onSelectPane,
+            onMinimizePane: (pane) =>
+                widget.onMinimizePane?.call(pane),
             onMovePane: widget.onMovePane,
             onCollapse: () => widget.onSetCollapsed(slot, true),
             onDragStarted: () => _setDragging(true),
@@ -430,6 +685,31 @@ class _DockLayoutViewState extends State<DockLayoutView> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildRail(DockSlot slot, List<DockPane> minimizedPanes) {
+    return CollapsedPaneRail(
+      key: Key('dock_rail_${slot.name}'),
+      slot: slot,
+      panes: minimizedPanes,
+      onExpand: () {
+        if (widget.onShowAllInDock != null) {
+          widget.onShowAllInDock!(slot);
+        } else {
+          widget.onSetCollapsed(slot, false);
+        }
+      },
+      onSelectPane: (pane) {
+        if (widget.onShowOnlyPane != null) {
+          widget.onShowOnlyPane!(pane);
+        } else {
+          widget.onSelectPane(pane);
+        }
+      },
+      onMovePane: widget.onMovePane,
+      onDragStarted: () => _setDragging(true),
+      onDragEnded: () => _setDragging(false),
     );
   }
 
@@ -483,94 +763,67 @@ class _DockLayoutViewState extends State<DockLayoutView> {
   @override
   Widget build(BuildContext context) {
     final layout = widget.layout;
-    final leftPanes = layout.panesIn(DockSlot.left);
-    final rightPanes = layout.panesIn(DockSlot.right);
-    final bottomPanes = layout.panesIn(DockSlot.bottom);
-
-    final leftCollapsed = layout.isCollapsed(DockSlot.left);
-    final rightCollapsed = layout.isCollapsed(DockSlot.right);
-    final bottomCollapsed = layout.isCollapsed(DockSlot.bottom);
+    final leftShown = layout.shownPanesIn(DockSlot.left);
+    final leftMin = layout.minimizedPanesIn(DockSlot.left);
+    final rightShown = layout.shownPanesIn(DockSlot.right);
+    final rightMin = layout.minimizedPanesIn(DockSlot.right);
+    final bottomShown = layout.shownPanesIn(DockSlot.bottom);
+    final bottomMin = layout.minimizedPanesIn(DockSlot.bottom);
 
     final body = Column(
       children: [
         Expanded(
           child: Row(
             children: [
-              if (leftPanes.isNotEmpty)
-                if (leftCollapsed)
-                  CollapsedPaneRail(
-                    key: const Key('dock_rail_left'),
-                    slot: DockSlot.left,
-                    panes: leftPanes,
-                    onExpand: () =>
-                        widget.onSetCollapsed(DockSlot.left, false),
-                    onSelectPane: widget.onSelectPane,
-                  )
-                else ...[
-                  SizedBox(
-                    width: layout.sizeOf(DockSlot.left),
-                    child: _buildDock(DockSlot.left, leftPanes),
+              if (leftMin.isNotEmpty) _buildRail(DockSlot.left, leftMin),
+              if (leftShown.isNotEmpty) ...[
+                SizedBox(
+                  width: layout.sizeOf(DockSlot.left),
+                  child: _buildDock(DockSlot.left, leftShown),
+                ),
+                DockSplitter(
+                  key: const Key('dock_splitter_left'),
+                  axis: Axis.horizontal,
+                  onDrag: (dx) => widget.onSetDockSize(
+                    DockSlot.left,
+                    layout.sizeOf(DockSlot.left) + dx,
                   ),
-                  DockSplitter(
-                    key: const Key('dock_splitter_left'),
-                    axis: Axis.horizontal,
-                    onDrag: (dx) => widget.onSetDockSize(
-                      DockSlot.left,
-                      layout.sizeOf(DockSlot.left) + dx,
-                    ),
-                  ),
-                ],
+                ),
+              ],
               Expanded(child: widget.center),
-              if (rightPanes.isNotEmpty)
-                if (rightCollapsed)
-                  CollapsedPaneRail(
-                    key: const Key('dock_rail_right'),
-                    slot: DockSlot.right,
-                    panes: rightPanes,
-                    onExpand: () =>
-                        widget.onSetCollapsed(DockSlot.right, false),
-                    onSelectPane: widget.onSelectPane,
-                  )
-                else ...[
-                  DockSplitter(
-                    key: const Key('dock_splitter_right'),
-                    axis: Axis.horizontal,
-                    onDrag: (dx) => widget.onSetDockSize(
-                      DockSlot.right,
-                      layout.sizeOf(DockSlot.right) - dx,
-                    ),
+              if (rightShown.isNotEmpty) ...[
+                DockSplitter(
+                  key: const Key('dock_splitter_right'),
+                  axis: Axis.horizontal,
+                  onDrag: (dx) => widget.onSetDockSize(
+                    DockSlot.right,
+                    layout.sizeOf(DockSlot.right) - dx,
                   ),
-                  SizedBox(
-                    width: layout.sizeOf(DockSlot.right),
-                    child: _buildDock(DockSlot.right, rightPanes),
-                  ),
-                ],
+                ),
+                SizedBox(
+                  width: layout.sizeOf(DockSlot.right),
+                  child: _buildDock(DockSlot.right, rightShown),
+                ),
+              ],
+              if (rightMin.isNotEmpty) _buildRail(DockSlot.right, rightMin),
             ],
           ),
         ),
-        if (bottomPanes.isNotEmpty)
-          if (bottomCollapsed)
-            CollapsedPaneRail(
-              key: const Key('dock_rail_bottom'),
-              slot: DockSlot.bottom,
-              panes: bottomPanes,
-              onExpand: () => widget.onSetCollapsed(DockSlot.bottom, false),
-              onSelectPane: widget.onSelectPane,
-            )
-          else ...[
-            DockSplitter(
-              key: const Key('dock_splitter_bottom'),
-              axis: Axis.vertical,
-              onDrag: (dy) => widget.onSetDockSize(
-                DockSlot.bottom,
-                layout.sizeOf(DockSlot.bottom) - dy,
-              ),
+        if (bottomShown.isNotEmpty) ...[
+          DockSplitter(
+            key: const Key('dock_splitter_bottom'),
+            axis: Axis.vertical,
+            onDrag: (dy) => widget.onSetDockSize(
+              DockSlot.bottom,
+              layout.sizeOf(DockSlot.bottom) - dy,
             ),
-            SizedBox(
-              height: layout.sizeOf(DockSlot.bottom),
-              child: _buildDock(DockSlot.bottom, bottomPanes),
-            ),
-          ],
+          ),
+          SizedBox(
+            height: layout.sizeOf(DockSlot.bottom),
+            child: _buildDock(DockSlot.bottom, bottomShown),
+          ),
+        ],
+        if (bottomMin.isNotEmpty) _buildRail(DockSlot.bottom, bottomMin),
       ],
     );
 

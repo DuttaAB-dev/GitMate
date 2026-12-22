@@ -30,6 +30,24 @@ Widget _harness({
               });
               onChanged?.call(layout);
             },
+            onMinimizePane: (pane) {
+              setState(() {
+                layout = layout.minimizePane(pane);
+              });
+              onChanged?.call(layout);
+            },
+            onShowOnlyPane: (pane) {
+              setState(() {
+                layout = layout.showOnlyPane(pane);
+              });
+              onChanged?.call(layout);
+            },
+            onShowAllInDock: (slot) {
+              setState(() {
+                layout = layout.showAllInDock(slot);
+              });
+              onChanged?.call(layout);
+            },
             onSetCollapsed: (slot, collapsed) {
               setState(() {
                 layout = layout.setCollapsed(slot, collapsed);
@@ -51,7 +69,9 @@ Widget _harness({
 
 void main() {
   testWidgets('Project and Refs are tabs in the left dock', (tester) async {
-    await tester.pumpWidget(_harness(initial: PaneLayout.defaults()));
+    await tester.pumpWidget(
+      _harness(initial: PaneLayout.defaults().setDockSize(DockSlot.left, 360)),
+    );
 
     expect(find.byKey(const Key('dock_tab_project')), findsOneWidget);
     expect(find.byKey(const Key('dock_tab_refs')), findsOneWidget);
@@ -146,5 +166,73 @@ void main() {
     expect(find.byKey(const Key('dock_drop_zone_left')), findsNothing);
     expect(find.byKey(const Key('dock_drop_zone_right')), findsNothing);
     expect(find.byKey(const Key('dock_drop_zone_bottom')), findsNothing);
+  });
+
+  testWidgets('Minimize button moves tab to rail, rail icon solos, show-dock restores all', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _harness(
+        initial: PaneLayout.defaults()
+            .setDockSize(DockSlot.left, 320)
+            .setDockSize(DockSlot.right, 340),
+      ),
+    );
+
+    // Minimize active tab (project) in left dock.
+    await tester.tap(find.byKey(const Key('minimize_pane_project_button')));
+    await tester.pump();
+
+    expect(find.byKey(const Key('dock_rail_left')), findsOneWidget);
+    expect(find.byKey(const Key('rail_pane_project')), findsOneWidget);
+    expect(find.byKey(const Key('dock_container_left')), findsOneWidget);
+    expect(find.byKey(const Key('dock_tab_refs')), findsOneWidget);
+    expect(find.byKey(const Key('dock_tab_project')), findsNothing);
+    expect(find.text('BODY:refs'), findsOneWidget);
+
+    // Click rail icon for project -> solo-shows project, minimizes refs.
+    await tester.tap(find.byKey(const Key('rail_pane_project')));
+    await tester.pump();
+
+    expect(find.byKey(const Key('dock_tab_project')), findsOneWidget);
+    expect(find.byKey(const Key('dock_tab_refs')), findsNothing);
+    expect(find.byKey(const Key('rail_pane_refs')), findsOneWidget);
+    expect(find.text('BODY:project'), findsOneWidget);
+
+    // Click show-dock chevron -> un-minimizes all panes in left dock.
+    await tester.tap(find.byKey(const Key('expand_dock_left_button')));
+    await tester.pump();
+
+    expect(find.byKey(const Key('dock_rail_left')), findsNothing);
+    expect(find.byKey(const Key('dock_tab_project')), findsOneWidget);
+    expect(find.byKey(const Key('dock_tab_refs')), findsOneWidget);
+    expect(find.text('BODY:project'), findsOneWidget);
+  });
+
+  testWidgets('Overflow button appears at narrow width and keeps active tab visible', (
+    tester,
+  ) async {
+    // Narrow right dock with 4 tabs (diff, commit, history, blame).
+    final narrow = PaneLayout.defaults()
+        .setDockSize(DockSlot.right, 280)
+        .selectPane(DockPane.blame);
+    await tester.pumpWidget(_harness(initial: narrow));
+
+    // Active tab (blame) must remain visible even at narrow width.
+    expect(find.byKey(const Key('dock_tab_blame')), findsOneWidget);
+    final overflowBtn = find.byKey(const Key('dock_tab_overflow_right'));
+    expect(overflowBtn, findsOneWidget);
+
+    // Open overflow menu and pick Commit.
+    await tester.tap(overflowBtn);
+    await tester.pumpAndSettle();
+
+    final commitItem = find.text('Commit');
+    expect(commitItem, findsOneWidget);
+    await tester.tap(commitItem);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('dock_tab_commit')), findsOneWidget);
+    expect(find.text('BODY:commit'), findsOneWidget);
   });
 }

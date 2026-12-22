@@ -57,31 +57,42 @@ enum DockSlot {
 }
 
 /// Immutable state for dockable pane placement, ordering, active tabs,
-/// dock sizes, and collapsed state.
+/// dock sizes, and minimized state. A dock is collapsed when all of its
+/// panes are minimized.
 @immutable
 class PaneLayout {
   PaneLayout({
     required Map<DockSlot, List<DockPane>> docks,
     required Map<DockSlot, DockPane?> activePanes,
     required Map<DockSlot, double> dockSizes,
-    required Map<DockSlot, bool> collapsed,
+    Set<DockPane> minimized = const {},
+    Map<DockSlot, bool>? collapsed,
   }) : docks = {
          for (final slot in DockSlot.values)
            slot: List<DockPane>.unmodifiable(docks[slot] ?? const []),
        },
+       minimized = Set<DockPane>.unmodifiable({
+         ...minimized,
+         if (collapsed != null)
+           for (final slot in DockSlot.values)
+             if (collapsed[slot] ?? false) ...(docks[slot] ?? const []),
+       }),
        activePanes = {
          for (final slot in DockSlot.values)
            slot: _normalizeActive(
              docks[slot] ?? const [],
+             {
+               ...minimized,
+               if (collapsed != null)
+                 for (final s in DockSlot.values)
+                   if (collapsed[s] ?? false) ...(docks[s] ?? const []),
+             },
              activePanes[slot],
            ),
        },
        dockSizes = {
          for (final slot in DockSlot.values)
            slot: clampDockSize(slot, dockSizes[slot] ?? defaultSizeFor(slot)),
-       },
-       collapsed = {
-         for (final slot in DockSlot.values) slot: collapsed[slot] ?? false,
        };
 
   factory PaneLayout.defaults() => PaneLayout(
@@ -105,11 +116,6 @@ class PaneLayout {
       DockSlot.right: defaultRightWidth,
       DockSlot.bottom: defaultBottomHeight,
     },
-    collapsed: const {
-      DockSlot.left: false,
-      DockSlot.right: false,
-      DockSlot.bottom: false,
-    },
   );
 
   static const double defaultLeftWidth = 240;
@@ -128,24 +134,42 @@ class PaneLayout {
     DockSlot.bottom => size.clamp(120.0, 500.0),
   };
 
-  static DockPane? _normalizeActive(List<DockPane> panes, DockPane? candidate) {
-    if (panes.isEmpty) return null;
-    if (candidate != null && panes.contains(candidate)) return candidate;
-    return panes.first;
+  static DockPane? _normalizeActive(
+    List<DockPane> panes,
+    Set<DockPane> minimized,
+    DockPane? candidate,
+  ) {
+    final shown = panes.where((p) => !minimized.contains(p)).toList();
+    if (shown.isEmpty) return null;
+    if (candidate != null && shown.contains(candidate)) return candidate;
+    return shown.first;
   }
 
   final Map<DockSlot, List<DockPane>> docks;
   final Map<DockSlot, DockPane?> activePanes;
   final Map<DockSlot, double> dockSizes;
-  final Map<DockSlot, bool> collapsed;
+  final Set<DockPane> minimized;
 
   List<DockPane> panesIn(DockSlot slot) => docks[slot] ?? const [];
+
+  List<DockPane> shownPanesIn(DockSlot slot) =>
+      panesIn(slot).where((p) => !minimized.contains(p)).toList();
+
+  List<DockPane> minimizedPanesIn(DockSlot slot) =>
+      panesIn(slot).where((p) => minimized.contains(p)).toList();
+
+  bool isMinimized(DockPane pane) => minimized.contains(pane);
 
   DockPane? activePaneIn(DockSlot slot) => activePanes[slot];
 
   double sizeOf(DockSlot slot) => dockSizes[slot] ?? defaultSizeFor(slot);
 
-  bool isCollapsed(DockSlot slot) => collapsed[slot] ?? false;
+  /// A dock is collapsed exactly when all of its panes are minimized.
+  bool isCollapsed(DockSlot slot) {
+    final panes = panesIn(slot);
+    if (panes.isEmpty) return false;
+    return panes.every(minimized.contains);
+  }
 
   DockSlot slotOf(DockPane pane) {
     for (final slot in DockSlot.values) {
@@ -157,8 +181,9 @@ class PaneLayout {
   /// Whether [pane]'s dock is currently expanded (not collapsed).
   bool isDockExpandedFor(DockPane pane) => !isCollapsed(slotOf(pane));
 
-  /// Moves [pane] into [target] dock (optionally at [index]), making it active
-  /// and expanding [target].
+  /// Moves [pane] into [target] dock (optionally at [index]). If [pane] is
+  /// currently minimized, it stays minimized in [target]; otherwise it becomes
+  /// active in [target].
   PaneLayout movePane(DockPane pane, DockSlot target, {int? index}) {
     final nextDocks = {
       for (final slot in DockSlot.values) slot: List<DockPane>.from(panesIn(slot)),
@@ -179,20 +204,18 @@ class PaneLayout {
     dest.insert(insertAt, pane);
 
     final nextActive = Map<DockSlot, DockPane?>.from(activePanes);
-    nextActive[target] = pane;
-    if (nextActive[source] == pane) {
-      nextActive[source] =
-          nextDocks[source]!.isEmpty ? null : nextDocks[source]!.first;
+    if (!minimized.contains(pane)) {
+      nextActive[target] = pane;
     }
-
-    final nextCollapsed = Map<DockSlot, bool>.from(collapsed);
-    nextCollapsed[target] = false;
+    if (nextActive[source] == pane) {
+      nextActive[source] = null;
+    }
 
     return PaneLayout(
       docks: nextDocks,
       activePanes: nextActive,
       dockSizes: dockSizes,
-      collapsed: nextCollapsed,
+      minimized: minimized,
     );
   }
 
@@ -212,35 +235,87 @@ class PaneLayout {
       docks: nextDocks,
       activePanes: activePanes,
       dockSizes: dockSizes,
-      collapsed: collapsed,
+      minimized: minimized,
     );
   }
 
-  /// Selects [pane] in its dock and expands that dock if collapsed.
+  /// Un-minimizes [pane] (leaving other panes unchanged), selects it in its
+  /// dock, and opens that dock.
   PaneLayout selectPane(DockPane pane) {
     final slot = slotOf(pane);
     final nextActive = Map<DockSlot, DockPane?>.from(activePanes);
     nextActive[slot] = pane;
-    final nextCollapsed = Map<DockSlot, bool>.from(collapsed);
-    nextCollapsed[slot] = false;
+    final nextMinimized = Set<DockPane>.from(minimized)..remove(pane);
     return PaneLayout(
       docks: docks,
       activePanes: nextActive,
       dockSizes: dockSizes,
-      collapsed: nextCollapsed,
+      minimized: nextMinimized,
     );
   }
 
-  PaneLayout setCollapsed(DockSlot slot, bool value) {
-    if (isCollapsed(slot) == value) return this;
-    final nextCollapsed = Map<DockSlot, bool>.from(collapsed);
-    nextCollapsed[slot] = value;
+  /// Minimizes [pane] into its dock's side rail. The next shown pane becomes
+  /// active; if it was the last shown pane, the dock collapses.
+  PaneLayout minimizePane(DockPane pane) {
+    if (minimized.contains(pane)) return this;
+    final nextMinimized = Set<DockPane>.from(minimized)..add(pane);
     return PaneLayout(
       docks: docks,
       activePanes: activePanes,
       dockSizes: dockSizes,
-      collapsed: nextCollapsed,
+      minimized: nextMinimized,
     );
+  }
+
+  /// Shows only [pane] in its dock: un-minimizes [pane], minimizes every other
+  /// pane in that dock, and makes [pane] active.
+  PaneLayout showOnlyPane(DockPane pane) {
+    final slot = slotOf(pane);
+    final nextMinimized = Set<DockPane>.from(minimized);
+    for (final p in panesIn(slot)) {
+      if (p == pane) {
+        nextMinimized.remove(p);
+      } else {
+        nextMinimized.add(p);
+      }
+    }
+    final nextActive = Map<DockSlot, DockPane?>.from(activePanes);
+    nextActive[slot] = pane;
+    return PaneLayout(
+      docks: docks,
+      activePanes: nextActive,
+      dockSizes: dockSizes,
+      minimized: nextMinimized,
+    );
+  }
+
+  /// Un-minimizes all panes in [slot], keeping the previous active pane if
+  /// possible.
+  PaneLayout showAllInDock(DockSlot slot) {
+    final panes = panesIn(slot);
+    if (panes.every((p) => !minimized.contains(p))) return this;
+    final nextMinimized = Set<DockPane>.from(minimized)..removeAll(panes);
+    return PaneLayout(
+      docks: docks,
+      activePanes: activePanes,
+      dockSizes: dockSizes,
+      minimized: nextMinimized,
+    );
+  }
+
+  PaneLayout setCollapsed(DockSlot slot, bool value) {
+    if (value) {
+      final panes = panesIn(slot);
+      if (panes.isEmpty || panes.every(minimized.contains)) return this;
+      final nextMinimized = Set<DockPane>.from(minimized)..addAll(panes);
+      return PaneLayout(
+        docks: docks,
+        activePanes: activePanes,
+        dockSizes: dockSizes,
+        minimized: nextMinimized,
+      );
+    }
+    return showAllInDock(slot);
   }
 
   PaneLayout setDockSize(DockSlot slot, double size) {
@@ -252,12 +327,12 @@ class PaneLayout {
       docks: docks,
       activePanes: activePanes,
       dockSizes: nextSizes,
-      collapsed: collapsed,
+      minimized: minimized,
     );
   }
 
   Map<String, dynamic> toJson() => {
-    'version': 1,
+    'version': 2,
     'docks': {
       for (final slot in DockSlot.values)
         slot.name: [for (final p in panesIn(slot)) p.name],
@@ -268,9 +343,10 @@ class PaneLayout {
     'dockSizes': {
       for (final slot in DockSlot.values) slot.name: sizeOf(slot),
     },
-    'collapsed': {
-      for (final slot in DockSlot.values) slot.name: isCollapsed(slot),
-    },
+    'minimized': [
+      for (final p in DockPane.values)
+        if (minimized.contains(p)) p.name,
+    ],
   };
 
   static PaneLayout fromJson(Object? json) {
@@ -323,12 +399,32 @@ class PaneLayout {
       }
     }
 
+    final minimized = <DockPane>{};
+    final rawMinimized = json['minimized'];
+    if (rawMinimized is List) {
+      for (final item in rawMinimized) {
+        final p = parsePane(item);
+        if (p != null) minimized.add(p);
+      }
+    }
+
+    // Convert legacy `collapsed` map: a collapsed dock minimizes all its panes.
+    final rawCollapsed = json['collapsed'];
+    if (rawCollapsed is Map) {
+      for (final slot in DockSlot.values) {
+        final v = rawCollapsed[slot.name];
+        if (v is bool && v) {
+          minimized.addAll(docks[slot]!);
+        }
+      }
+    }
+
     final activePanes = <DockSlot, DockPane?>{};
     final rawActive = json['activePanes'];
     for (final slot in DockSlot.values) {
       final raw = rawActive is Map ? rawActive[slot.name] : null;
       final candidate = raw == 'inspector' ? DockPane.diff : parsePane(raw);
-      activePanes[slot] = _normalizeActive(docks[slot]!, candidate);
+      activePanes[slot] = _normalizeActive(docks[slot]!, minimized, candidate);
     }
 
     final dockSizes = <DockSlot, double>{};
@@ -338,18 +434,11 @@ class PaneLayout {
       dockSizes[slot] = v is num ? v.toDouble() : defaultSizeFor(slot);
     }
 
-    final collapsed = <DockSlot, bool>{};
-    final rawCollapsed = json['collapsed'];
-    for (final slot in DockSlot.values) {
-      final v = rawCollapsed is Map ? rawCollapsed[slot.name] : null;
-      collapsed[slot] = v is bool ? v : false;
-    }
-
     return PaneLayout(
       docks: docks,
       activePanes: activePanes,
       dockSizes: dockSizes,
-      collapsed: collapsed,
+      minimized: minimized,
     );
   }
 
@@ -385,10 +474,14 @@ class PaneLayout {
         DockSlot.right: rightPaneWidth ?? defaultRightWidth,
         DockSlot.bottom: defaultBottomHeight,
       },
-      collapsed: {
-        DockSlot.left: !leftPaneVisible,
-        DockSlot.right: !inspectorPaneVisible,
-        DockSlot.bottom: false,
+      minimized: {
+        if (!leftPaneVisible) ...const [DockPane.project, DockPane.refs],
+        if (!inspectorPaneVisible) ...const [
+          DockPane.diff,
+          DockPane.commit,
+          DockPane.history,
+          DockPane.blame,
+        ],
       },
     );
   }
@@ -397,23 +490,25 @@ class PaneLayout {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     if (other is! PaneLayout) return false;
+    if (!setEquals(minimized, other.minimized)) return false;
     for (final slot in DockSlot.values) {
       if (!listEquals(panesIn(slot), other.panesIn(slot))) return false;
       if (activePaneIn(slot) != other.activePaneIn(slot)) return false;
       if (sizeOf(slot) != other.sizeOf(slot)) return false;
-      if (isCollapsed(slot) != other.isCollapsed(slot)) return false;
     }
     return true;
   }
 
   @override
-  int get hashCode => Object.hashAll([
-    for (final slot in DockSlot.values)
-      Object.hash(
-        Object.hashAll(panesIn(slot)),
-        activePaneIn(slot),
-        sizeOf(slot),
-        isCollapsed(slot),
-      ),
-  ]);
+  int get hashCode => Object.hash(
+    Object.hashAllUnordered(minimized),
+    Object.hashAll([
+      for (final slot in DockSlot.values)
+        Object.hash(
+          Object.hashAll(panesIn(slot)),
+          activePaneIn(slot),
+          sizeOf(slot),
+        ),
+    ]),
+  );
 }

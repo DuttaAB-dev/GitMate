@@ -104,9 +104,67 @@ void main() {
 
       expect(migrated.isCollapsed(DockSlot.left), isTrue);
       expect(migrated.isCollapsed(DockSlot.right), isFalse);
-      expect(migrated.activePaneIn(DockSlot.left), DockPane.refs);
+      expect(migrated.activePaneIn(DockSlot.left), isNull);
       expect(migrated.sizeOf(DockSlot.left), 280);
       expect(migrated.sizeOf(DockSlot.right), 500);
+    });
+
+    test('minimizePane moves pane to minimized, picks next active, and collapses on last', () {
+      var layout = PaneLayout.defaults().minimizePane(DockPane.project);
+      expect(layout.isMinimized(DockPane.project), isTrue);
+      expect(layout.shownPanesIn(DockSlot.left), [DockPane.refs]);
+      expect(layout.minimizedPanesIn(DockSlot.left), [DockPane.project]);
+      expect(layout.activePaneIn(DockSlot.left), DockPane.refs);
+      expect(layout.isCollapsed(DockSlot.left), isFalse);
+
+      layout = layout.minimizePane(DockPane.refs);
+      expect(layout.isCollapsed(DockSlot.left), isTrue);
+      expect(layout.activePaneIn(DockSlot.left), isNull);
+    });
+
+    test('showOnlyPane solos target pane and showAllInDock restores all', () {
+      var layout = PaneLayout.defaults().setCollapsed(DockSlot.right, true);
+      expect(layout.isCollapsed(DockSlot.right), isTrue);
+
+      layout = layout.showOnlyPane(DockPane.history);
+      expect(layout.isCollapsed(DockSlot.right), isFalse);
+      expect(layout.shownPanesIn(DockSlot.right), [DockPane.history]);
+      expect(layout.minimizedPanesIn(DockSlot.right), [
+        DockPane.diff,
+        DockPane.commit,
+        DockPane.blame,
+      ]);
+      expect(layout.activePaneIn(DockSlot.right), DockPane.history);
+
+      layout = layout.showAllInDock(DockSlot.right);
+      expect(layout.minimizedPanesIn(DockSlot.right), isEmpty);
+      expect(layout.activePaneIn(DockSlot.right), DockPane.history);
+    });
+
+    test('fromJson migrates old collapsed map into minimized set', () {
+      final restored = PaneLayout.fromJson({
+        'docks': {
+          'left': ['project', 'refs'],
+          'right': ['diff', 'commit', 'history', 'blame'],
+          'bottom': [],
+        },
+        'collapsed': {
+          'left': true,
+          'right': false,
+          'bottom': false,
+        },
+      });
+      expect(restored.isCollapsed(DockSlot.left), isTrue);
+      expect(restored.minimized, {DockPane.project, DockPane.refs});
+      expect(restored.activePaneIn(DockSlot.left), isNull);
+    });
+
+    test('movePane keeps a minimized pane minimized in its new dock', () {
+      var layout = PaneLayout.defaults().minimizePane(DockPane.blame);
+      layout = layout.movePane(DockPane.blame, DockSlot.bottom);
+      expect(layout.slotOf(DockPane.blame), DockSlot.bottom);
+      expect(layout.isMinimized(DockPane.blame), isTrue);
+      expect(layout.isCollapsed(DockSlot.bottom), isTrue);
     });
   });
 }

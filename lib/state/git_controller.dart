@@ -2782,6 +2782,20 @@ class GitController extends ChangeNotifier {
     _applyPaneLayout(_paneLayout.selectPane(pane));
   }
 
+  void minimizePane(DockPane pane) {
+    _applyPaneLayout(_paneLayout.minimizePane(pane));
+  }
+
+  void showOnlyPane(DockPane pane) {
+    final tab = inspectorTabForDockPane(pane);
+    if (tab != null) _inspectorTab = tab;
+    _applyPaneLayout(_paneLayout.showOnlyPane(pane));
+  }
+
+  void showAllInDock(DockSlot slot) {
+    _applyPaneLayout(_paneLayout.showAllInDock(slot));
+  }
+
   void setDockCollapsed(DockSlot slot, bool collapsed) {
     _applyPaneLayout(_paneLayout.setCollapsed(slot, collapsed));
   }
@@ -2810,7 +2824,7 @@ class GitController extends ChangeNotifier {
   void setLeftPaneVisible(bool value) {
     final slot = _paneLayout.slotOf(DockPane.project);
     final next = value
-        ? _paneLayout.selectPane(DockPane.project)
+        ? _paneLayout.showAllInDock(slot)
         : _paneLayout.setCollapsed(slot, true);
     _applyPaneLayout(next);
   }
@@ -2823,7 +2837,7 @@ class GitController extends ChangeNotifier {
     final pane = dockPaneForInspectorTab(_inspectorTab);
     final slot = _paneLayout.slotOf(pane);
     final next = value
-        ? _paneLayout.selectPane(pane)
+        ? _paneLayout.showAllInDock(slot)
         : _paneLayout.setCollapsed(slot, true);
     _applyPaneLayout(next);
   }
