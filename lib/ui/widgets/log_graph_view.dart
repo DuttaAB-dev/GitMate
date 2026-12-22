@@ -13,6 +13,7 @@ import '../../state/git_controller.dart';
 import '../../state/git_controller_refs_ext.dart';
 import '../dialogs/rebase_dialog.dart';
 import 'min_width_scroll.dart';
+import 'pinned_vertical_scrollbar.dart';
 
 /// Virtualised Log & Commit Graph view with 500-commit paging, full filters
 /// (branch, message, author, path, pickaxe `-S`, date range, first-parent,
@@ -636,15 +637,21 @@ class _LogGraphViewState extends State<LogGraphView> {
                             Expanded(
                               child: _rows.isEmpty && _loading
                                   ? const Center(child: DelayedSpinner())
-                                  : ListView.builder(
-                                      controller: _scrollCtrl,
-                                      itemCount: _rows.length,
-                                      itemExtent: _rowHeight,
-                                      itemBuilder: (context, i) => _buildRow(
-                                        theme,
-                                        palette,
-                                        _rows[i],
-                                        graphWidth,
+                                  : PinnedVerticalScrollbar(
+                                      vertical: _scrollCtrl,
+                                      horizontal: _hScrollCtrl,
+                                      contentWidth: width,
+                                      viewportWidth: constraints.maxWidth,
+                                      child: ListView.builder(
+                                        controller: _scrollCtrl,
+                                        itemCount: _rows.length,
+                                        itemExtent: _rowHeight,
+                                        itemBuilder: (context, i) => _buildRow(
+                                          theme,
+                                          palette,
+                                          _rows[i],
+                                          graphWidth,
+                                        ),
                                       ),
                                     ),
                             ),

@@ -874,50 +874,84 @@ class _InspectorPaneState extends State<InspectorPane> {
     );
   }
 
+  /// Hunk actions; icons instead of labels when the header bar is narrow.
   Widget _buildHunkTrailingActions(DiffFile file, DiffHunk hunk) {
-    final isStaged = _diffSource == _DiffSource.staged;
-    final compactStyle = TextButton.styleFrom(
-      visualDensity: VisualDensity.compact,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      minimumSize: const Size(0, 20),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    );
-    if (isStaged) {
-      return TextButton(
-        style: compactStyle,
-        onPressed: () => _applyHunk(file, hunk, cached: true, reverse: true),
-        child: const Text('Unstage hunk', style: TextStyle(fontSize: 11)),
-      );
-    }
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        TextButton(
-          style: compactStyle,
-          onPressed: () => _applyHunk(file, hunk, cached: true, reverse: false),
-          child: const Text('Stage hunk', style: TextStyle(fontSize: 11)),
-        ),
-        TextButton(
-          style: compactStyle,
-          onPressed: () async {
-            final ok = await showAppConfirmDialog(
-              context,
-              title: 'Discard hunk',
-              message: 'Discard this hunk? This cannot be undone.',
-              confirmLabel: 'Discard',
-              destructive: true,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        Widget action(
+          String label,
+          IconData icon,
+          VoidCallback onPressed, {
+          required double labelsWidth,
+          Color? color,
+        }) {
+          if (constraints.maxWidth < labelsWidth) {
+            return IconButton(
+              tooltip: label,
+              icon: Icon(
+                icon,
+                size: 14,
+                color: color ?? Theme.of(context).colorScheme.primary,
+              ),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 22, height: 20),
+              style: IconButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: onPressed,
             );
-            if (ok) {
-              await _applyHunk(file, hunk, cached: false, reverse: true);
-            }
-          },
-          child: const Text(
-            'Discard',
-            style: TextStyle(fontSize: 11, color: Color(0xFFF85149)),
-          ),
-        ),
-      ],
+          }
+          return TextButton(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: const Size(0, 20),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: onPressed,
+            child: Text(label, style: TextStyle(fontSize: 11, color: color)),
+          );
+        }
+
+        if (_diffSource == _DiffSource.staged) {
+          return action(
+            'Unstage hunk',
+            Icons.remove,
+            () => _applyHunk(file, hunk, cached: true, reverse: true),
+            labelsWidth: 100,
+          );
+        }
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            action(
+              'Stage hunk',
+              Icons.add,
+              () => _applyHunk(file, hunk, cached: true, reverse: false),
+              labelsWidth: 150,
+            ),
+            action(
+              'Discard',
+              Icons.undo,
+              () => _discardHunk(file, hunk),
+              labelsWidth: 150,
+              color: const Color(0xFFF85149),
+            ),
+          ],
+        );
+      },
     );
+  }
+
+  Future<void> _discardHunk(DiffFile file, DiffHunk hunk) async {
+    final ok = await showAppConfirmDialog(
+      context,
+      title: 'Discard hunk',
+      message: 'Discard this hunk? This cannot be undone.',
+      confirmLabel: 'Discard',
+      destructive: true,
+    );
+    if (ok) await _applyHunk(file, hunk, cached: false, reverse: true);
   }
 
   Widget _buildImagePreview() {

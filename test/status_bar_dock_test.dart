@@ -1,12 +1,16 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:smart_git_client/models/git_models.dart';
 import 'package:smart_git_client/services/git_runner.dart';
 import 'package:smart_git_client/services/git_service.dart';
 import 'package:smart_git_client/state/git_controller.dart';
 import 'package:smart_git_client/ui/layout/dock_layout.dart';
 import 'package:smart_git_client/ui/widgets/console_pane.dart';
 import 'package:smart_git_client/ui/widgets/diff_tab_view.dart';
+import 'package:smart_git_client/ui/widgets/file_status_table.dart';
 import 'package:smart_git_client/ui/widgets/log_graph_view.dart';
+import 'package:smart_git_client/ui/widgets/pinned_vertical_scrollbar.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 CommandLogEntry _entry(String cmd, String? dir) => CommandLogEntry(
@@ -298,5 +302,95 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const Key('expand_dock_bottom_button')), findsNothing);
+  });
+
+  testWidgets('pill icons are equally far from the pill edges', (tester) async {
+    await tester.pumpWidget(_harness(PaneLayout.defaults()));
+    final tab = find.byKey(const Key('dock_tab_project'));
+    final pill = tester.getRect(
+      find.descendant(
+        of: tab,
+        matching: find.byWidgetPredicate(
+          (w) => w is DecoratedBox &&
+              (w.decoration as BoxDecoration).borderRadius != null,
+        ),
+      ),
+    );
+    final icon = tester.getRect(
+      find.descendant(of: tab, matching: find.byIcon(DockPane.project.icon)),
+    );
+    final minus = tester.getRect(
+      find.descendant(of: tab, matching: find.byIcon(Icons.remove)),
+    );
+    // The minus glyph fills only the middle of its box: ~2.5px blank a side.
+    final right = pill.right - minus.right + 2.5;
+    expect(right, closeTo(icon.left - pill.left, 1.0));
+  });
+
+  testWidgets('table scrollbar spans the list and stays at the visible edge', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final c = GitController(gitService: GitService(runner: _NoopRunner()));
+    addTearDown(c.dispose);
+    final tab = RepoTabState(repoRoot: '/r/a')
+      ..files = [
+        for (var i = 0; i < 80; i++)
+          GitFileStatus(
+            path: 'dir/file_$i.txt',
+            indexStatus: ' ',
+            worktreeStatus: 'M',
+          ),
+      ];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.linux),
+        home: ContextMenuHost(
+          child: Scaffold(body: FileStatusTable(controller: c, tab: tab)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final list = tester.getRect(find.byType(ListView));
+    final bar = find.descendant(
+      of: find.byType(PinnedVerticalScrollbar),
+      matching: find.byType(Scrollbar),
+    );
+    // Starts below the header row and reaches the bottom of the table.
+    expect(tester.getRect(bar).top, list.top);
+    expect(tester.getRect(bar).bottom, 400);
+
+    // Dragging from the top of the visible right edge all the way down
+    // reaches the last row, before and after scrolling sideways.
+    final position = tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+    for (final sideways in [0.0, 60.0]) {
+      tester
+          .widget<SingleChildScrollView>(find.byType(SingleChildScrollView))
+          .controller!
+          .jumpTo(sideways);
+      position.jumpTo(1);
+      await tester.pump();
+      // Let the bar fade in; a hidden one cannot be dragged.
+      await tester.pump(const Duration(milliseconds: 400));
+      final g = await tester.startGesture(
+        Offset(396, list.top + 6),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await g.moveBy(Offset(0, list.height));
+      await tester.pump();
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(position.pixels, position.maxScrollExtent, reason: '$sideways');
+    }
   });
 }

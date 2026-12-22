@@ -11,6 +11,7 @@ import '../../models/git_models.dart';
 import '../../state/file_author_cache.dart';
 import '../../state/git_controller.dart';
 import '../dialogs/export_review_dialog.dart';
+import 'pinned_vertical_scrollbar.dart';
 
 /// Full-parity Git file status table adapted directly from `Smart-SVN-Client`'s
 /// `FileStatusTable`, featuring:
@@ -1405,31 +1406,35 @@ class _HorizontalScrollFrameState extends State<_HorizontalScrollFrame> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final scrollsHorizontally = constraints.maxWidth < widget.minWidth;
+        final contentWidth = math.max(widget.minWidth, constraints.maxWidth);
         return ScrollConfiguration(
           behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
           child: Scrollbar(
-            controller: _vertical,
+            controller: _horizontal,
+            thumbVisibility: scrollsHorizontally,
+            trackVisibility: scrollsHorizontally,
             notificationPredicate: (n) =>
-                n.depth == 1 && n.metrics.axis == Axis.vertical,
-            child: Scrollbar(
+                n.depth == 0 && n.metrics.axis == Axis.horizontal,
+            child: SingleChildScrollView(
               controller: _horizontal,
-              thumbVisibility: scrollsHorizontally,
-              trackVisibility: scrollsHorizontally,
-              notificationPredicate: (n) =>
-                  n.depth == 0 && n.metrics.axis == Axis.horizontal,
-              child: SingleChildScrollView(
-                controller: _horizontal,
-                scrollDirection: Axis.horizontal,
-                child: SizedBox(
-                  key: const Key('file_table_content'),
-                  width: math.max(widget.minWidth, constraints.maxWidth),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      widget.header,
-                      Expanded(child: widget.bodyBuilder(_vertical)),
-                    ],
-                  ),
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                key: const Key('file_table_content'),
+                width: contentWidth,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    widget.header,
+                    Expanded(
+                      child: PinnedVerticalScrollbar(
+                        vertical: _vertical,
+                        horizontal: _horizontal,
+                        contentWidth: contentWidth,
+                        viewportWidth: constraints.maxWidth,
+                        child: widget.bodyBuilder(_vertical),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

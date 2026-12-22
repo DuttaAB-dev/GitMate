@@ -302,8 +302,8 @@ class DockPaneTabStrip extends StatelessWidget {
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
     )..layout();
-    // margin(4) + padding(16) + border(2) + icon(13.5) + gap(4) + text + gap(2) + minBtn(16)
-    return 4 + 16 + 2 + 13.5 + 4 + painter.width + 2 + 16;
+    // margin(4) + padding(12) + border(2) + icon(13.5) + gap(4) + text + gap(2) + minBtn(16)
+    return 4 + 12 + 2 + 13.5 + 4 + painter.width + 2 + 16;
   }
 
   Future<void> _showOverflowMenu(
@@ -574,7 +574,9 @@ class _DockPaneTabState extends State<_DockPaneTab> {
 
     final pill = Container(
       margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      // Less on the right: the minimize button's box already pads its icon,
+      // so both icons end up equally far from the pill's edges.
+      padding: const EdgeInsets.fromLTRB(8, 3, 4, 3),
       decoration: BoxDecoration(
         color: widget.selected
             ? cs.primary.withValues(alpha: 0.16)
