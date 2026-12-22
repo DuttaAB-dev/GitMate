@@ -298,18 +298,19 @@ class _PullRequestsViewState extends State<PullRequestsView> {
           ),
           child: Row(
             children: [
-              AppTabStrip(
-                tabs: [
-                  AppTabItem('${noun}s', icon: Icons.merge_type),
-                  const AppTabItem('Issues', icon: Icons.bug_report_outlined),
-                ],
-                selectedIndex: _section,
-                onSelected: (i) {
-                  setState(() => _section = i);
-                  _loadList();
-                },
+              Expanded(
+                child: AppTabStrip(
+                  tabs: [
+                    AppTabItem('${noun}s', icon: Icons.merge_type),
+                    const AppTabItem('Issues', icon: Icons.bug_report_outlined),
+                  ],
+                  selectedIndex: _section,
+                  onSelected: (i) {
+                    setState(() => _section = i);
+                    _loadList();
+                  },
+                ),
               ),
-              const Spacer(),
               if (_section == 0) ...[
                 SizedBox(
                   width: 120,
@@ -397,10 +398,11 @@ class _PullRequestsViewState extends State<PullRequestsView> {
   }
 
   Widget _buildPrList(ThemeData theme) {
+    final noun = _provider?.capabilities.changeRequestNoun ?? 'Pull Request';
     if (_prs.isEmpty && !_loading) {
       return Center(
         child: Text(
-          'No matching requests.',
+          'No matching ${noun.toLowerCase()}s.',
           style: TextStyle(color: theme.textTheme.bodySmall?.color),
         ),
       );
@@ -439,8 +441,11 @@ class _PullRequestsViewState extends State<PullRequestsView> {
   Widget _buildPrDetail(ThemeData theme) {
     final pr = _selectedPr;
     final detail = _detail;
+    final noun = _provider?.capabilities.changeRequestNoun ?? 'Pull Request';
     if (pr == null) {
-      return const Center(child: Text('Select a pull request to view details.'));
+      return Center(
+        child: Text('Select a ${noun.toLowerCase()} to view details.'),
+      );
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
