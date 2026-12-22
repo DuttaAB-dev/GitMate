@@ -8,13 +8,13 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import '../../models/git_models.dart';
 import '../../services/patch_builder.dart';
 import '../../state/git_controller.dart';
-import '../dialogs/export_review_dialog.dart';
 import '../dialogs/conflict_resolver_dialog.dart';
+import '../dialogs/export_review_dialog.dart';
 import '../dialogs/stage_lines_dialog.dart';
 
 enum _DiffSource { unstaged, staged, head }
 
-/// Full-parity right-hand inspector pane adapted from `Smart-SVN-Client`,
+/// Right-hand inspector pane ported from `Smart-SVN-Client`,
 /// with **Diff | Commit | History | Blame** tabs.
 class InspectorPane extends StatefulWidget {
   const InspectorPane({
@@ -31,12 +31,24 @@ class InspectorPane extends StatefulWidget {
   final RepoTabState tab;
   final bool isDiffExpanded;
   final VoidCallback? onToggleDiffExpand;
+
+  /// Hides the inspector pane; shows a collapse button in the header when set.
   final VoidCallback? onCollapse;
+
+  /// Called when the user clicks a blame line to jump to its commit in the log.
   final ValueChanged<String>? onJumpToCommit;
 
   @override
   State<InspectorPane> createState() => _InspectorPaneState();
 }
+
+/// Inspector tabs in the order they appear in the tab strip.
+const _inspectorTabs = [
+  InspectorTab.diff,
+  InspectorTab.commit,
+  InspectorTab.history,
+  InspectorTab.blame,
+];
 
 class _InspectorPaneState extends State<InspectorPane> {
   _DiffSource _diffSource = _DiffSource.unstaged;
@@ -49,9 +61,9 @@ class _InspectorPaneState extends State<InspectorPane> {
   Uint8List? _newImageBytes;
 
   // Commit tab state
-  late final TextEditingController _msgCtrl = TextEditingController(
+  late final TextEditingController _commitMsgCtrl = TextEditingController(
     text: widget.tab.commitMessageDraft,
-  )..addListener(_storeDraft);
+  )..addListener(_storeCommitDraft);
   final TextEditingController _authorCtrl = TextEditingController();
   bool _amend = false;
   late bool _signoff = widget.controller.signOffDefault;
@@ -61,42 +73,29 @@ class _InspectorPaneState extends State<InspectorPane> {
   String? _commitError;
 
   // History tab state
-  String? _historyPath;
-  String? _historyError;
-  final TextEditingController _historySearchCtrl = TextEditingController();
-  List<GitCommit> _history = const [];
-  GitCommit? _selectedCommit;
-  List<DiffFile> _historyDiff = const [];
-  bool _historyLoading = false;
+  final TextEditingController _logSearchCtrl = TextEditingController();
+  bool _historyScopeToFile = false;
+  String? _historyKey;
+  String? _logError;
+  bool _logLoading = false;
+  List<GitCommit> _logEntries = const [];
+  GitCommit? _selectedLogEntry;
+  List<DiffFile> _selectedLogDiffFiles = const [];
+  bool _selectedLogDiffLoading = false;
+  String? _selectedLogDiffError;
 
   // Blame tab state
   String? _blameKey;
-  List<GitBlameLine> _blame = const [];
+  List<GitBlameLine> _blameLines = const [];
   bool _blameLoading = false;
+  String? _blameError;
 
   static const _imageExts = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'};
 
-  void _storeDraft() => widget.tab.commitMessageDraft = _msgCtrl.text;
-
-  @override
-  void didUpdateWidget(covariant InspectorPane oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.tab, widget.tab)) {
-      _msgCtrl.text = widget.tab.commitMessageDraft;
-      _loadedKey = null;
-      _historyPath = null;
-      _historyError = null;
-      _blameKey = null;
-    }
-  }
-
-  @override
-  void dispose() {
-    _msgCtrl.dispose();
-    _authorCtrl.dispose();
-    _historySearchCtrl.dispose();
-    super.dispose();
-  }
+  /// The draft lives on the tab so it survives this pane being rebuilt,
+  /// e.g. while an editor tab is shown.
+  void _storeCommitDraft() =>
+      widget.tab.commitMessageDraft = _commitMsgCtrl.text;
 
   GitFileStatus? get _focusedFile =>
       widget.tab.focusedPath == null
@@ -105,6 +104,27 @@ class _InspectorPaneState extends State<InspectorPane> {
 
   bool _isImage(String path) =>
       _imageExts.contains(p.extension(path).toLowerCase());
+
+  @override
+  void didUpdateWidget(covariant InspectorPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.tab, widget.tab)) {
+      _commitMsgCtrl.text = widget.tab.commitMessageDraft;
+      _loadedKey = null;
+      _historyKey = null;
+      _logError = null;
+      _blameKey = null;
+      _blameError = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _commitMsgCtrl.dispose();
+    _authorCtrl.dispose();
+    _logSearchCtrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _ensureDiffLoaded() async {
     final file = _focusedFile;
@@ -120,6 +140,7 @@ class _InspectorPaneState extends State<InspectorPane> {
         _diffError = null;
         _oldImageBytes = null;
         _newImageBytes = null;
+        _diffLoading = false;
       });
       return;
     }
@@ -213,61 +234,79 @@ class _InspectorPaneState extends State<InspectorPane> {
   }
 
   Future<void> _ensureHistoryLoaded({bool force = false}) async {
-    final path = widget.tab.focusedPath;
-    if (path == null || (!force && path == _historyPath)) return;
-    _historyPath = path;
+    final tab = widget.tab;
+    final path = _historyScopeToFile ? tab.focusedPath : null;
+    final q = _logSearchCtrl.text.trim();
+    final key = '${tab.repoRoot}|${path ?? '*'}|$q';
+    if (!force && key == _historyKey) return;
+    _historyKey = key;
+
     setState(() {
-      _historyLoading = true;
-      _historyError = null;
-      _history = const [];
-      _selectedCommit = null;
-      _historyDiff = const [];
+      _logLoading = true;
+      _logError = null;
+      _logEntries = const [];
+      _selectedLogEntry = null;
+      _selectedLogDiffFiles = const [];
+      _selectedLogDiffError = null;
     });
+
     try {
-      final q = _historySearchCtrl.text.trim();
       final commits = await widget.controller.gitService.log(
-        widget.tab.repoRoot,
+        tab.repoRoot,
         path: path,
-        follow: true,
+        follow: path != null,
         grep: q.isEmpty ? null : q,
         maxCount: 200,
       );
-      if (mounted && _historyPath == path) {
+      if (mounted && _historyKey == key) {
         setState(() {
-          _history = commits;
-          _historyLoading = false;
+          _logEntries = commits;
+          _logLoading = false;
         });
       }
     } catch (e) {
-      if (mounted && _historyPath == path) {
+      if (mounted && _historyKey == key) {
         setState(() {
-          _historyError = e.toString();
-          _historyLoading = false;
+          _logError = e.toString();
+          _logLoading = false;
         });
       }
     }
   }
 
-  Future<void> _selectHistoryCommit(GitCommit commit) async {
+  Future<void> _selectLogEntry(GitCommit entry) async {
     setState(() {
-      _selectedCommit = commit;
-      _historyDiff = const [];
+      _selectedLogEntry = entry;
+      _selectedLogDiffFiles = const [];
+      _selectedLogDiffError = null;
+      _selectedLogDiffLoading = true;
     });
     try {
       final opts = widget.controller.displayDiffOptions;
+      final scopePath = _historyScopeToFile ? widget.tab.focusedPath : null;
       final diff = await widget.controller.gitService.diffCommit(
         widget.tab.repoRoot,
-        commit.sha,
-        path: _historyPath,
+        entry.sha,
+        path: scopePath,
         ignoreWhitespace: opts.ignoreWhitespace,
         contextLines: opts.contextLines,
         wordDiff: opts.wordDiff,
         renameDetection: opts.renameDetection,
       );
-      if (mounted && _selectedCommit?.sha == commit.sha) {
-        setState(() => _historyDiff = diff.files);
+      if (mounted && _selectedLogEntry?.sha == entry.sha) {
+        setState(() {
+          _selectedLogDiffFiles = diff.files;
+          _selectedLogDiffLoading = false;
+        });
       }
-    } catch (_) {}
+    } catch (e) {
+      if (mounted && _selectedLogEntry?.sha == entry.sha) {
+        setState(() {
+          _selectedLogDiffError = e.toString();
+          _selectedLogDiffLoading = false;
+        });
+      }
+    }
   }
 
   Future<void> _ensureBlameLoaded() async {
@@ -280,7 +319,8 @@ class _InspectorPaneState extends State<InspectorPane> {
     _blameKey = key;
     setState(() {
       _blameLoading = true;
-      _blame = const [];
+      _blameError = null;
+      _blameLines = const [];
     });
     try {
       final lines = await widget.controller.gitService.blame(
@@ -289,13 +329,16 @@ class _InspectorPaneState extends State<InspectorPane> {
       );
       if (mounted && _blameKey == key) {
         setState(() {
-          _blame = lines;
+          _blameLines = lines;
           _blameLoading = false;
         });
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted && _blameKey == key) {
-        setState(() => _blameLoading = false);
+        setState(() {
+          _blameError = e.toString();
+          _blameLoading = false;
+        });
       }
     }
   }
@@ -331,7 +374,7 @@ class _InspectorPaneState extends State<InspectorPane> {
       if (tpl == null || tpl.trim().isEmpty) {
         DesktopUtils.showToast(context, 'No commit.template configured.');
       } else {
-        _msgCtrl.text = tpl;
+        _commitMsgCtrl.text = tpl;
         setState(() {});
       }
     } catch (e) {
@@ -341,7 +384,7 @@ class _InspectorPaneState extends State<InspectorPane> {
 
   Future<void> _doCommit({bool push = false}) async {
     final tab = widget.tab;
-    final msg = _msgCtrl.text.trim();
+    final msg = _commitMsgCtrl.text.trim();
     if (msg.isEmpty) {
       setState(() => _commitError = 'Enter a commit message.');
       return;
@@ -398,7 +441,7 @@ class _InspectorPaneState extends State<InspectorPane> {
       if (shouldPush) {
         await widget.controller.pushTab(tab);
       }
-      _msgCtrl.clear();
+      _commitMsgCtrl.clear();
       _amend = false;
       if (mounted) {
         DesktopUtils.showToast(
@@ -424,11 +467,33 @@ class _InspectorPaneState extends State<InspectorPane> {
     return '${diff.inDays ~/ 365}y';
   }
 
+  Color _statusLetterColor(GitFileStatus f, Brightness brightness) {
+    final code = f.indexStatus.trim().isNotEmpty
+        ? f.indexStatus.trim()
+        : f.worktreeStatus.trim();
+    final isDark = brightness == Brightness.dark;
+    return switch (code) {
+      'A' || '?' => isDark ? const Color(0xFF3FB950) : const Color(0xFF1A7F37),
+      'D' => isDark ? const Color(0xFFF85149) : const Color(0xFFCF222E),
+      'R' || 'C' => isDark ? const Color(0xFFBC8CFF) : const Color(0xFF8250DF),
+      'U' => isDark ? const Color(0xFFD29922) : const Color(0xFF9A6700),
+      _ => isDark ? const Color(0xFF58A6FF) : const Color(0xFF0969DA),
+    };
+  }
+
+  String _statusLetter(GitFileStatus f) {
+    final idx = f.indexStatus.trim();
+    if (idx.isNotEmpty) return idx;
+    final wt = f.worktreeStatus.trim();
+    return wt.isNotEmpty ? wt : 'M';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final activeTab = widget.controller.inspectorTab;
     final stagedCount = widget.tab.files.where((f) => f.isStaged).length;
+
     if (activeTab == InspectorTab.diff) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _ensureDiffLoaded());
     } else if (activeTab == InspectorTab.history) {
@@ -454,9 +519,9 @@ class _InspectorPaneState extends State<InspectorPane> {
               const AppTabItem('History', icon: Icons.history),
               const AppTabItem('Blame', icon: Icons.manage_search),
             ],
-            selectedIndex: activeTab.index,
+            selectedIndex: _inspectorTabs.indexOf(activeTab),
             onSelected: (i) =>
-                widget.controller.setInspectorTab(InspectorTab.values[i]),
+                widget.controller.setInspectorTab(_inspectorTabs[i]),
             trailing: widget.onCollapse == null
                 ? null
                 : IconButton(
@@ -473,7 +538,7 @@ class _InspectorPaneState extends State<InspectorPane> {
           ),
           Expanded(
             child: switch (activeTab) {
-              InspectorTab.diff => _buildDiffTab(context),
+              InspectorTab.diff => _buildDiffTab(),
               InspectorTab.commit => _buildCommitTab(context),
               InspectorTab.history => _buildHistoryTab(context),
               InspectorTab.blame => _buildBlameTab(context),
@@ -484,59 +549,73 @@ class _InspectorPaneState extends State<InspectorPane> {
     );
   }
 
-  Widget _buildDiffTab(BuildContext context) {
+  /// The diff, with a notice on top for a conflicted file: its diff shows
+  /// the conflict markers against HEAD, which is rarely what is wanted.
+  Widget _buildDiffTab() {
+    final file = _focusedFile;
+    if (file == null || !file.isConflicted) return _buildDiffBody();
+    final theme = Theme.of(context);
+    final color = AppInlineMessage.colorFor(AppMessageKind.warning, theme);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          key: const Key('inspector_conflict_notice'),
+          padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.12),
+            border: Border(bottom: BorderSide(color: theme.dividerColor)),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.call_merge, size: 15, color: color),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Tooltip(
+                  message:
+                      'Conflicted file — resolve conflict markers before committing.',
+                  child: Text(
+                    'Conflicted file — resolve conflict markers before committing.',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              FilledButton(
+                onPressed: widget.tab.isBusy
+                    ? null
+                    : () => showConflictResolver(
+                        context,
+                        controller: widget.controller,
+                        tab: widget.tab,
+                        focusPath: file.path,
+                      ),
+                child: const Text('Resolve…'),
+              ),
+              const SizedBox(width: 4),
+              TextButton(
+                onPressed: () =>
+                    widget.controller.openFileEditor(widget.tab, file.path),
+                child: const Text('Edit'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(child: _buildDiffBody()),
+      ],
+    );
+  }
+
+  Widget _buildDiffBody() {
     final theme = Theme.of(context);
     final file = _focusedFile;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (file != null && file.isConflicted)
-          Container(
-            padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
-            decoration: BoxDecoration(
-              color: AppInlineMessage.colorFor(
-                AppMessageKind.warning,
-                theme,
-              ).withValues(alpha: 0.12),
-              border: Border(bottom: BorderSide(color: theme.dividerColor)),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.call_merge,
-                  size: 15,
-                  color: AppInlineMessage.colorFor(
-                    AppMessageKind.warning,
-                    theme,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'Conflicted file — resolve conflict markers before committing.',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12),
-                  ),
-                ),
-                TextButton(
-                  onPressed: () => showConflictResolver(
-                    context,
-                    controller: widget.controller,
-                    tab: widget.tab,
-                    focusPath: file.path,
-                  ),
-                  child: const Text('Resolve…'),
-                ),
-                TextButton(
-                  onPressed: () =>
-                      widget.controller.openFileEditor(widget.tab, file.path),
-                  child: const Text('Edit'),
-                ),
-              ],
-            ),
-          ),
+        // Source switcher bar (Unstaged / Staged / vs HEAD)
         Container(
           height: 34,
           padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -569,25 +648,53 @@ class _InspectorPaneState extends State<InspectorPane> {
                   ),
                 ),
               const Spacer(),
-              if (_diffSource != _DiffSource.head &&
-                  file != null &&
-                  !file.isUntracked &&
-                  _diffFiles.isNotEmpty &&
-                  _diffFiles.first.hunks.isNotEmpty)
-                TextButton.icon(
-                  icon: const Icon(Icons.playlist_add_check, size: 15),
-                  label: const Text(
-                    'Select Lines…',
-                    style: TextStyle(fontSize: 11),
+              if (file != null) ...[
+                IconButton(
+                  tooltip: 'Refresh diff',
+                  icon: const Icon(Icons.refresh, size: 15),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 24,
+                    height: 24,
                   ),
-                  onPressed: () => StageLinesDialog.show(
-                    context,
-                    controller: widget.controller,
-                    tab: widget.tab,
-                    diffFile: _diffFiles.first,
+                  onPressed: () {
+                    setState(() => _loadedKey = null);
+                    _ensureDiffLoaded();
+                  },
+                ),
+                IconButton(
+                  tooltip: 'Open diff in new tab',
+                  icon: const Icon(Icons.open_in_new, size: 15),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 24,
+                    height: 24,
+                  ),
+                  onPressed: () => widget.controller.openWorkingCopyDiffTab(
+                    widget.tab,
+                    file.path,
                     staged: _diffSource == _DiffSource.staged,
                   ),
                 ),
+                if (widget.onToggleDiffExpand != null)
+                  IconButton(
+                    tooltip: widget.isDiffExpanded
+                        ? 'Collapse diff'
+                        : 'Expand diff',
+                    icon: Icon(
+                      widget.isDiffExpanded
+                          ? Icons.close_fullscreen
+                          : Icons.open_in_full,
+                      size: 15,
+                    ),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 24,
+                      height: 24,
+                    ),
+                    onPressed: widget.onToggleDiffExpand,
+                  ),
+              ],
             ],
           ),
         ),
@@ -601,104 +708,239 @@ class _InspectorPaneState extends State<InspectorPane> {
               kind: AppMessageKind.info,
             ),
           ),
-        if (_diffError != null)
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: AppInlineMessage(_diffError!),
-          ),
-        Expanded(
-          child: _diffLoading
-              ? const Center(child: DelayedSpinner())
-              : file != null &&
-                      _isImage(file.path) &&
-                      (_oldImageBytes != null || _newImageBytes != null)
-                  ? _buildImagePreview()
-                  : SvnDiffViewer(
-                      diffFiles: _diffFiles,
-                      viewMode: widget.controller.diffViewMode,
-                      onToggleViewMode: widget.controller.setDiffViewMode,
-                      isExpanded: widget.isDiffExpanded,
-                      onToggleExpand: widget.onToggleDiffExpand,
-                      activeFilePath: file?.path,
-                      onOpenInNewTab: file == null
-                          ? null
-                          : () => widget.controller.openWorkingCopyDiffTab(
-                              widget.tab,
-                              file.path,
-                              staged: _diffSource == _DiffSource.staged,
-                            ),
-                      onRefresh: () {
-                        setState(() => _loadedKey = null);
-                        _ensureDiffLoaded();
-                      },
-                      emptyMessage: file == null
-                          ? 'Select a file to inspect changes.'
-                          : 'No differences for ${_diffSource.name}.',
-                    ),
-        ),
+        Expanded(child: _buildDiffContent(theme, file)),
+        // SVN-style bottom bar for partial / line staging
         if (_diffSource != _DiffSource.head &&
+            file != null &&
+            !file.isUntracked &&
             _diffFiles.isNotEmpty &&
             _diffFiles.first.hunks.isNotEmpty)
-          _buildHunkQuickActions(theme, _diffFiles.first),
+          Container(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: theme.dividerColor),
+              ),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Commit only some of these changes?',
+                    style: TextStyle(fontSize: 11.5),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                TextButton.icon(
+                  icon: const Icon(Icons.playlist_add_check, size: 16),
+                  label: const Text('Select Lines…'),
+                  onPressed: () => StageLinesDialog.show(
+                    context,
+                    controller: widget.controller,
+                    tab: widget.tab,
+                    diffFile: _diffFiles.first,
+                    staged: _diffSource == _DiffSource.staged,
+                  ),
+                ),
+              ],
+            ),
+          ),
       ],
     );
   }
 
-  Widget _buildHunkQuickActions(ThemeData theme, DiffFile file) {
-    final isStaged = _diffSource == _DiffSource.staged;
-    return Container(
-      constraints: const BoxConstraints(maxHeight: 84),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-        border: Border(top: BorderSide(color: theme.dividerColor)),
+  Widget _buildDiffContent(ThemeData theme, GitFileStatus? file) {
+    if (file == null) {
+      return const Center(
+        child: Text(
+          'Select a modified file to inspect changes.',
+          style: TextStyle(fontSize: 12.5),
+        ),
+      );
+    }
+    if (_diffLoading) {
+      return const DelayedSpinner();
+    }
+    if (_diffError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: SelectableText(_diffError!),
+        ),
+      );
+    }
+    if (_isImage(file.path) &&
+        (_oldImageBytes != null || _newImageBytes != null)) {
+      return _buildImagePreview();
+    }
+    if (_diffFiles.isEmpty) {
+      return Center(
+        child: Text(
+          'No differences for ${_diffSource.name}.',
+          style: const TextStyle(fontSize: 12.5),
+        ),
+      );
+    }
+    if (_diffSource != _DiffSource.head &&
+        _diffFiles.first.hunks.isNotEmpty) {
+      return _buildDiffWithHunkHeaders(theme, _diffFiles.first);
+    }
+    return SvnDiffViewer(
+      diffFiles: _diffFiles,
+      viewMode: widget.controller.diffViewMode,
+      onToggleViewMode: widget.controller.setDiffViewMode,
+      isExpanded: widget.isDiffExpanded,
+      onToggleExpand: widget.onToggleDiffExpand,
+      activeFilePath: file.path,
+      emptyMessage: 'No differences for ${_diffSource.name}.',
+      onOpenInNewTab: () => widget.controller.openWorkingCopyDiffTab(
+        widget.tab,
+        file.path,
+        staged: _diffSource == _DiffSource.staged,
       ),
-      child: ListView.builder(
-        shrinkWrap: true,
-        itemCount: file.hunks.length,
-        itemBuilder: (context, i) {
-          final hunk = file.hunks[i];
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    hunk.header,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTheme.monoStyle(fontSize: 10.5),
+      onRefresh: () {
+        setState(() => _loadedKey = null);
+        _ensureDiffLoaded();
+      },
+    );
+  }
+
+  /// Renders the unified diff with inline hunk actions directly on each hunk
+  /// header row (matching SVN's hunk-header placement rather than a bottom strip).
+  Widget _buildDiffWithHunkHeaders(ThemeData theme, DiffFile file) {
+    final isStaged = _diffSource == _DiffSource.staged;
+    final isDark = theme.brightness == Brightness.dark;
+    final addBg = isDark
+        ? const Color(0xFF2EA043).withValues(alpha: 0.16)
+        : const Color(0xFFDAFBE1);
+    final delBg = isDark
+        ? const Color(0xFFF85149).withValues(alpha: 0.16)
+        : const Color(0xFFFFEBE9);
+    final hunkBg = isDark
+        ? const Color(0xFF388BFD).withValues(alpha: 0.12)
+        : const Color(0xFFDDF4FF);
+    final codeStyle = AppTheme.monoStyle(fontSize: 12, height: 1.38);
+    final gutterStyle = AppTheme.monoStyle(
+      fontSize: 11,
+      color: theme.textTheme.bodySmall?.color?.withValues(alpha: 0.45),
+    );
+
+    final rows = <Widget>[];
+    for (final hunk in file.hunks) {
+      rows.add(
+        Container(
+          color: hunkBg,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  hunk.header,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTheme.monoStyle(
+                    fontSize: 11,
+                    color: theme.textTheme.bodySmall?.color
+                        ?.withValues(alpha: 0.8),
                   ),
                 ),
-                if (isStaged)
-                  TextButton(
-                    onPressed: () =>
-                        _applyHunk(file, hunk, cached: true, reverse: true),
-                    child: const Text(
-                      'Unstage hunk',
-                      style: TextStyle(fontSize: 11),
-                    ),
-                  )
-                else ...[
-                  TextButton(
-                    onPressed: () =>
-                        _applyHunk(file, hunk, cached: true, reverse: false),
-                    child: const Text(
-                      'Stage hunk',
-                      style: TextStyle(fontSize: 11),
-                    ),
+              ),
+              if (isStaged)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 22),
                   ),
-                  TextButton(
-                    onPressed: () =>
-                        _applyHunk(file, hunk, cached: false, reverse: true),
-                    child: const Text(
-                      'Discard',
-                      style: TextStyle(fontSize: 11, color: Color(0xFFF85149)),
-                    ),
+                  onPressed: () =>
+                      _applyHunk(file, hunk, cached: true, reverse: true),
+                  child: const Text(
+                    'Unstage hunk',
+                    style: TextStyle(fontSize: 11),
                   ),
-                ],
+                )
+              else ...[
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 22),
+                  ),
+                  onPressed: () =>
+                      _applyHunk(file, hunk, cached: true, reverse: false),
+                  child: const Text(
+                    'Stage hunk',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 22),
+                  ),
+                  onPressed: () =>
+                      _applyHunk(file, hunk, cached: false, reverse: true),
+                  child: const Text(
+                    'Discard',
+                    style: TextStyle(fontSize: 11, color: Color(0xFFF85149)),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+      for (final line in hunk.lines) {
+        final bg = switch (line.type) {
+          DiffLineType.added => addBg,
+          DiffLineType.removed => delBg,
+          DiffLineType.context || DiffLineType.header => null,
+        };
+        final prefix = switch (line.type) {
+          DiffLineType.added => '+',
+          DiffLineType.removed => '-',
+          DiffLineType.context => ' ',
+          DiffLineType.header => '@',
+        };
+        rows.add(
+          Container(
+            color: bg,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0.5),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 34,
+                  child: Text(
+                    line.oldLineNumber?.toString() ?? '',
+                    textAlign: TextAlign.right,
+                    style: gutterStyle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 34,
+                  child: Text(
+                    line.newLineNumber?.toString() ?? '',
+                    textAlign: TextAlign.right,
+                    style: gutterStyle,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(prefix, style: codeStyle),
+                const SizedBox(width: 2),
+                Expanded(child: Text(line.text, style: codeStyle)),
               ],
             ),
-          );
-        },
+          ),
+        );
+      }
+    }
+
+    return SelectionArea(
+      child: ListView(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        children: rows,
       ),
     );
   }
@@ -742,10 +984,10 @@ class _InspectorPaneState extends State<InspectorPane> {
   }
 
   Widget _buildCommitTab(BuildContext context) {
-    final theme = Theme.of(context);
-    final staged = widget.tab.files.where((f) => f.isStaged).toList();
+    final stagedFiles = widget.tab.files.where((f) => f.isStaged).toList();
     final recentMsgs = widget.controller.recentCommitMessages;
-    final subjectLen = _msgCtrl.text.split('\n').first.length;
+    final theme = Theme.of(context);
+    final subjectLen = _commitMsgCtrl.text.split('\n').first.length;
 
     return Padding(
       padding: const EdgeInsets.all(12),
@@ -760,12 +1002,12 @@ class _InspectorPaneState extends State<InspectorPane> {
               ),
               const Spacer(),
               Text(
-                '$subjectLen / 50 (72 max)',
+                '$subjectLen / ${widget.controller.subjectLengthGuide} (72 max)',
                 style: TextStyle(
                   fontSize: 10.5,
                   color: subjectLen > 72
                       ? const Color(0xFFF85149)
-                      : subjectLen > 50
+                      : subjectLen > widget.controller.subjectLengthGuide
                           ? const Color(0xFFD29922)
                           : theme.hintColor,
                 ),
@@ -775,36 +1017,40 @@ class _InspectorPaneState extends State<InspectorPane> {
                 tooltip: 'Load commit template',
                 icon: const Icon(Icons.description_outlined, size: 16),
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(width: 24, height: 24),
+                constraints: const BoxConstraints.tightFor(
+                  width: 24,
+                  height: 24,
+                ),
                 onPressed: _loadTemplate,
               ),
               if (recentMsgs.isNotEmpty)
                 PopupMenuButton<String>(
                   tooltip: 'Insert recent commit message',
-                  icon: const Icon(Icons.history_edu, size: 16),
+                  icon: const Icon(Icons.history_edu, size: 17),
                   onSelected: (msg) {
-                    _msgCtrl.text = msg;
+                    _commitMsgCtrl.text = msg;
                     setState(() {});
                   },
-                  itemBuilder: (_) => [
-                    for (final m in recentMsgs)
-                      PopupMenuItem(
-                        height: 30,
-                        value: m,
-                        child: Text(
-                          m,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12),
+                  itemBuilder: (_) => recentMsgs
+                      .map(
+                        (m) => PopupMenuItem(
+                          height: 30,
+                          value: m,
+                          child: Text(
+                            m,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12),
+                          ),
                         ),
-                      ),
-                  ],
+                      )
+                      .toList(),
                 ),
             ],
           ),
           const SizedBox(height: 6),
           TextField(
-            controller: _msgCtrl,
+            controller: _commitMsgCtrl,
             maxLines: 5,
             style: AppTheme.monoStyle(fontSize: 12.5),
             decoration: InputDecoration(
@@ -813,9 +1059,9 @@ class _InspectorPaneState extends State<InspectorPane> {
             ),
             onChanged: (_) => setState(() {}),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Text(
-            'Staged Items (${staged.length})',
+            'Staged Items (${stagedFiles.length})',
             style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 6),
@@ -826,28 +1072,46 @@ class _InspectorPaneState extends State<InspectorPane> {
                 borderRadius: BorderRadius.circular(12),
                 color: theme.scaffoldBackgroundColor,
               ),
-              child: staged.isEmpty
+              child: stagedFiles.isEmpty
                   ? const Center(
                       child: Padding(
                         padding: EdgeInsets.all(12),
                         child: Text(
-                          'Tick files in the center table with the green plus to stage them.',
+                          'Tick files in the center table to stage them for commit.',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12),
                         ),
                       ),
                     )
                   : ListView.builder(
-                      itemCount: staged.length,
+                      itemCount: stagedFiles.length,
                       itemBuilder: (context, i) {
-                        final f = staged[i];
+                        final f = stagedFiles[i];
+                        final color = _statusLetterColor(f, theme.brightness);
                         return ListTile(
                           dense: true,
                           visualDensity: VisualDensity.compact,
-                          leading: StageCheckbox(
-                            value: f.stageState,
-                            onChanged: (_) => widget.controller
-                                .toggleStageFile(widget.tab, f),
+                          leading: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              StageCheckbox(
+                                value: f.stageState,
+                                onChanged: (_) => widget.controller
+                                    .toggleStageFile(widget.tab, f),
+                              ),
+                              const SizedBox(width: 4),
+                              SizedBox(
+                                width: 14,
+                                child: Text(
+                                  _statusLetter(f),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: color,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                           title: Text(
                             f.path,
@@ -859,6 +1123,7 @@ class _InspectorPaneState extends State<InspectorPane> {
                             children: [
                               if (GitController.canEditInEditor(f))
                                 IconButton(
+                                  key: ValueKey(('commit_edit_file', f.path)),
                                   icon: const Icon(
                                     Icons.edit_outlined,
                                     size: 15,
@@ -872,7 +1137,7 @@ class _InspectorPaneState extends State<InspectorPane> {
                                   Icons.playlist_add_check,
                                   size: 16,
                                 ),
-                                tooltip: 'Unstage lines…',
+                                tooltip: 'Choose lines to unstage',
                                 onPressed: () async {
                                   final diff = await widget.controller
                                       .gitService
@@ -892,6 +1157,12 @@ class _InspectorPaneState extends State<InspectorPane> {
                                   }
                                 },
                               ),
+                              IconButton(
+                                icon: const Icon(Icons.close, size: 15),
+                                tooltip: 'Unstage file',
+                                onPressed: () => widget.controller
+                                    .toggleStageFile(widget.tab, f),
+                              ),
                             ],
                           ),
                         );
@@ -909,12 +1180,12 @@ class _InspectorPaneState extends State<InspectorPane> {
                 value: _amend,
                 onChanged: (v) async {
                   setState(() => _amend = v);
-                  if (v && _msgCtrl.text.trim().isEmpty) {
+                  if (v && _commitMsgCtrl.text.trim().isEmpty) {
                     try {
                       final last = await widget.controller.gitService
                           .lastCommitMessage(widget.tab.repoRoot);
                       if (mounted) {
-                        _msgCtrl.text = last;
+                        _commitMsgCtrl.text = last;
                         setState(() {});
                       }
                     } catch (_) {}
@@ -952,20 +1223,24 @@ class _InspectorPaneState extends State<InspectorPane> {
             const SizedBox(height: 6),
             AppInlineMessage(_commitError!),
           ],
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
                 child: FilledButton.icon(
                   icon: const Icon(Icons.publish, size: 16),
-                  label: Text('Commit (${staged.length})'),
-                  onPressed: _commitBusy ? null : () => _doCommit(),
+                  label: Text('Commit ${stagedFiles.length} Item(s)'),
+                  onPressed: _commitBusy || widget.tab.isBusy
+                      ? null
+                      : () => _doCommit(),
                 ),
               ),
               if (widget.controller.showCommitAndPush) ...[
                 const SizedBox(width: 8),
                 OutlinedButton(
-                  onPressed: _commitBusy ? null : () => _doCommit(push: true),
+                  onPressed: _commitBusy || widget.tab.isBusy
+                      ? null
+                      : () => _doCommit(push: true),
                   child: const Text('Commit & Push'),
                 ),
               ],
@@ -988,95 +1263,198 @@ class _InspectorPaneState extends State<InspectorPane> {
     );
   }
 
+  /// Shown in the history pane when fetching the log failed.
+  Widget _buildLogError(ThemeData theme, String message) {
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.error_outline, size: 28, color: theme.colorScheme.error),
+          const SizedBox(height: 8),
+          SelectableText(
+            message.trim(),
+            textAlign: TextAlign.center,
+            maxLines: 6,
+            style: TextStyle(fontSize: 12, color: theme.colorScheme.error),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.refresh, size: 14),
+            label: const Text('Retry', style: TextStyle(fontSize: 12)),
+            onPressed: () => _ensureHistoryLoaded(force: true),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildHistoryTab(BuildContext context) {
     final theme = Theme.of(context);
-    if (widget.tab.focusedPath == null) {
-      return const Center(
-        child: Text(
-          'Select a file to view its history.',
-          style: TextStyle(fontSize: 12),
-        ),
-      );
-    }
+    final focusedPath = widget.tab.focusedPath;
+
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.all(6),
-          child: SizedBox(
-            height: 28,
-            child: TextField(
-              controller: _historySearchCtrl,
-              style: const TextStyle(fontSize: 12),
-              decoration: InputDecoration(
-                hintText: 'Filter commits…',
-                prefixIcon: const Icon(Icons.search, size: 14),
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.refresh, size: 14),
-                  padding: EdgeInsets.zero,
-                  onPressed: () => _ensureHistoryLoaded(force: true),
+        Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: theme.dividerColor)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 30,
+                  child: TextField(
+                    controller: _logSearchCtrl,
+                    style: const TextStyle(fontSize: 12),
+                    decoration: const InputDecoration(
+                      hintText: 'Search commit messages / authors…',
+                      prefixIcon: Icon(Icons.search, size: 15),
+                    ),
+                    onSubmitted: (_) => _ensureHistoryLoaded(force: true),
+                  ),
                 ),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
               ),
-              onSubmitted: (_) => _ensureHistoryLoaded(force: true),
-            ),
+              const SizedBox(width: 6),
+              FilterChip(
+                label: const Text('File', style: TextStyle(fontSize: 11)),
+                tooltip: focusedPath == null
+                    ? 'Select a file to filter history to it'
+                    : 'Filter history to $focusedPath',
+                selected: _historyScopeToFile,
+                visualDensity: VisualDensity.compact,
+                onSelected: focusedPath == null
+                    ? null
+                    : (v) {
+                        setState(() {
+                          _historyScopeToFile = v;
+                          _historyKey = null;
+                        });
+                        _ensureHistoryLoaded(force: true);
+                      },
+              ),
+              const SizedBox(width: 6),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.refresh, size: 14),
+                label: const Text('Refresh', style: TextStyle(fontSize: 12)),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: _logLoading
+                    ? null
+                    : () => _ensureHistoryLoaded(force: true),
+              ),
+            ],
           ),
         ),
+        if (_logLoading) const LinearProgressIndicator(minHeight: 2),
         Expanded(
-          child: _historyLoading
-              ? const Center(child: DelayedSpinner())
-              : _historyError != null
+          flex: 5,
+          child: _logEntries.isEmpty && !_logLoading
               ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AppInlineMessage(_historyError!),
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          icon: const Icon(Icons.refresh, size: 15),
-                          label: const Text('Retry'),
+                  child: _logError != null
+                      ? _buildLogError(theme, _logError!)
+                      : TextButton.icon(
+                          icon: const Icon(Icons.history),
+                          label: const Text('Load Repository History'),
                           onPressed: () => _ensureHistoryLoaded(force: true),
                         ),
-                      ],
-                    ),
-                  ),
                 )
-              : ListView.builder(
-                  itemCount: _history.length,
-                  itemBuilder: (context, i) {
-                    final c = _history[i];
-                    final selected = _selectedCommit?.sha == c.sha;
-                    return ListTile(
-                      dense: true,
-                      selected: selected,
-                      title: Text(
-                        c.subject,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      subtitle: Text(
-                        '${c.shortSha} • ${c.authorName} • ${_relativeDate(c.commitTime)}',
-                        style: AppTheme.monoStyle(
-                          fontSize: 11,
-                          color: theme.colorScheme.onSurface.withValues(
-                            alpha: 0.65,
-                          ),
+              : ListView.separated(
+                  itemCount: _logEntries.length,
+                  separatorBuilder: (_, _) =>
+                      Divider(height: 1, color: theme.dividerColor),
+                  itemBuilder: (context, index) {
+                    final entry = _logEntries[index];
+                    final isSelected = _selectedLogEntry?.sha == entry.sha;
+                    return InkWell(
+                      onTap: () => _selectLogEntry(entry),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        color: isSelected
+                            ? theme.colorScheme.primary.withValues(alpha: 0.16)
+                            : null,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: theme.colorScheme.primary.withValues(
+                                      alpha: 0.16,
+                                    ),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    entry.shortSha,
+                                    style: AppTheme.monoStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: theme.colorScheme.primary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    entry.authorName,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  entry.commitTime != null
+                                      ? DesktopUtils.formatDate(
+                                          entry.commitTime!,
+                                        )
+                                      : '',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: theme.textTheme.bodySmall?.color
+                                        ?.withValues(alpha: 0.7),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              entry.subject,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ],
                         ),
                       ),
-                      onTap: () => _selectHistoryCommit(c),
                     );
                   },
                 ),
         ),
-        if (_selectedCommit != null) ...[
-          const Divider(height: 1),
+        if (_selectedLogEntry != null) ...[
+          Divider(height: 1, color: theme.dividerColor),
           Expanded(
-            child: SvnDiffViewer(
-              diffFiles: _historyDiff,
-              viewMode: DiffViewMode.unified,
-              emptyMessage: 'No diff available.',
+            flex: 6,
+            child: _SelectedCommitDetails(
+              controller: widget.controller,
+              tab: widget.tab,
+              entry: _selectedLogEntry!,
+              diffFiles: _selectedLogDiffFiles,
+              diffLoading: _selectedLogDiffLoading,
+              diffError: _selectedLogDiffError,
             ),
           ),
         ],
@@ -1085,89 +1463,112 @@ class _InspectorPaneState extends State<InspectorPane> {
   }
 
   Widget _buildBlameTab(BuildContext context) {
-    final theme = Theme.of(context);
-    if (widget.tab.focusedPath == null) {
+    final tab = widget.tab;
+    final focusedPath = tab.focusedPath;
+    if (focusedPath == null) {
       return const Center(
         child: Text(
-          'Select a file to view blame annotations.',
-          style: TextStyle(fontSize: 12),
+          'Select a versioned file to view Git Blame.',
+          style: TextStyle(fontSize: 12.5),
         ),
       );
     }
-    if (_blameLoading) return const Center(child: DelayedSpinner());
-    return ListView.builder(
-      itemCount: _blame.length,
-      itemExtent: 20,
-      itemBuilder: (context, i) {
-        final line = _blame[i];
-        return Tooltip(
-          message: '${line.shortSha} — ${line.summary}',
-          child: InkWell(
-            onTap: () => widget.onJumpToCommit?.call(line.sha),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 58,
-                    child: Text(
-                      line.shortSha,
-                      style: AppTheme.monoStyle(
-                        fontSize: 11,
-                        color: theme.colorScheme.primary,
+
+    final theme = Theme.of(context);
+    if (_blameLoading) {
+      return const Center(child: DelayedSpinner());
+    }
+    if (_blameError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(_blameError!, style: const TextStyle(fontSize: 12)),
+        ),
+      );
+    }
+    if (_blameLines.isEmpty) {
+      return const Center(
+        child: Text('No blame data available.', style: TextStyle(fontSize: 12)),
+      );
+    }
+
+    final shaStyle = AppTheme.monoStyle(
+      fontSize: 11,
+      color: theme.colorScheme.primary,
+    );
+    final authorStyle = AppTheme.monoStyle(
+      fontSize: 11,
+      color: theme.textTheme.bodySmall?.color?.withValues(alpha: 0.75),
+    );
+    final dateStyle = TextStyle(
+      fontSize: 10,
+      color: theme.hintColor,
+    );
+    final numberStyle = AppTheme.monoStyle(
+      fontSize: 11,
+      color: theme.textTheme.bodySmall?.color?.withValues(alpha: 0.55),
+    );
+    final codeStyle = AppTheme.monoStyle(fontSize: 12, height: 1.38);
+
+    return SelectionArea(
+      child: ListView.builder(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        itemCount: _blameLines.length,
+        addAutomaticKeepAlives: false,
+        itemBuilder: (context, i) {
+          final line = _blameLines[i];
+          return Tooltip(
+            message: '${line.shortSha} — ${line.summary}',
+            child: InkWell(
+              onTap: () => widget.onJumpToCommit?.call(line.sha),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectionContainer.disabled(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 58,
+                            child: Text(line.shortSha, style: shaStyle),
+                          ),
+                          SizedBox(
+                            width: 82,
+                            child: Text(
+                              line.author,
+                              overflow: TextOverflow.ellipsis,
+                              style: authorStyle,
+                            ),
+                          ),
+                          SizedBox(
+                            width: 30,
+                            child: Text(
+                              _relativeDate(line.authorTime),
+                              style: dateStyle,
+                            ),
+                          ),
+                          SizedBox(
+                            width: 34,
+                            child: Text(
+                              '${line.lineNumber}',
+                              textAlign: TextAlign.right,
+                              style: numberStyle,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                  SizedBox(
-                    width: 82,
-                    child: Text(
-                      line.author,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: theme.colorScheme.onSurface.withValues(
-                          alpha: 0.65,
-                        ),
-                      ),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 30,
-                    child: Text(
-                      _relativeDate(line.authorTime),
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: theme.hintColor,
-                      ),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 34,
-                    child: Text(
-                      '${line.lineNumber}',
-                      textAlign: TextAlign.right,
-                      style: AppTheme.monoStyle(
-                        fontSize: 10.5,
-                        color: theme.colorScheme.onSurface.withValues(
-                          alpha: 0.45,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      line.content,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTheme.monoStyle(fontSize: 11.5),
-                    ),
-                  ),
-                ],
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(line.content, style: codeStyle)),
+                  ],
+                ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }
@@ -1200,6 +1601,211 @@ class _OptionCheck extends StatelessWidget {
           ),
           const SizedBox(width: 2),
           Text(label, style: const TextStyle(fontSize: 11.5)),
+        ],
+      ),
+    );
+  }
+}
+
+class _SelectedCommitDetails extends StatelessWidget {
+  const _SelectedCommitDetails({
+    required this.controller,
+    required this.tab,
+    required this.entry,
+    required this.diffFiles,
+    required this.diffLoading,
+    required this.diffError,
+  });
+
+  final GitController controller;
+  final RepoTabState tab;
+  final GitCommit entry;
+  final List<DiffFile> diffFiles;
+  final bool diffLoading;
+  final String? diffError;
+
+  void _openCommitDiffInTab() {
+    controller.openDiffTab(
+      DiffTabState(
+        key: 'commit:${tab.repoRoot}:${entry.sha}',
+        title: entry.shortSha,
+        description: '${entry.shortSha} — ${entry.subject}',
+        repoRoot: tab.repoRoot,
+        content: (
+          files: diffFiles,
+          newFileText: null,
+          unversionedPreview: null,
+          error: diffError,
+        ),
+      ),
+    );
+  }
+
+  void _openCommitDiffFullscreen(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog.fullscreen(
+        child: Scaffold(
+          appBar: PreferredSize(
+            preferredSize: const Size.fromHeight(44),
+            child: Builder(
+              builder: (context) {
+                final theme = Theme.of(context);
+                return Container(
+                  height: 44,
+                  padding: const EdgeInsets.only(left: 14, right: 8),
+                  decoration: BoxDecoration(
+                    color: theme.cardColor,
+                    border: Border(
+                      bottom: BorderSide(color: theme.dividerColor),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const AppIconBadge(
+                        icon: Icons.difference_outlined,
+                        size: 26,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '${entry.shortSha} — ${entry.subject}',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 16),
+                        tooltip: 'Close (Esc)',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 28,
+                          height: 28,
+                        ),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          body: ListenableBuilder(
+            listenable: controller,
+            builder: (context, _) => diffLoading
+                ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                : SvnDiffViewer(
+                    diffFiles: diffFiles,
+                    viewMode: controller.diffViewMode,
+                    onToggleViewMode: controller.setDiffViewMode,
+                    isExpanded: true,
+                    onToggleExpand: () => Navigator.pop(ctx),
+                    onOpenInNewTab: diffFiles.isEmpty
+                        ? null
+                        : () {
+                            Navigator.pop(ctx);
+                            _openCommitDiffInTab();
+                          },
+                    emptyMessage:
+                        'No text diff available for ${entry.shortSha}.',
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final viewMode = controller.diffViewMode;
+    final onToggleViewMode = controller.setDiffViewMode;
+    return DefaultTabController(
+      length: 2,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: SelectableText(
+              '${entry.shortSha} — ${entry.subject.trim().isEmpty ? "(no commit message)" : entry.subject.trim()}',
+              style: const TextStyle(fontSize: 12),
+              maxLines: 3,
+            ),
+          ),
+          const SizedBox(
+            height: 30,
+            child: TabBar(
+              isScrollable: true,
+              labelStyle: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+              unselectedLabelStyle: TextStyle(fontSize: 11.5),
+              tabs: [
+                Tab(text: 'Changed Paths'),
+                Tab(text: 'Commit Diff'),
+              ],
+            ),
+          ),
+          Expanded(
+            child: TabBarView(
+              children: [
+                ListView.builder(
+                  itemCount: diffFiles.length,
+                  itemBuilder: (context, i) {
+                    final df = diffFiles[i];
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 3,
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 18,
+                            child: Text(
+                              'M',
+                              style: AppTheme.monoStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF58A6FF),
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: SelectableText(
+                              df.newPath ?? df.oldPath ?? '',
+                              style: AppTheme.monoStyle(fontSize: 11.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+                diffLoading
+                    ? const Center(
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : SvnDiffViewer(
+                        diffFiles: diffFiles,
+                        viewMode: viewMode,
+                        onToggleViewMode: onToggleViewMode,
+                        onToggleExpand: () =>
+                            _openCommitDiffFullscreen(context),
+                        onOpenInNewTab: diffFiles.isEmpty
+                            ? null
+                            : _openCommitDiffInTab,
+                        emptyMessage:
+                            diffError ??
+                            'No text diff available for ${entry.shortSha}.',
+                      ),
+              ],
+            ),
+          ),
         ],
       ),
     );
