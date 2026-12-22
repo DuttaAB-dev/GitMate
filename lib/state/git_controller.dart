@@ -481,7 +481,7 @@ class GitController extends ChangeNotifier {
   bool _pushAutoSetupRemote = true;
   bool get pushAutoSetupRemote => _pushAutoSetupRemote;
 
-  bool _confirmBeforePush = false;
+  bool _confirmBeforePush = true;
   bool get confirmBeforePush => _confirmBeforePush;
 
   String? _mergeToolCommand;

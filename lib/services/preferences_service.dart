@@ -292,7 +292,7 @@ class PreferencesService {
   Future<void> setPushAutoSetupRemote(bool value) =>
       _prefs.setBool(_keyPushAutoSetupRemote, value);
 
-  bool getConfirmBeforePush() => _prefs.getBool(_keyConfirmBeforePush) ?? false;
+  bool getConfirmBeforePush() => _prefs.getBool(_keyConfirmBeforePush) ?? true;
   Future<void> setConfirmBeforePush(bool value) =>
       _prefs.setBool(_keyConfirmBeforePush, value);
 

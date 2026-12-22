@@ -1,4 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
@@ -44,7 +47,7 @@ class GitRunner {
     this.onCommandLogged,
   }) : _runner =
            runner ??
-           SystemCommandRunner(
+           _ProcessGroupCommandRunner(
              executableName: 'git',
              onCommandLogged: onCommandLogged,
            );
@@ -292,4 +295,265 @@ class GitRunner {
     const ['--version'],
     executablePath: customExecutablePath,
   );
+}
+
+/// [CommandRunner] that starts `git` in its own process group (via `setsid` on
+/// Linux/macOS) so that [CommandCancelToken.cancel] and timeouts kill the
+/// entire process tree (including `ssh`, `git-remote-*`, and hook scripts) and
+/// stop awaiting stdout/stderr pipes immediately.
+class _ProcessGroupCommandRunner implements CommandRunner {
+  _ProcessGroupCommandRunner({
+    required this.executableName,
+    this.onCommandLogged,
+  });
+
+  final String executableName;
+  final void Function(CommandLogEntry entry)? onCommandLogged;
+  final Set<String> redactArgValues = const {'--password'};
+
+  final Map<String?, String> _resolved = {};
+
+  static final Map<String, String> _baseEnvironment = {
+    ...Platform.environment,
+    'LC_ALL': 'C.UTF-8',
+    'LANG': 'C.UTF-8',
+  };
+
+  static bool? _hasSetsidCache;
+  static bool get _hasSetsid {
+    if (_hasSetsidCache != null) return _hasSetsidCache!;
+    if (Platform.isWindows) return _hasSetsidCache = false;
+    try {
+      final res = Process.runSync('which', const ['setsid']);
+      _hasSetsidCache = res.exitCode == 0;
+    } catch (_) {
+      _hasSetsidCache = false;
+    }
+    return _hasSetsidCache!;
+  }
+
+  static void _killProcessTree(Process process, {required bool useGroup}) {
+    final pid = process.pid;
+    if (Platform.isWindows) {
+      unawaited(
+        Process.run('taskkill', ['/PID', '$pid', '/T', '/F']).catchError(
+          (_) => ProcessResult(pid, -1, '', ''),
+        ),
+      );
+      return;
+    }
+    if (useGroup) {
+      try {
+        Process.killPid(-pid, ProcessSignal.sigterm);
+      } catch (_) {
+        process.kill(ProcessSignal.sigterm);
+      }
+      Timer(const Duration(milliseconds: 250), () {
+        try {
+          Process.killPid(-pid, ProcessSignal.sigkill);
+        } catch (_) {
+          // Process group already exited.
+        }
+      });
+    } else {
+      process.kill(ProcessSignal.sigterm);
+      Timer(const Duration(milliseconds: 250), () {
+        try {
+          process.kill(ProcessSignal.sigkill);
+        } catch (_) {}
+      });
+    }
+  }
+
+  @override
+  Future<CommandResult> run(
+    List<String> args, {
+    String? workingDirectory,
+    Map<String, String>? environment,
+    String? stdin,
+    void Function(String line)? onStderrLine,
+    CommandCancelToken? cancelToken,
+    Duration? timeout,
+    String? executablePath,
+  }) async {
+    var exe = _resolved[executablePath];
+    if (exe == null) {
+      exe = SystemCommandRunner.resolveExecutable(
+        executableName: executableName,
+        customPath: executablePath,
+      );
+      if (exe != executableName) _resolved[executablePath] = exe;
+    }
+
+    final displayCmd = SystemCommandRunner.redactCommand(
+      exe,
+      args,
+      redactArgValues,
+    );
+    final mergedEnv = environment == null
+        ? _baseEnvironment
+        : {..._baseEnvironment, ...environment};
+
+    if (cancelToken?.isCancelled ?? false) {
+      final result = CommandResult(
+        exitCode: -1,
+        stdout: '',
+        stderr: 'Cancelled',
+        commandLine: displayCmd,
+        duration: Duration.zero,
+        cancelled: true,
+      );
+      onCommandLogged?.call(
+        CommandLogEntry(
+          timestamp: DateTime.now(),
+          commandLine: displayCmd,
+          exitCode: -1,
+          stdout: '',
+          stderr: 'Cancelled',
+          duration: Duration.zero,
+        ),
+      );
+      return result;
+    }
+
+    final useSetsid = _hasSetsid;
+    final sw = Stopwatch()..start();
+    final process = await Process.start(
+      useSetsid ? 'setsid' : exe,
+      useSetsid ? <String>[exe, ...args] : args,
+      workingDirectory: workingDirectory,
+      environment: mergedEnv,
+    );
+
+    final stdoutBuf = BytesBuilder(copy: false);
+    final stderrBuf = BytesBuilder(copy: false);
+    final stderrPending = StringBuffer();
+
+    final stdoutDone = Completer<void>();
+    final stderrDone = Completer<void>();
+
+    late final StreamSubscription<List<int>> stdoutSub;
+    late final StreamSubscription<List<int>> stderrSub;
+
+    stdoutSub = process.stdout.listen(
+      stdoutBuf.add,
+      onDone: () {
+        if (!stdoutDone.isCompleted) stdoutDone.complete();
+      },
+      onError: (_) {
+        if (!stdoutDone.isCompleted) stdoutDone.complete();
+      },
+      cancelOnError: true,
+    );
+
+    stderrSub = process.stderr.listen(
+      (chunk) {
+        stderrBuf.add(chunk);
+        if (onStderrLine != null) {
+          final text = utf8.decode(chunk, allowMalformed: true);
+          for (int i = 0; i < text.length; i++) {
+            final ch = text[i];
+            if (ch == '\r' || ch == '\n') {
+              if (stderrPending.isNotEmpty) {
+                onStderrLine(stderrPending.toString());
+                stderrPending.clear();
+              }
+            } else {
+              stderrPending.write(ch);
+            }
+          }
+        }
+      },
+      onDone: () {
+        if (onStderrLine != null && stderrPending.isNotEmpty) {
+          onStderrLine(stderrPending.toString());
+          stderrPending.clear();
+        }
+        if (!stderrDone.isCompleted) stderrDone.complete();
+      },
+      onError: (_) {
+        if (!stderrDone.isCompleted) stderrDone.complete();
+      },
+      cancelOnError: true,
+    );
+
+    var cancelled = false;
+    var timedOut = false;
+    final aborted = Completer<void>();
+
+    void abort({required bool isCancel}) {
+      if (aborted.isCompleted) return;
+      if (isCancel) {
+        cancelled = true;
+      } else {
+        timedOut = true;
+      }
+      _killProcessTree(process, useGroup: useSetsid);
+      unawaited(stdoutSub.cancel());
+      unawaited(stderrSub.cancel());
+      if (!stdoutDone.isCompleted) stdoutDone.complete();
+      if (!stderrDone.isCompleted) stderrDone.complete();
+      aborted.complete();
+    }
+
+    void onCancel() => abort(isCancel: true);
+
+    cancelToken?.addListener(onCancel);
+    Timer? timer;
+    if (timeout != null) {
+      timer = Timer(timeout, () => abort(isCancel: false));
+    }
+
+    if (stdin != null) {
+      try {
+        process.stdin.add(utf8.encode(stdin));
+        await process.stdin.close();
+      } on IOException {
+        // Process may exit early before reading all stdin.
+      }
+    } else {
+      unawaited(process.stdin.close().catchError((_) {}));
+    }
+
+    final int exitCode = await Future.any<int>([
+      process.exitCode,
+      aborted.future.then((_) => -1),
+    ]);
+
+    if (!aborted.isCompleted) {
+      await Future.wait([stdoutDone.future, stderrDone.future]);
+    }
+
+    timer?.cancel();
+    cancelToken?.removeListener(onCancel);
+    sw.stop();
+
+    final stdoutStr = utf8.decode(stdoutBuf.takeBytes(), allowMalformed: true);
+    final stderrStr = cancelled
+        ? 'Cancelled'
+        : timedOut
+        ? 'Timed out'
+        : utf8.decode(stderrBuf.takeBytes(), allowMalformed: true);
+
+    onCommandLogged?.call(
+      CommandLogEntry(
+        timestamp: DateTime.now(),
+        commandLine: displayCmd,
+        exitCode: exitCode,
+        stdout: stdoutStr,
+        stderr: stderrStr,
+        duration: sw.elapsed,
+      ),
+    );
+
+    return CommandResult(
+      exitCode: exitCode,
+      stdout: stdoutStr,
+      stderr: stderrStr,
+      commandLine: displayCmd,
+      duration: sw.elapsed,
+      cancelled: cancelled,
+      timedOut: timedOut,
+    );
+  }
 }

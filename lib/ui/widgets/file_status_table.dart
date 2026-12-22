@@ -40,7 +40,10 @@ class FileStatusTable extends StatefulWidget {
   final ValueChanged<List<GitFileStatus>>? onDeleteSelected;
   final ValueChanged<GitFileStatus>? onShowDiffFullScreen;
 
-  static const double _minTableWidth = 16 + 32 + 56 + 160 + 180 + 180 + 105;
+  static const double _paddingH = 16;
+  static const double _checkWidth = 32;
+  static const double _statusWidth = 56;
+  static const double _handleWidth = 6;
 
   @override
   State<FileStatusTable> createState() => _FileStatusTableState();
@@ -51,8 +54,20 @@ class _FileStatusTableState extends State<FileStatusTable> {
   bool _authorSortActive = false;
   bool _authorSortAscending = true;
   bool _authorLoadScheduled = false;
+  double _nameWidth = 180;
+  double _pathWidth = 220;
   double _commitWidth = 220;
   double _authorWidth = 105;
+
+  double get _totalTableWidth =>
+      FileStatusTable._paddingH +
+      FileStatusTable._checkWidth +
+      FileStatusTable._statusWidth +
+      _nameWidth +
+      _pathWidth +
+      _commitWidth +
+      _authorWidth +
+      (FileStatusTable._handleWidth * 4);
 
   GitController get controller => widget.controller;
   RepoTabState get tab => widget.tab;
@@ -222,7 +237,7 @@ class _FileStatusTableState extends State<FileStatusTable> {
               ),
               Expanded(
                 child: _HorizontalScrollFrame(
-                  minWidth: FileStatusTable._minTableWidth,
+                  minWidth: _totalTableWidth,
                   header: _buildTableHeader(
                     context,
                     hasStageable,
@@ -287,6 +302,8 @@ class _FileStatusTableState extends State<FileStatusTable> {
                                     return _FileRow(
                                       repoRoot: tab.repoRoot,
                                       entry: entry,
+                                      nameWidth: _nameWidth,
+                                      pathWidth: _pathWidth,
                                       commit: commit,
                                       commitWidth: _commitWidth,
                                       author: hideMeta ? null : commit?.author,
@@ -380,8 +397,9 @@ class _FileStatusTableState extends State<FileStatusTable> {
             },
           ),
           _HeaderCell(
+            key: const Key('col_header_name'),
             label: 'Name',
-            flex: 3,
+            width: _nameWidth,
             column: FileSortColumn.name,
             activeColumn: tab.sortColumn,
             ascending: tab.sortAscending,
@@ -391,9 +409,16 @@ class _FileStatusTableState extends State<FileStatusTable> {
               controller.toggleSort(tab, FileSortColumn.name);
             },
           ),
+          _ResizeHandle(
+            key: const Key('col_resize_name'),
+            onDrag: (dx) => setState(
+              () => _nameWidth = (_nameWidth + dx).clamp(80.0, 600.0),
+            ),
+          ),
           _HeaderCell(
+            key: const Key('col_header_path'),
             label: 'Relative Path',
-            flex: 4,
+            width: _pathWidth,
             column: FileSortColumn.path,
             activeColumn: tab.sortColumn,
             ascending: tab.sortAscending,
@@ -404,11 +429,13 @@ class _FileStatusTableState extends State<FileStatusTable> {
             },
           ),
           _ResizeHandle(
+            key: const Key('col_resize_path'),
             onDrag: (dx) => setState(
-              () => _commitWidth = (_commitWidth - dx).clamp(90.0, 520.0),
+              () => _pathWidth = (_pathWidth + dx).clamp(80.0, 800.0),
             ),
           ),
           _HeaderCell(
+            key: const Key('col_header_commit'),
             label: 'Commit',
             width: _commitWidth,
             column: FileSortColumn.commit,
@@ -421,11 +448,13 @@ class _FileStatusTableState extends State<FileStatusTable> {
             },
           ),
           _ResizeHandle(
+            key: const Key('col_resize_commit'),
             onDrag: (dx) => setState(
-              () => _authorWidth = (_authorWidth - dx).clamp(64.0, 320.0),
+              () => _commitWidth = (_commitWidth + dx).clamp(90.0, 520.0),
             ),
           ),
           _HeaderCell(
+            key: const Key('col_header_author'),
             label: 'Author',
             width: _authorWidth,
             column: FileSortColumn.path,
@@ -442,6 +471,12 @@ class _FileStatusTableState extends State<FileStatusTable> {
                 }
               });
             },
+          ),
+          _ResizeHandle(
+            key: const Key('col_resize_author'),
+            onDrag: (dx) => setState(
+              () => _authorWidth = (_authorWidth + dx).clamp(64.0, 320.0),
+            ),
           ),
         ],
       ),
@@ -795,7 +830,7 @@ class _FileStatusTableState extends State<FileStatusTable> {
 }
 
 class _ResizeHandle extends StatelessWidget {
-  const _ResizeHandle({required this.onDrag});
+  const _ResizeHandle({super.key, required this.onDrag});
 
   final ValueChanged<double> onDrag;
 
@@ -824,6 +859,7 @@ class _ResizeHandle extends StatelessWidget {
 
 class _HeaderCell extends StatelessWidget {
   const _HeaderCell({
+    super.key,
     required this.label,
     required this.column,
     required this.activeColumn,
@@ -831,7 +867,6 @@ class _HeaderCell extends StatelessWidget {
     required this.onTap,
     this.isActiveOverride,
     this.width,
-    this.flex,
   });
 
   final String label;
@@ -841,7 +876,6 @@ class _HeaderCell extends StatelessWidget {
   final VoidCallback onTap;
   final bool? isActiveOverride;
   final double? width;
-  final int? flex;
 
   @override
   Widget build(BuildContext context) {
@@ -874,7 +908,7 @@ class _HeaderCell extends StatelessWidget {
       ),
     );
     if (width != null) return SizedBox(width: width, child: child);
-    return Expanded(flex: flex ?? 1, child: child);
+    return Expanded(child: child);
   }
 }
 
@@ -882,6 +916,8 @@ class _FileRow extends StatefulWidget {
   const _FileRow({
     required this.repoRoot,
     required this.entry,
+    required this.nameWidth,
+    required this.pathWidth,
     required this.commit,
     required this.commitWidth,
     required this.author,
@@ -899,6 +935,8 @@ class _FileRow extends StatefulWidget {
 
   final String repoRoot;
   final GitFileStatus entry;
+  final double nameWidth;
+  final double pathWidth;
   final FileCommitInfo? commit;
   final double commitWidth;
   final String? author;
@@ -1006,8 +1044,8 @@ class _FileRowState extends State<_FileRow> {
                     ),
                   ),
                 ),
-                Expanded(
-                  flex: 3,
+                SizedBox(
+                  width: widget.nameWidth,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: Row(
@@ -1041,8 +1079,9 @@ class _FileRowState extends State<_FileRow> {
                     ),
                   ),
                 ),
-                Expanded(
-                  flex: 4,
+                const SizedBox(width: FileStatusTable._handleWidth),
+                SizedBox(
+                  width: widget.pathWidth,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: Text(
@@ -1059,7 +1098,7 @@ class _FileRowState extends State<_FileRow> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: FileStatusTable._handleWidth),
                 SizedBox(
                   width: widget.commitWidth,
                   child: Padding(
@@ -1334,9 +1373,6 @@ class _HorizontalScrollFrameState extends State<_HorizontalScrollFrame> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final scrollsHorizontally = constraints.maxWidth < widget.minWidth;
-        final width = scrollsHorizontally
-            ? widget.minWidth
-            : constraints.maxWidth;
         return ScrollConfiguration(
           behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
           child: Scrollbar(
@@ -1353,7 +1389,8 @@ class _HorizontalScrollFrameState extends State<_HorizontalScrollFrame> {
                 controller: _horizontal,
                 scrollDirection: Axis.horizontal,
                 child: SizedBox(
-                  width: width,
+                  key: const Key('file_table_content'),
+                  width: widget.minWidth,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
