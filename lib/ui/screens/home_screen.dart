@@ -40,6 +40,7 @@ import '../widgets/app_menu_bar.dart';
 import '../widgets/command_console_bar.dart';
 import '../widgets/diff_tab_view.dart';
 import '../widgets/directory_tree_pane.dart';
+import '../widgets/error_details.dart';
 import '../widgets/file_editor_view.dart';
 import '../widgets/file_status_table.dart';
 import '../widgets/hosting_settings_page.dart';
@@ -201,14 +202,13 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openClone() async {
-    final gh = controller.hostingRegistry.byId('github');
     final tabs = <CloneDialogTab>[
-      if (gh != null)
+      for (final provider in controller.hostingRegistry.providers)
         CloneDialogTab(
-          label: 'From GitHub',
+          label: 'From ${provider.displayName}',
           icon: Icons.hub_outlined,
           builder: (_, onPickUrl) => HostedReposCloneTab(
-            provider: gh,
+            provider: provider,
             onPickUrl: onPickUrl,
           ),
         ),
@@ -874,6 +874,233 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _amendCommit(RepoTabState tab) async {
+    String initialMessage = '';
+    try {
+      final res = await controller.gitService.runner.run(
+        const ['log', '-1', '--format=%B'],
+        workingDirectory: tab.repoRoot,
+        readOnly: true,
+        allowedExitCodes: const {0, 128},
+      );
+      if (res.exitCode == 0) {
+        initialMessage = res.stdout.trim();
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    final ctrl = TextEditingController(text: initialMessage);
+    final msg = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AppDialog(
+        title: 'Amend Last Commit',
+        icon: Icons.edit_note_outlined,
+        width: 480,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('Amend'),
+          ),
+        ],
+        child: TextField(
+          controller: ctrl,
+          autofocus: true,
+          minLines: 3,
+          maxLines: 8,
+          decoration: const InputDecoration(
+            labelText: 'Commit message',
+            hintText: 'Update the previous commit message',
+          ),
+        ),
+      ),
+    );
+    ctrl.dispose();
+    if (msg == null || msg.isEmpty || !mounted) return;
+    await controller.runCommand(
+      tab,
+      () => controller.gitService.commit(
+        tab.repoRoot,
+        message: msg,
+        amend: true,
+      ),
+    );
+  }
+
+  Future<void> _renameBranch(RepoTabState tab) async {
+    final oldName = tab.branchStatus.head;
+    if (oldName.isEmpty || tab.branchStatus.isDetached) {
+      DesktopUtils.showToast(
+        context,
+        'Cannot rename branch while HEAD is detached.',
+        isError: true,
+      );
+      return;
+    }
+    final ctrl = TextEditingController(text: oldName);
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AppDialog(
+        title: 'Rename Branch',
+        icon: Icons.drive_file_rename_outline,
+        width: 440,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('Rename'),
+          ),
+        ],
+        child: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: AppTheme.monoStyle(fontSize: 12.5),
+          decoration: InputDecoration(
+            labelText: 'New name for "$oldName"',
+          ),
+          onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+        ),
+      ),
+    );
+    ctrl.dispose();
+    if (newName == null || newName.isEmpty || newName == oldName || !mounted) {
+      return;
+    }
+    await controller.runCommand(
+      tab,
+      () => controller.gitService.renameBranch(tab.repoRoot, oldName, newName),
+    );
+  }
+
+  Future<void> _deleteBranch(RepoTabState tab) async {
+    List<String> branches;
+    try {
+      final refs = await controller.gitService.refs(tab.repoRoot);
+      branches = refs
+          .where(
+            (r) =>
+                r.kind == GitRefKind.localBranch &&
+                r.shortName != tab.branchStatus.head,
+          )
+          .map((r) => r.shortName)
+          .toList()
+        ..sort();
+    } catch (e) {
+      if (mounted) DesktopUtils.showToast(context, '$e', isError: true);
+      return;
+    }
+    if (!mounted) return;
+    if (branches.isEmpty) {
+      DesktopUtils.showToast(context, 'No other local branches to delete.');
+      return;
+    }
+    String selected = branches.first;
+    bool force = false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AppDialog(
+          title: 'Delete Branch',
+          icon: Icons.delete_outline,
+          width: 440,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            AppDestructiveButton(
+              label: 'Delete',
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AppDropdown<String>(
+                dense: true,
+                value: selected,
+                items: [
+                  for (final b in branches)
+                    AppDropdownItem<String>(b, b),
+                ],
+                onChanged: (v) => setLocal(() => selected = v),
+              ),
+              const SizedBox(height: 10),
+              InkWell(
+                onTap: () => setLocal(() => force = !force),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Checkbox(
+                      value: force,
+                      onChanged: (v) => setLocal(() => force = v ?? false),
+                    ),
+                    const Text('Force delete (-D)'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await controller.runCommand(
+      tab,
+      () => controller.gitService.deleteBranch(
+        tab.repoRoot,
+        selected,
+        force: force,
+      ),
+    );
+  }
+
+  void _showDiagnostics() {
+    final tab = controller.activeTab;
+    final lines = <String>[
+      'Smart Git Client Diagnostics',
+      'OS: ${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+      'Git version: ${controller.gitVersion?.raw ?? 'not detected'}',
+      'Open tabs: ${controller.entries.length}',
+      if (tab != null) 'Active repo: ${tab.repoRoot}',
+      if (tab != null) 'Branch: ${tab.branchStatus.displayBranch}',
+      if (tab?.lastError != null) 'Last error: ${tab!.lastError}',
+    ];
+    final text = lines.join('\n');
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AppDialog(
+        title: 'Diagnostics',
+        icon: Icons.bug_report_outlined,
+        width: 520,
+        actions: [
+          OutlinedButton.icon(
+            icon: const Icon(Icons.copy, size: 14),
+            label: const Text('Copy'),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: text));
+              DesktopUtils.showToast(ctx, 'Diagnostics copied.');
+            },
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+        child: SelectableText(
+          text,
+          style: AppTheme.monoStyle(fontSize: 12),
+        ),
+      ),
+    );
+  }
+
   AppMenuActions _menuActions() {
     final tab = controller.activeTab;
     return AppMenuActions(
@@ -941,6 +1168,9 @@ class _HomeScreenState extends State<HomeScreen> {
         controller.setInspectorPaneVisible(true);
         controller.setInspectorTab(InspectorTab.commit);
       },
+      onAmendCommit: () {
+        if (tab != null) _amendCommit(tab);
+      },
       onStageAll: () {
         if (tab != null) controller.stageAll(tab);
       },
@@ -997,6 +1227,12 @@ class _HomeScreenState extends State<HomeScreen> {
         if (tab != null) {
           CreateBranchDialog.show(context, controller: controller, tab: tab);
         }
+      },
+      onRenameBranch: () {
+        if (tab != null) _renameBranch(tab);
+      },
+      onDeleteBranch: () {
+        if (tab != null) _deleteBranch(tab);
       },
       onMerge: () {
         if (tab != null) MergeDialog.show(context, controller: controller, tab: tab);
@@ -1165,6 +1401,7 @@ class _HomeScreenState extends State<HomeScreen> {
       },
       onShowShortcuts: _showShortcuts,
       onShowAbout: _showAbout,
+      onDiagnostics: _showDiagnostics,
       onSearchActions: _openActionSearch,
     );
   }
@@ -1380,10 +1617,23 @@ class _HomeScreenState extends State<HomeScreen> {
     return out;
   }
 
+  /// Rebuilds only when the active tab or its selected paths change,
+  /// keeping chrome menus/toolbar in sync without rebuilding on every tick.
+  Widget _selectionAware(WidgetBuilder builder) {
+    return SelectorBuilder<Object?>(
+      listenable: controller.fileChanges,
+      selector: () => (
+        controller.activeTab,
+        controller.activeTab?.selectedPaths.length,
+      ),
+      builder: builder,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([controller, _windowService]),
+      listenable: Listenable.merge([controller.chromeChanges, _windowService]),
       builder: (context, _) {
         final isMac =
             _windowService.capabilities.platform == DesktopHostPlatform.macos;
@@ -1404,24 +1654,32 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Scaffold(
                 body: Column(
                   children: [
-                    WindowTitleBar(
-                      controller: controller,
-                      windowService: _windowService,
-                      menuActions: menuActions,
-                      toolbarActions: toolbarActions,
-                      onSettings: menuActions.onSettings,
+                    _selectionAware(
+                      (_) => WindowTitleBar(
+                        controller: controller,
+                        windowService: _windowService,
+                        menuActions: menuActions,
+                        toolbarActions: toolbarActions,
+                        onSettings: menuActions.onSettings,
+                      ),
                     ),
                     if (controller.toolbarOnOwnRow)
-                      TopToolbar(
-                        controller: controller,
-                        actions: toolbarActions,
+                      _selectionAware(
+                        (_) => TopToolbar(
+                          controller: controller,
+                          actions: toolbarActions,
+                        ),
                       ),
                     WorkspaceTabBar(
                       controller: controller,
                       newTabShortcutLabel: newTabLabel,
                     ),
                     Expanded(child: _buildBody()),
-                    CommandConsoleBar(controller: controller),
+                    ListenableBuilder(
+                      listenable: controller.logChanges,
+                      builder: (context, _) =>
+                          CommandConsoleBar(controller: controller),
+                    ),
                   ],
                 ),
               ),
@@ -1583,7 +1841,21 @@ class _RepositoryWorkspace extends StatelessWidget {
                   if (tab.lastError != null)
                     Padding(
                       padding: const EdgeInsets.all(8),
-                      child: AppInlineMessage(tab.lastError!),
+                      child: tab.lastErrorDetails != null
+                          ? ErrorDetails.fromException(
+                              error: tab.lastErrorDetails!,
+                              onDismiss: () {
+                                tab.lastError = null;
+                                controller.fileChanges.fire();
+                              },
+                            )
+                          : ErrorDetails(
+                              message: tab.lastError!,
+                              onDismiss: () {
+                                tab.lastError = null;
+                                controller.fileChanges.fire();
+                              },
+                            ),
                     ),
                   Expanded(
                     child: FileStatusTable(
