@@ -222,10 +222,14 @@ class _LogGraphViewState extends State<LogGraphView> {
       _fileDiff = const [];
     });
     try {
+      final opts = widget.controller.displayDiffOptions;
       final diff = await widget.controller.gitService.diffCommit(
         widget.tab.repoRoot,
         commit.sha,
         path: file.path,
+        ignoreWhitespace: opts.ignoreWhitespace,
+        contextLines: opts.contextLines,
+        wordDiff: opts.wordDiff,
       );
       if (mounted &&
           _selected?.sha == commit.sha &&

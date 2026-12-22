@@ -85,9 +85,85 @@ class _ReviewPatchViewerDialogState extends State<ReviewPatchViewerDialog> {
   late final List<DiffFile> _files = UnifiedDiffParser.parse(widget.patchText);
   int _index = 0;
 
+  bool _checking = false;
+  bool _applying = false;
+  bool? _appliesCleanly;
+  String? _checkError;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkPatch();
+  }
+
+  Future<void> _checkPatch() async {
+    final tab = widget.controller.activeTab;
+    if (tab == null || _files.isEmpty) return;
+    setState(() {
+      _checking = true;
+      _appliesCleanly = null;
+      _checkError = null;
+    });
+    try {
+      await widget.controller.gitService.applyPatch(
+        tab.repoRoot,
+        widget.patchText,
+        checkOnly: true,
+      );
+      if (mounted) {
+        setState(() {
+          _checking = false;
+          _appliesCleanly = true;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _checking = false;
+          _appliesCleanly = false;
+          _checkError = e.toString();
+        });
+      }
+    }
+  }
+
+  Future<void> _applyPatch() async {
+    final tab = widget.controller.activeTab;
+    if (tab == null) return;
+    setState(() => _applying = true);
+    try {
+      await widget.controller.runCommand(
+        tab,
+        () => widget.controller.gitService.applyPatch(
+          tab.repoRoot,
+          widget.patchText,
+        ),
+      );
+      if (!mounted) return;
+      if (tab.lastError != null) {
+        setState(() {
+          _applying = false;
+          _appliesCleanly = false;
+          _checkError = tab.lastError;
+        });
+      } else {
+        Navigator.pop(context);
+        DesktopUtils.showToast(context, 'Patch applied.');
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _applying = false;
+        _appliesCleanly = false;
+        _checkError = e.toString();
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final hasRepo = widget.controller.activeTab != null;
     return AppDialog(
       title: 'Review Patch',
       subtitle: widget.title,
@@ -96,9 +172,50 @@ class _ReviewPatchViewerDialogState extends State<ReviewPatchViewerDialog> {
       height: 800,
       insetPadding: const EdgeInsets.all(28),
       bodyPadding: EdgeInsets.zero,
+      actions: [
+        TextButton(
+          onPressed: _applying ? null : () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+        if (hasRepo && _files.isNotEmpty)
+          FilledButton.icon(
+            icon: const Icon(Icons.check, size: 16),
+            label: Text(_applying ? 'Applying…' : 'Apply'),
+            onPressed: (_appliesCleanly == true && !_checking && !_applying)
+                ? _applyPatch
+                : null,
+          ),
+      ],
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (hasRepo && _files.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 6, 18, 6),
+              child: _checking
+                  ? const Row(
+                      children: [
+                        SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        SizedBox(width: 8),
+                        Text(
+                          'Checking patch against repository…',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ],
+                    )
+                  : _appliesCleanly == true
+                  ? const AppInlineMessage(
+                      'Applies cleanly',
+                      kind: AppMessageKind.success,
+                    )
+                  : _checkError != null
+                  ? AppInlineMessage(_checkError!)
+                  : const SizedBox.shrink(),
+            ),
           if (_header.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 4, 18, 10),

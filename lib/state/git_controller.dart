@@ -468,6 +468,15 @@ class GitController extends ChangeNotifier {
   bool _renameDetection = true;
   bool get renameDetection => _renameDetection;
 
+  /// Diff options from user preferences for DISPLAY diffs only.
+  /// Do NOT pass these to diffs used to build patches for staging/unstaging/discarding.
+  ({bool ignoreWhitespace, int contextLines, bool wordDiff})
+  get displayDiffOptions => (
+    ignoreWhitespace: _diffIgnoreWhitespace,
+    contextLines: _diffContextLines,
+    wordDiff: _diffWordDiff,
+  );
+
   String _untrackedFilesMode = 'all';
   String get untrackedFilesMode => _untrackedFilesMode;
 
@@ -1054,11 +1063,28 @@ class GitController extends ChangeNotifier {
     final file = tab.entryFor(relPath);
     Future<DiffTabContent> load() async {
       try {
+        final opts = displayDiffOptions;
         final res = staged
-            ? await _gitService.diffStaged(tab.repoRoot, path: relPath)
+            ? await _gitService.diffStaged(
+                tab.repoRoot,
+                path: relPath,
+                ignoreWhitespace: opts.ignoreWhitespace,
+                contextLines: opts.contextLines,
+                wordDiff: opts.wordDiff,
+              )
             : (file?.isUntracked ?? false)
-                ? await _gitService.diffUntracked(tab.repoRoot, relPath)
-                : await _gitService.diffWorktree(tab.repoRoot, path: relPath);
+                ? await _gitService.diffUntracked(
+                    tab.repoRoot,
+                    relPath,
+                    contextLines: opts.contextLines,
+                  )
+                : await _gitService.diffWorktree(
+                    tab.repoRoot,
+                    path: relPath,
+                    ignoreWhitespace: opts.ignoreWhitespace,
+                    contextLines: opts.contextLines,
+                    wordDiff: opts.wordDiff,
+                  );
         String? newText;
         try {
           final f = File(p.join(tab.repoRoot, relPath));
@@ -1097,9 +1123,16 @@ class GitController extends ChangeNotifier {
   ) async {
     Future<DiffTabContent> load() async {
       try {
+        final opts = displayDiffOptions;
         final allFiles = <DiffFile>[];
         for (final path in paths) {
-          final res = await _gitService.diffWorktree(tab.repoRoot, path: path);
+          final res = await _gitService.diffWorktree(
+            tab.repoRoot,
+            path: path,
+            ignoreWhitespace: opts.ignoreWhitespace,
+            contextLines: opts.contextLines,
+            wordDiff: opts.wordDiff,
+          );
           allFiles.addAll(res.files);
         }
         return (
@@ -1155,12 +1188,40 @@ class GitController extends ChangeNotifier {
     _notify();
     try {
       tab.gitDirPath ??= await _gitService.gitDir(tab.repoRoot);
-      final (branch, files) = await _gitService.status(
+      final wantIgnored =
+          _showIgnoredFiles || tab.filter == GitStatusFilter.ignored;
+      final (branch, statusFiles) = await _gitService.status(
         tab.repoRoot,
-        showIgnored: _showIgnoredFiles,
+        untrackedFiles: _untrackedFilesMode,
+        showIgnored: wantIgnored,
       );
+      var files = statusFiles;
+      if (tab.filter == GitStatusFilter.all) {
+        try {
+          final lsRes = await _gitService.runner.run(
+            const ['ls-files', '-z'],
+            workingDirectory: tab.repoRoot,
+            readOnly: true,
+          );
+          final seen = {for (final f in statusFiles) f.path};
+          final merged = <GitFileStatus>[...statusFiles];
+          for (final entry in lsRes.stdout.split('\x00')) {
+            if (entry.isEmpty || seen.contains(entry)) continue;
+            seen.add(entry);
+            merged.add(GitFileStatus(path: entry));
+          }
+          files = merged;
+        } catch (_) {}
+      }
       final opState = await _gitService.operationState(tab.repoRoot);
       final refs = await _gitService.refs(tab.repoRoot);
+
+      final validPaths = {for (final f in files) f.path};
+      tab.selectedPaths.removeWhere((path) => !validPaths.contains(path));
+      if (tab.focusedPath != null && !validPaths.contains(tab.focusedPath)) {
+        tab.focusedPath =
+            tab.selectedPaths.isNotEmpty ? tab.selectedPaths.first : null;
+      }
 
       tab.branchStatus = branch;
       tab.files = files;
@@ -1793,14 +1854,18 @@ class GitController extends ChangeNotifier {
     }
   }
 
+  final Set<String> _autoFetchInFlight = {};
+
   /// Runs a silent, non-interactive `git fetch` in the background.
   /// Failures never open a login dialog and only flag [tab.autoFetchFailed].
   Future<void> autoFetchTab(RepoTabState tab) async {
     if (tab.isBusy || tab.isRefreshing || _isDisposed) return;
+    if (_autoFetchInFlight.contains(tab.repoRoot)) return;
+    _autoFetchInFlight.add(tab.repoRoot);
     try {
-      await credentials.ensureScripts();
-    } catch (_) {}
-    try {
+      try {
+        await credentials.ensureScripts();
+      } catch (_) {}
       final res = await _gitService.fetch(
         tab.repoRoot,
         all: true,
@@ -1821,6 +1886,8 @@ class GitController extends ChangeNotifier {
     } catch (_) {
       tab.autoFetchFailed = true;
       _notify();
+    } finally {
+      _autoFetchInFlight.remove(tab.repoRoot);
     }
   }
 
@@ -2168,7 +2235,12 @@ class GitController extends ChangeNotifier {
             ? await _gitService.diffStaged(tab.repoRoot, path: f.path)
             : f.isUntracked
                 ? await _gitService.diffUntracked(tab.repoRoot, f.path)
-                : await _gitService.diffWorktree(tab.repoRoot, path: f.path);
+                : await _gitService.diffRange(
+                    tab.repoRoot,
+                    'HEAD',
+                    '',
+                    path: f.path,
+                  );
         if (res.raw.trim().isEmpty) {
           skipped.add(ReviewSkippedItem(f.path, 'No diff output'));
         } else {
@@ -2209,6 +2281,57 @@ class GitController extends ChangeNotifier {
     );
   }
 
+  Future<ReviewExport> buildRangeReviewExport(
+    RepoTabState tab, {
+    required String revA,
+    required String revB,
+    String title = '',
+    String description = '',
+  }) async {
+    final changes = <ReviewFileChange>[];
+    final skipped = <ReviewSkippedItem>[];
+    final res = await _gitService.diffRange(tab.repoRoot, revA, revB);
+    if (res.raw.trim().isNotEmpty) {
+      for (final file in res.files) {
+        changes.add(
+          ReviewFileChange(
+            path: file.path,
+            statusCode: 'M',
+            diff: res.raw,
+            note: '$revA..$revB',
+          ),
+        );
+      }
+      if (changes.isEmpty) {
+        skipped.add(ReviewSkippedItem('$revA..$revB', 'No diff output'));
+      }
+    } else {
+      skipped.add(ReviewSkippedItem('$revA..$revB', 'No diff output'));
+    }
+    String author = '';
+    try {
+      final name = await _gitService.getConfig(tab.repoRoot, 'user.name') ?? '';
+      final email =
+          await _gitService.getConfig(tab.repoRoot, 'user.email') ?? '';
+      author = [
+        if (name.isNotEmpty) name,
+        if (email.isNotEmpty) '<$email>',
+      ].join(' ');
+    } catch (_) {}
+
+    return ReviewExport(
+      files: changes,
+      skipped: skipped,
+      createdAt: DateTime.now(),
+      title: title,
+      description: description,
+      author: author,
+      repoName: tab.name,
+      branch: tab.branchStatus.displayBranch,
+      baseSha: revA,
+    );
+  }
+
   void toggleLogView(RepoTabState tab) {
     tab.showLogView = !tab.showLogView;
     _notify();
@@ -2223,10 +2346,11 @@ class GitController extends ChangeNotifier {
   void setFilter(RepoTabState tab, GitStatusFilter filter) {
     final needsIgnoredReload =
         filter == GitStatusFilter.ignored && !_showIgnoredFiles;
+    final needsAllReload = filter == GitStatusFilter.all;
     tab.filter = filter;
     _scheduleSaveSession();
     _notify();
-    if (needsIgnoredReload) unawaited(refreshTab(tab));
+    if (needsIgnoredReload || needsAllReload) unawaited(refreshTab(tab));
   }
 
   void setSearchQuery(RepoTabState tab, String query) {
