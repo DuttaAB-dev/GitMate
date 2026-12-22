@@ -14,6 +14,91 @@ import '../dialogs/stage_lines_dialog.dart';
 
 enum _DiffSource { unstaged, staged, head }
 
+/// Standalone Diff pane usable in any dock.
+class DiffPane extends StatelessWidget {
+  const DiffPane({
+    super.key,
+    required this.controller,
+    required this.tab,
+    this.isDiffExpanded = false,
+    this.onToggleDiffExpand,
+  });
+
+  final GitController controller;
+  final RepoTabState tab;
+  final bool isDiffExpanded;
+  final VoidCallback? onToggleDiffExpand;
+
+  @override
+  Widget build(BuildContext context) => InspectorPane(
+    controller: controller,
+    tab: tab,
+    fixedTab: InspectorTab.diff,
+    isDiffExpanded: isDiffExpanded,
+    onToggleDiffExpand: onToggleDiffExpand,
+  );
+}
+
+/// Standalone Commit pane usable in any dock.
+class CommitPane extends StatelessWidget {
+  const CommitPane({
+    super.key,
+    required this.controller,
+    required this.tab,
+  });
+
+  final GitController controller;
+  final RepoTabState tab;
+
+  @override
+  Widget build(BuildContext context) => InspectorPane(
+    controller: controller,
+    tab: tab,
+    fixedTab: InspectorTab.commit,
+  );
+}
+
+/// Standalone History pane usable in any dock.
+class HistoryPane extends StatelessWidget {
+  const HistoryPane({
+    super.key,
+    required this.controller,
+    required this.tab,
+  });
+
+  final GitController controller;
+  final RepoTabState tab;
+
+  @override
+  Widget build(BuildContext context) => InspectorPane(
+    controller: controller,
+    tab: tab,
+    fixedTab: InspectorTab.history,
+  );
+}
+
+/// Standalone Blame pane usable in any dock.
+class BlamePane extends StatelessWidget {
+  const BlamePane({
+    super.key,
+    required this.controller,
+    required this.tab,
+    this.onJumpToCommit,
+  });
+
+  final GitController controller;
+  final RepoTabState tab;
+  final ValueChanged<String>? onJumpToCommit;
+
+  @override
+  Widget build(BuildContext context) => InspectorPane(
+    controller: controller,
+    tab: tab,
+    fixedTab: InspectorTab.blame,
+    onJumpToCommit: onJumpToCommit,
+  );
+}
+
 /// Right-hand inspector pane ported from `Smart-SVN-Client`,
 /// with **Diff | Commit | History | Blame** tabs.
 class InspectorPane extends StatefulWidget {
@@ -21,6 +106,7 @@ class InspectorPane extends StatefulWidget {
     super.key,
     required this.controller,
     required this.tab,
+    this.fixedTab,
     this.isDiffExpanded = false,
     this.onToggleDiffExpand,
     this.onCollapse,
@@ -29,6 +115,10 @@ class InspectorPane extends StatefulWidget {
 
   final GitController controller;
   final RepoTabState tab;
+
+  /// When non-null, renders only this tab's body without the tab strip
+  /// (used when each tab is its own dock pane).
+  final InspectorTab? fixedTab;
   final bool isDiffExpanded;
   final VoidCallback? onToggleDiffExpand;
 
@@ -263,6 +353,9 @@ class _InspectorPaneState extends State<InspectorPane> {
           _logEntries = commits;
           _logLoading = false;
         });
+        if (commits.isNotEmpty) {
+          _selectLogEntry(commits.first);
+        }
       }
     } catch (e) {
       if (mounted && _historyKey == key) {
@@ -456,17 +549,6 @@ class _InspectorPaneState extends State<InspectorPane> {
     }
   }
 
-  String _relativeDate(DateTime? dt) {
-    if (dt == null) return '';
-    final diff = DateTime.now().difference(dt);
-    if (diff.inMinutes < 1) return 'now';
-    if (diff.inHours < 1) return '${diff.inMinutes}m';
-    if (diff.inDays < 1) return '${diff.inHours}h';
-    if (diff.inDays < 30) return '${diff.inDays}d';
-    if (diff.inDays < 365) return '${diff.inDays ~/ 30}mo';
-    return '${diff.inDays ~/ 365}y';
-  }
-
   Color _statusLetterColor(GitFileStatus f, Brightness brightness) {
     final code = f.indexStatus.trim().isNotEmpty
         ? f.indexStatus.trim()
@@ -491,7 +573,7 @@ class _InspectorPaneState extends State<InspectorPane> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final activeTab = widget.controller.inspectorTab;
+    final activeTab = widget.fixedTab ?? widget.controller.inspectorTab;
     final stagedCount = widget.tab.files.where((f) => f.isStaged).length;
 
     if (activeTab == InspectorTab.diff) {
@@ -502,6 +584,17 @@ class _InspectorPaneState extends State<InspectorPane> {
       );
     } else if (activeTab == InspectorTab.blame) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _ensureBlameLoaded());
+    }
+
+    final body = switch (activeTab) {
+      InspectorTab.diff => _buildDiffTab(),
+      InspectorTab.commit => _buildCommitTab(context),
+      InspectorTab.history => _buildHistoryTab(context),
+      InspectorTab.blame => _buildBlameTab(context),
+    };
+
+    if (widget.fixedTab != null) {
+      return Container(color: theme.cardColor, child: body);
     }
 
     return Container(
@@ -536,14 +629,7 @@ class _InspectorPaneState extends State<InspectorPane> {
                     onPressed: widget.onCollapse,
                   ),
           ),
-          Expanded(
-            child: switch (activeTab) {
-              InspectorTab.diff => _buildDiffTab(),
-              InspectorTab.commit => _buildCommitTab(context),
-              InspectorTab.history => _buildHistoryTab(context),
-              InspectorTab.blame => _buildBlameTab(context),
-            },
-          ),
+          Expanded(child: body),
         ],
       ),
     );
@@ -611,43 +697,130 @@ class _InspectorPaneState extends State<InspectorPane> {
   Widget _buildDiffBody() {
     final theme = Theme.of(context);
     final file = _focusedFile;
+    final stats = SbsLayout.stats(_diffFiles);
+    final viewMode = widget.controller.diffViewMode;
+    final fileCount = _diffFiles.length;
+    final countLabel = fileCount == 1 ? '1 file changed' : '$fileCount files changed';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Source switcher bar (Unstaged / Staged / vs HEAD)
+        // Single SVN-style summary row with inline source dropdown
         Container(
-          height: 34,
+          key: const Key('diff_summary_row'),
+          height: 36,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
             color: theme.colorScheme.surface,
             border: Border(bottom: BorderSide(color: theme.dividerColor)),
           ),
-          child: Row(
-            children: [
-              for (final src in _DiffSource.values)
-                Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: ChoiceChip(
-                    label: Text(
-                      switch (src) {
-                        _DiffSource.unstaged => 'Unstaged',
-                        _DiffSource.staged => 'Staged',
-                        _DiffSource.head => 'vs HEAD',
-                      },
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                    selected: _diffSource == src,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) {
-                      setState(() {
-                        _diffSource = src;
-                        _loadedKey = null;
-                      });
-                    },
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                Text(
+                  countLabel,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
-            ],
+                const SizedBox(width: 8),
+                AppDropdown<_DiffSource>(
+                  key: const Key('diff_source_dropdown'),
+                  value: _diffSource,
+                  dense: true,
+                  items: const [
+                    AppDropdownItem(_DiffSource.unstaged, 'Unstaged'),
+                    AppDropdownItem(_DiffSource.staged, 'Staged'),
+                    AppDropdownItem(_DiffSource.head, 'vs HEAD'),
+                  ],
+                  onChanged: (src) {
+                    setState(() {
+                      _diffSource = src;
+                      _loadedKey = null;
+                    });
+                  },
+                ),
+                const SizedBox(width: 10),
+                if (fileCount > 0) ...[
+                  Text(
+                    '+${stats.added}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFF3FB950),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    '-${stats.removed}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFFF85149),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    '~${stats.modified}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFFD29922),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                _DiffModeTextButton(
+                  label: 'Unified',
+                  selected: viewMode == DiffViewMode.unified,
+                  onTap: () => widget.controller.setDiffViewMode(
+                    DiffViewMode.unified,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _DiffModeTextButton(
+                  label: 'Side by Side',
+                  selected: viewMode == DiffViewMode.sideBySide,
+                  onTap: () => widget.controller.setDiffViewMode(
+                    DiffViewMode.sideBySide,
+                  ),
+                ),
+                if (widget.onToggleDiffExpand != null) ...[
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: widget.isDiffExpanded
+                        ? 'Exit Expanded Diff'
+                        : 'Expand Diff',
+                    icon: Icon(
+                      widget.isDiffExpanded
+                          ? Icons.close_fullscreen
+                          : Icons.open_in_full,
+                      size: 15,
+                    ),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 24,
+                      height: 24,
+                    ),
+                    onPressed: widget.onToggleDiffExpand,
+                  ),
+                ],
+                if (file != null)
+                  IconButton(
+                    tooltip: 'Open diff in new tab',
+                    icon: const Icon(Icons.open_in_new, size: 15),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 24,
+                      height: 24,
+                    ),
+                    onPressed: () => widget.controller.openWorkingCopyDiffTab(
+                      widget.tab,
+                      file.path,
+                      staged: _diffSource == _DiffSource.staged,
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
         if (_diffSource != _DiffSource.head &&
@@ -736,20 +909,9 @@ class _InspectorPaneState extends State<InspectorPane> {
     return SvnDiffViewer(
       diffFiles: _diffFiles,
       viewMode: widget.controller.diffViewMode,
-      onToggleViewMode: widget.controller.setDiffViewMode,
       isExpanded: widget.isDiffExpanded,
-      onToggleExpand: widget.onToggleDiffExpand,
       activeFilePath: file.path,
       emptyMessage: 'No differences for ${_diffSource.name}.',
-      onOpenInNewTab: () => widget.controller.openWorkingCopyDiffTab(
-        widget.tab,
-        file.path,
-        staged: _diffSource == _DiffSource.staged,
-      ),
-      onRefresh: () {
-        setState(() => _loadedKey = null);
-        _ensureDiffLoaded();
-      },
       hunkHeaderTrailingBuilder: _diffSource == _DiffSource.head
           ? null
           : _buildHunkTrailingActions,
@@ -1357,10 +1519,6 @@ class _InspectorPaneState extends State<InspectorPane> {
       fontSize: 11,
       color: theme.textTheme.bodySmall?.color?.withValues(alpha: 0.75),
     );
-    final dateStyle = TextStyle(
-      fontSize: 10,
-      color: theme.hintColor,
-    );
     final numberStyle = AppTheme.monoStyle(
       fontSize: 11,
       color: theme.textTheme.bodySmall?.color?.withValues(alpha: 0.55),
@@ -1368,63 +1526,118 @@ class _InspectorPaneState extends State<InspectorPane> {
     final codeStyle = AppTheme.monoStyle(fontSize: 12, height: 1.38);
 
     return SelectionArea(
-      child: ListView.builder(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        itemCount: _blameLines.length,
-        addAutomaticKeepAlives: false,
-        itemBuilder: (context, i) {
-          final line = _blameLines[i];
-          return Tooltip(
-            message: '${line.shortSha} — ${line.summary}',
-            child: InkWell(
-              onTap: () => widget.onJumpToCommit?.call(line.sha),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SelectionContainer.disabled(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          SizedBox(
-                            width: 58,
-                            child: Text(line.shortSha, style: shaStyle),
-                          ),
-                          SizedBox(
-                            width: 82,
-                            child: Text(
-                              line.author,
-                              overflow: TextOverflow.ellipsis,
-                              style: authorStyle,
-                            ),
-                          ),
-                          SizedBox(
-                            width: 30,
-                            child: Text(
-                              _relativeDate(line.authorTime),
-                              style: dateStyle,
-                            ),
-                          ),
-                          SizedBox(
-                            width: 34,
-                            child: Text(
-                              '${line.lineNumber}',
-                              textAlign: TextAlign.right,
-                              style: numberStyle,
-                            ),
-                          ),
-                        ],
-                      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(
+          width: 1400,
+          child: ListView.builder(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            itemCount: _blameLines.length,
+            addAutomaticKeepAlives: false,
+            itemBuilder: (context, i) {
+              final line = _blameLines[i];
+              return Tooltip(
+                message: '${line.shortSha} — ${line.summary}',
+                child: InkWell(
+                  onTap: () => widget.onJumpToCommit?.call(line.sha),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 1,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(child: Text(line.content, style: codeStyle)),
-                  ],
+                    child: Row(
+                      children: [
+                        SelectionContainer.disabled(
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 58,
+                                child: Text(
+                                  line.shortSha,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.clip,
+                                  style: shaStyle,
+                                ),
+                              ),
+                              SizedBox(
+                                width: 82,
+                                child: Text(
+                                  line.author,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: authorStyle,
+                                ),
+                              ),
+                              SizedBox(
+                                width: 34,
+                                child: Text(
+                                  '${line.lineNumber}',
+                                  textAlign: TextAlign.right,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  style: numberStyle,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            line.content,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            style: codeStyle,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          );
-        },
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DiffModeTextButton extends StatelessWidget {
+  const _DiffModeTextButton({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = selected
+        ? theme.colorScheme.onSurface
+        : theme.colorScheme.onSurface.withValues(alpha: 0.6);
+    return InkWell(
+      borderRadius: BorderRadius.circular(4),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+            color: color,
+            decoration: selected ? TextDecoration.underline : null,
+            decorationColor: color,
+          ),
+        ),
       ),
     );
   }

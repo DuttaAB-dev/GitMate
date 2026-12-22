@@ -1776,6 +1776,7 @@ class _RepositoryWorkspace extends StatelessWidget {
     return ValueListenableBuilder<PaneLayout>(
       valueListenable: controller.paneLayoutNotifier,
       builder: (context, layout, _) {
+        final stagedCount = tab.files.where((f) => f.isStaged).length;
         return DockLayoutView(
           layout: layout,
           onMovePane: (pane, target, {index}) =>
@@ -1783,6 +1784,8 @@ class _RepositoryWorkspace extends StatelessWidget {
           onSelectPane: controller.selectPane,
           onSetCollapsed: controller.setDockCollapsed,
           onSetDockSize: controller.setDockSize,
+          labelBuilder: (pane) =>
+              pane == DockPane.commit ? 'Commit ($stagedCount)' : pane.label,
           paneBuilder: (pane) => switch (pane) {
             DockPane.project => DirectoryTreePane(
               controller: controller,
@@ -1792,12 +1795,23 @@ class _RepositoryWorkspace extends StatelessWidget {
               controller: controller,
               tab: tab,
             ),
-            DockPane.inspector => InspectorPane(
+            DockPane.diff => DiffPane(
               controller: controller,
               tab: tab,
               isDiffExpanded: false,
               onToggleDiffExpand: controller.toggleDiffExpanded,
-              onCollapse: () => controller.setInspectorPaneVisible(false),
+            ),
+            DockPane.commit => CommitPane(
+              controller: controller,
+              tab: tab,
+            ),
+            DockPane.history => HistoryPane(
+              controller: controller,
+              tab: tab,
+            ),
+            DockPane.blame => BlamePane(
+              controller: controller,
+              tab: tab,
               onJumpToCommit: (sha) => controller.openLogAtCommit(tab, sha),
             ),
           },

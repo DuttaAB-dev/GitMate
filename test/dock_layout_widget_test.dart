@@ -62,7 +62,7 @@ void main() {
     expect(find.text('BODY:refs'), findsOneWidget);
   });
 
-  testWidgets('Collapsed rail appears when Inspector dock is hidden', (
+  testWidgets('Collapsed rail appears when right dock is hidden', (
     tester,
   ) async {
     final hidden = PaneLayout.defaults().setCollapsed(DockSlot.right, true);
@@ -71,13 +71,13 @@ void main() {
     expect(find.byKey(const Key('dock_rail_right')), findsOneWidget);
     expect(find.byKey(const Key('dock_container_right')), findsNothing);
 
-    await tester.tap(find.byIcon(Icons.view_sidebar_outlined));
+    await tester.tap(find.byIcon(Icons.difference_outlined));
     await tester.pump();
     expect(find.byKey(const Key('dock_container_right')), findsOneWidget);
-    expect(find.text('BODY:inspector'), findsOneWidget);
+    expect(find.text('BODY:diff'), findsOneWidget);
   });
 
-  testWidgets('Context menu Move to Bottom moves Inspector to bottom dock', (
+  testWidgets('Context menu Move to Bottom moves Diff to bottom dock', (
     tester,
   ) async {
     PaneLayout? latest;
@@ -88,10 +88,10 @@ void main() {
       ),
     );
 
-    final inspectorTab = find.byKey(const Key('dock_tab_inspector'));
-    expect(inspectorTab, findsOneWidget);
+    final diffTab = find.byKey(const Key('dock_tab_diff'));
+    expect(diffTab, findsOneWidget);
 
-    await tester.tap(inspectorTab, buttons: kSecondaryMouseButton);
+    await tester.tap(diffTab, buttons: kSecondaryMouseButton);
     await tester.pumpAndSettle();
 
     final moveToBottom = find.text('Move to Bottom');
@@ -100,8 +100,51 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(latest, isNotNull);
-    expect(latest!.slotOf(DockPane.inspector), DockSlot.bottom);
+    expect(latest!.slotOf(DockPane.diff), DockSlot.bottom);
     expect(find.byKey(const Key('dock_container_bottom')), findsOneWidget);
-    expect(find.byKey(const Key('dock_container_right')), findsNothing);
+    expect(find.byKey(const Key('dock_container_right')), findsOneWidget);
+  });
+
+  testWidgets('Canceling a tab drag clears all drop zone highlights', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_harness(initial: PaneLayout.defaults()));
+
+    final start = tester.getCenter(find.byKey(const Key('dock_tab_diff')));
+    final gesture = await tester.startGesture(start);
+    await gesture.moveBy(const Offset(-40, 40));
+    await tester.pump();
+
+    expect(find.byKey(const Key('dock_drop_zone_bottom')), findsOneWidget);
+
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('dock_drop_zone_left')), findsNothing);
+    expect(find.byKey(const Key('dock_drop_zone_right')), findsNothing);
+    expect(find.byKey(const Key('dock_drop_zone_bottom')), findsNothing);
+  });
+
+  testWidgets('Dropping a tab on a drop zone clears all drop zone highlights', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_harness(initial: PaneLayout.defaults()));
+
+    final start = tester.getCenter(find.byKey(const Key('dock_tab_diff')));
+    final gesture = await tester.startGesture(start);
+    await gesture.moveBy(const Offset(-40, 40));
+    await tester.pump();
+
+    final dropZone = find.byKey(const Key('dock_drop_zone_bottom'));
+    expect(dropZone, findsOneWidget);
+
+    await gesture.moveTo(tester.getCenter(dropZone));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('dock_drop_zone_left')), findsNothing);
+    expect(find.byKey(const Key('dock_drop_zone_right')), findsNothing);
+    expect(find.byKey(const Key('dock_drop_zone_bottom')), findsNothing);
   });
 }

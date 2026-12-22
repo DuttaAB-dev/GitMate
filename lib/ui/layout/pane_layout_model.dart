@@ -13,10 +13,25 @@ enum DockPane {
     icon: Icons.alt_route_outlined,
     tooltip: 'Show Refs pane',
   ),
-  inspector(
-    label: 'Inspector',
-    icon: Icons.view_sidebar_outlined,
-    tooltip: 'Show Inspector pane',
+  diff(
+    label: 'Diff',
+    icon: Icons.difference_outlined,
+    tooltip: 'Show Diff pane',
+  ),
+  commit(
+    label: 'Commit',
+    icon: Icons.publish_outlined,
+    tooltip: 'Show Commit pane',
+  ),
+  history(
+    label: 'History',
+    icon: Icons.history,
+    tooltip: 'Show History pane',
+  ),
+  blame(
+    label: 'Blame',
+    icon: Icons.manage_search,
+    tooltip: 'Show Blame pane',
   );
 
   const DockPane({
@@ -72,12 +87,17 @@ class PaneLayout {
   factory PaneLayout.defaults() => PaneLayout(
     docks: const {
       DockSlot.left: [DockPane.project, DockPane.refs],
-      DockSlot.right: [DockPane.inspector],
+      DockSlot.right: [
+        DockPane.diff,
+        DockPane.commit,
+        DockPane.history,
+        DockPane.blame,
+      ],
       DockSlot.bottom: [],
     },
     activePanes: const {
       DockSlot.left: DockPane.project,
-      DockSlot.right: DockPane.inspector,
+      DockSlot.right: DockPane.diff,
       DockSlot.bottom: null,
     },
     dockSizes: const {
@@ -265,6 +285,13 @@ class PaneLayout {
       return null;
     }
 
+    const legacyInspectorExpansion = [
+      DockPane.diff,
+      DockPane.commit,
+      DockPane.history,
+      DockPane.blame,
+    ];
+
     final seen = <DockPane>{};
     final docks = <DockSlot, List<DockPane>>{};
     final rawDocks = json['docks'];
@@ -273,6 +300,12 @@ class PaneLayout {
       final rawList = rawDocks is Map ? rawDocks[slot.name] : null;
       if (rawList is List) {
         for (final item in rawList) {
+          if (item == 'inspector') {
+            for (final expanded in legacyInspectorExpansion) {
+              if (seen.add(expanded)) list.add(expanded);
+            }
+            continue;
+          }
           final p = parsePane(item);
           if (p != null && seen.add(p)) {
             list.add(p);
@@ -293,8 +326,8 @@ class PaneLayout {
     final activePanes = <DockSlot, DockPane?>{};
     final rawActive = json['activePanes'];
     for (final slot in DockSlot.values) {
-      final candidate =
-          rawActive is Map ? parsePane(rawActive[slot.name]) : null;
+      final raw = rawActive is Map ? rawActive[slot.name] : null;
+      final candidate = raw == 'inspector' ? DockPane.diff : parsePane(raw);
       activePanes[slot] = _normalizeActive(docks[slot]!, candidate);
     }
 
@@ -334,12 +367,17 @@ class PaneLayout {
     return PaneLayout(
       docks: const {
         DockSlot.left: [DockPane.project, DockPane.refs],
-        DockSlot.right: [DockPane.inspector],
+        DockSlot.right: [
+          DockPane.diff,
+          DockPane.commit,
+          DockPane.history,
+          DockPane.blame,
+        ],
         DockSlot.bottom: [],
       },
       activePanes: {
         DockSlot.left: leftActive,
-        DockSlot.right: DockPane.inspector,
+        DockSlot.right: DockPane.diff,
         DockSlot.bottom: null,
       },
       dockSizes: {

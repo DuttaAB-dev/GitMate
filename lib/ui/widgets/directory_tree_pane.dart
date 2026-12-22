@@ -26,6 +26,8 @@ class DirectoryTreePane extends StatefulWidget {
 
 class _DirectoryTreePaneState extends State<DirectoryTreePane> {
   final Set<String> _expandedPaths = {''};
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _searchQuery = '';
   bool _onlyChangedFolders = false;
   int _expandedVersion = 0;
   final ScrollController _vScroll = ScrollController();
@@ -33,6 +35,7 @@ class _DirectoryTreePaneState extends State<DirectoryTreePane> {
 
   @override
   void dispose() {
+    _searchCtrl.dispose();
     _vScroll.dispose();
     _hScroll.dispose();
     super.dispose();
@@ -53,10 +56,10 @@ class _DirectoryTreePaneState extends State<DirectoryTreePane> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            height: 36,
+            height: 40,
             padding: EdgeInsets.only(
-              left: widget.onCollapse != null ? 4 : 10,
-              right: 10,
+              left: widget.onCollapse != null ? 4 : 8,
+              right: 6,
             ),
             decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: theme.dividerColor)),
@@ -78,20 +81,38 @@ class _DirectoryTreePaneState extends State<DirectoryTreePane> {
                   ),
                   const SizedBox(width: 2),
                 ],
-                Icon(
-                  Icons.folder_copy_outlined,
-                  key: const Key('project_pane_icon'),
-                  size: 16,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 6),
-                const Expanded(
-                  child: Text(
-                    'Project',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                    overflow: TextOverflow.ellipsis,
+                Expanded(
+                  child: SizedBox(
+                    height: 28,
+                    child: TextField(
+                      key: const Key('project_tree_search'),
+                      controller: _searchCtrl,
+                      style: const TextStyle(fontSize: 12),
+                      decoration: InputDecoration(
+                        hintText: 'Search files and folders...',
+                        prefixIcon: const Icon(Icons.search, size: 15),
+                        suffixIcon: _searchQuery.isEmpty
+                            ? null
+                            : IconButton(
+                                icon: const Icon(Icons.close, size: 14),
+                                padding: EdgeInsets.zero,
+                                tooltip: 'Clear search',
+                                onPressed: () {
+                                  _searchCtrl.clear();
+                                  setState(() => _searchQuery = '');
+                                },
+                              ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 0,
+                        ),
+                      ),
+                      onChanged: (v) =>
+                          setState(() => _searchQuery = v.trim().toLowerCase()),
+                    ),
                   ),
                 ),
+                const SizedBox(width: 4),
                 Tooltip(
                   message: _onlyChangedFolders
                       ? 'Showing folders with changes (click for all)'
@@ -253,14 +274,23 @@ class _DirectoryTreePaneState extends State<DirectoryTreePane> {
   /// Rows currently visible (expanded ancestors), flattened in display
   /// order. Memoized so only visible rows are built while scrolling.
   List<_TreeRow> _visibleRows(RepoTreeNode tree) {
-    final key = (tree, _expandedVersion, _onlyChangedFolders);
+    final q = _searchQuery;
+    final key = (tree, _expandedVersion, _onlyChangedFolders, q);
     if (_rowsCache != null && _rowsKey == key) return _rowsCache!;
+
+    bool matches(RepoTreeNode node) {
+      if (q.isEmpty) return true;
+      if (node.name.toLowerCase().contains(q)) return true;
+      return node.children.any(matches);
+    }
+
     final rows = <_TreeRow>[];
     void walk(RepoTreeNode node, int depth) {
-      final children = _onlyChangedFolders
-          ? node.children.where((c) => c.hasChanges).toList()
-          : node.children;
-      final expanded = _expandedPaths.contains(node.relativePath);
+      final children = node.children
+          .where((c) => (!_onlyChangedFolders || c.hasChanges) && matches(c))
+          .toList();
+      final expanded =
+          q.isNotEmpty || _expandedPaths.contains(node.relativePath);
       rows.add(_TreeRow(node, depth, children.isNotEmpty, expanded));
       if (expanded) {
         for (final child in children) {

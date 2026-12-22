@@ -618,7 +618,22 @@ class GitController extends ChangeNotifier {
 
   bool _inspectorPaneVisible = true;
   bool get inspectorPaneVisible =>
-      _paneLayout.isDockExpandedFor(DockPane.inspector);
+      _paneLayout.isDockExpandedFor(dockPaneForInspectorTab(_inspectorTab));
+
+  static DockPane dockPaneForInspectorTab(InspectorTab tab) => switch (tab) {
+    InspectorTab.diff => DockPane.diff,
+    InspectorTab.commit => DockPane.commit,
+    InspectorTab.history => DockPane.history,
+    InspectorTab.blame => DockPane.blame,
+  };
+
+  static InspectorTab? inspectorTabForDockPane(DockPane pane) => switch (pane) {
+    DockPane.diff => InspectorTab.diff,
+    DockPane.commit => InspectorTab.commit,
+    DockPane.history => InspectorTab.history,
+    DockPane.blame => InspectorTab.blame,
+    _ => null,
+  };
 
   LeftPaneMode _leftPaneMode = LeftPaneMode.files;
   LeftPaneMode get leftPaneMode => _leftPaneMode;
@@ -2710,7 +2725,9 @@ class GitController extends ChangeNotifier {
 
   void _syncLegacyFromLayout() {
     _leftPaneVisible = _paneLayout.isDockExpandedFor(DockPane.project);
-    _inspectorPaneVisible = _paneLayout.isDockExpandedFor(DockPane.inspector);
+    _inspectorPaneVisible = _paneLayout.isDockExpandedFor(
+      dockPaneForInspectorTab(_inspectorTab),
+    );
     final leftActive = _paneLayout.activePaneIn(_paneLayout.slotOf(DockPane.project));
     _leftPaneMode =
         leftActive == DockPane.refs ? LeftPaneMode.refs : LeftPaneMode.files;
@@ -2739,6 +2756,8 @@ class GitController extends ChangeNotifier {
   }
 
   void selectPane(DockPane pane) {
+    final tab = inspectorTabForDockPane(pane);
+    if (tab != null) _inspectorTab = tab;
     _applyPaneLayout(_paneLayout.selectPane(pane));
   }
 
@@ -2780,9 +2799,10 @@ class GitController extends ChangeNotifier {
   }
 
   void setInspectorPaneVisible(bool value) {
-    final slot = _paneLayout.slotOf(DockPane.inspector);
+    final pane = dockPaneForInspectorTab(_inspectorTab);
+    final slot = _paneLayout.slotOf(pane);
     final next = value
-        ? _paneLayout.selectPane(DockPane.inspector)
+        ? _paneLayout.selectPane(pane)
         : _paneLayout.setCollapsed(slot, true);
     _applyPaneLayout(next);
   }
@@ -2794,8 +2814,7 @@ class GitController extends ChangeNotifier {
 
   void setInspectorTab(InspectorTab tab) {
     _inspectorTab = tab;
-    _scheduleSaveSession();
-    _notify();
+    _applyPaneLayout(_paneLayout.selectPane(dockPaneForInspectorTab(tab)));
   }
 
   void toggleConsole() {

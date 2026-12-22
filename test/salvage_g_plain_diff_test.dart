@@ -192,9 +192,11 @@ void main() {
         findsOneWidget,
       );
 
-      // Switch to Staged.
+      // Switch to Staged via the inline summary-row dropdown.
       runner.calls.clear();
-      await tester.tap(find.text('Staged'));
+      await tester.tap(find.byKey(const Key('diff_source_dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Staged').last);
       await tester.pumpAndSettle();
       final stagedCalls = runner.calls.where((c) => c.contains('diff'));
       expect(stagedCalls, isNotEmpty);
@@ -207,7 +209,9 @@ void main() {
 
       // Switch to vs HEAD — keeps displayDiffOptions and hides the staging note.
       runner.calls.clear();
-      await tester.tap(find.text('vs HEAD'));
+      await tester.tap(find.byKey(const Key('diff_source_dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('vs HEAD').last);
       await tester.pumpAndSettle();
       final headCalls = runner.calls.where((c) => c.contains('diff'));
       expect(headCalls, isNotEmpty);

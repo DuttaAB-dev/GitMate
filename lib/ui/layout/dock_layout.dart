@@ -145,6 +145,8 @@ class DockPaneTabStrip extends StatelessWidget {
     required this.onCollapse,
     required this.onDragStarted,
     required this.onDragEnded,
+    this.isDragging = false,
+    this.labelBuilder,
   });
 
   final DockSlot slot;
@@ -155,6 +157,8 @@ class DockPaneTabStrip extends StatelessWidget {
   final VoidCallback onCollapse;
   final VoidCallback onDragStarted;
   final VoidCallback onDragEnded;
+  final bool isDragging;
+  final String Function(DockPane pane)? labelBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -169,14 +173,15 @@ class DockPaneTabStrip extends StatelessWidget {
     return DragTarget<DockPane>(
       onWillAcceptWithDetails: (_) => true,
       onAcceptWithDetails: (details) {
+        onDragEnded();
         onMovePane(details.data, slot);
       },
       builder: (context, candidateData, _) {
-        final isDropHover = candidateData.isNotEmpty;
+        final isDropHover = isDragging && candidateData.isNotEmpty;
         return Container(
           key: Key('dock_tab_strip_${slot.name}'),
-          height: 34,
-          padding: const EdgeInsets.symmetric(horizontal: 4),
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           decoration: BoxDecoration(
             color: isDropHover
                 ? cs.primary.withValues(alpha: 0.12)
@@ -198,13 +203,17 @@ class DockPaneTabStrip extends StatelessWidget {
                         _DockPaneTab(
                           key: Key('dock_tab_${panes[i].name}'),
                           pane: panes[i],
+                          label: labelBuilder?.call(panes[i]) ?? panes[i].label,
                           slot: slot,
                           index: i,
                           selected: panes[i] == activePane,
+                          isDragging: isDragging,
                           onSelect: () => onSelectPane(panes[i]),
                           onMove: (target) => onMovePane(panes[i], target),
-                          onDropBefore: (dragged) =>
-                              onMovePane(dragged, slot, index: i),
+                          onDropBefore: (dragged) {
+                            onDragEnded();
+                            onMovePane(dragged, slot, index: i);
+                          },
                           onDragStarted: onDragStarted,
                           onDragEnded: onDragEnded,
                         ),
@@ -218,8 +227,8 @@ class DockPaneTabStrip extends StatelessWidget {
                 icon: Icon(collapseIcon, size: 16),
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints.tightFor(
-                  width: 24,
-                  height: 24,
+                  width: 26,
+                  height: 26,
                 ),
                 onPressed: onCollapse,
               ),
@@ -235,9 +244,11 @@ class _DockPaneTab extends StatelessWidget {
   const _DockPaneTab({
     super.key,
     required this.pane,
+    required this.label,
     required this.slot,
     required this.index,
     required this.selected,
+    required this.isDragging,
     required this.onSelect,
     required this.onMove,
     required this.onDropBefore,
@@ -246,9 +257,11 @@ class _DockPaneTab extends StatelessWidget {
   });
 
   final DockPane pane;
+  final String label;
   final DockSlot slot;
   final int index;
   final bool selected;
+  final bool isDragging;
   final VoidCallback onSelect;
   final ValueChanged<DockSlot> onMove;
   final ValueChanged<DockPane> onDropBefore;
@@ -277,7 +290,7 @@ class _DockPaneTab extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: selected
-            ? cs.primary.withValues(alpha: 0.14)
+            ? cs.primary.withValues(alpha: 0.16)
             : Colors.transparent,
         borderRadius: BorderRadius.circular(6),
         border: Border.all(
@@ -296,15 +309,15 @@ class _DockPaneTab extends StatelessWidget {
                 ? cs.primary
                 : cs.onSurface.withValues(alpha: 0.72),
           ),
-          const SizedBox(width: 5),
+          const SizedBox(width: 4),
           Text(
-            pane.label,
+            label,
             style: TextStyle(
               fontSize: 12,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
               color: selected
                   ? cs.primary
-                  : cs.onSurface.withValues(alpha: 0.8),
+                  : cs.onSurface.withValues(alpha: 0.85),
             ),
           ),
         ],
@@ -315,7 +328,7 @@ class _DockPaneTab extends StatelessWidget {
       onWillAcceptWithDetails: (details) => details.data != pane,
       onAcceptWithDetails: (details) => onDropBefore(details.data),
       builder: (context, candidates, _) {
-        final showInsert = candidates.isNotEmpty;
+        final showInsert = isDragging && candidates.isNotEmpty;
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: onSelect,
@@ -323,11 +336,12 @@ class _DockPaneTab extends StatelessWidget {
           child: Draggable<DockPane>(
             data: pane,
             onDragStarted: onDragStarted,
+            onDragCompleted: onDragEnded,
             onDragEnd: (_) => onDragEnded(),
             onDraggableCanceled: (_, _) => onDragEnded(),
             feedback: Material(
               elevation: 4,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(8),
               color: theme.cardColor,
               child: pill,
             ),
@@ -362,6 +376,7 @@ class DockLayoutView extends StatefulWidget {
     required this.onSelectPane,
     required this.onSetCollapsed,
     required this.onSetDockSize,
+    this.labelBuilder,
   });
 
   final PaneLayout layout;
@@ -371,6 +386,7 @@ class DockLayoutView extends StatefulWidget {
   final ValueChanged<DockPane> onSelectPane;
   final void Function(DockSlot slot, bool collapsed) onSetCollapsed;
   final void Function(DockSlot slot, double size) onSetDockSize;
+  final String Function(DockPane pane)? labelBuilder;
 
   @override
   State<DockLayoutView> createState() => _DockLayoutViewState();
@@ -396,6 +412,8 @@ class _DockLayoutViewState extends State<DockLayoutView> {
             slot: slot,
             panes: panes,
             activePane: active,
+            isDragging: _dragging,
+            labelBuilder: widget.labelBuilder,
             onSelectPane: widget.onSelectPane,
             onMovePane: widget.onMovePane,
             onCollapse: () => widget.onSetCollapsed(slot, true),

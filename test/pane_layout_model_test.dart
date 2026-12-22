@@ -3,24 +3,33 @@ import 'package:smart_git_client/ui/layout/pane_layout_model.dart';
 
 void main() {
   group('PaneLayout', () {
-    test('defaults place Project and Refs on left, Inspector on right', () {
+    test('defaults place Project and Refs on left, Diff/Commit/History/Blame on right', () {
       final layout = PaneLayout.defaults();
       expect(layout.panesIn(DockSlot.left), [DockPane.project, DockPane.refs]);
-      expect(layout.panesIn(DockSlot.right), [DockPane.inspector]);
+      expect(layout.panesIn(DockSlot.right), [
+        DockPane.diff,
+        DockPane.commit,
+        DockPane.history,
+        DockPane.blame,
+      ]);
       expect(layout.panesIn(DockSlot.bottom), isEmpty);
       expect(layout.activePaneIn(DockSlot.left), DockPane.project);
-      expect(layout.activePaneIn(DockSlot.right), DockPane.inspector);
+      expect(layout.activePaneIn(DockSlot.right), DockPane.diff);
       expect(layout.activePaneIn(DockSlot.bottom), isNull);
     });
 
     test('movePane moves a pane across docks and expands target', () {
       var layout = PaneLayout.defaults().setCollapsed(DockSlot.bottom, true);
-      layout = layout.movePane(DockPane.inspector, DockSlot.bottom);
+      layout = layout.movePane(DockPane.diff, DockSlot.bottom);
 
-      expect(layout.panesIn(DockSlot.right), isEmpty);
-      expect(layout.activePaneIn(DockSlot.right), isNull);
-      expect(layout.panesIn(DockSlot.bottom), [DockPane.inspector]);
-      expect(layout.activePaneIn(DockSlot.bottom), DockPane.inspector);
+      expect(layout.panesIn(DockSlot.right), [
+        DockPane.commit,
+        DockPane.history,
+        DockPane.blame,
+      ]);
+      expect(layout.activePaneIn(DockSlot.right), DockPane.commit);
+      expect(layout.panesIn(DockSlot.bottom), [DockPane.diff]);
+      expect(layout.activePaneIn(DockSlot.bottom), DockPane.diff);
       expect(layout.isCollapsed(DockSlot.bottom), isFalse);
     });
 
@@ -61,6 +70,27 @@ void main() {
       ];
       expect(allPanes.toSet(), DockPane.values.toSet());
       expect(allPanes.length, DockPane.values.length);
+    });
+
+    test('fromJson migrates legacy inspector pane into 4 panes in place', () {
+      final restored = PaneLayout.fromJson({
+        'docks': {
+          'left': ['project', 'refs'],
+          'right': ['inspector'],
+          'bottom': [],
+        },
+        'activePanes': {
+          'left': 'project',
+          'right': 'inspector',
+        },
+      });
+      expect(restored.panesIn(DockSlot.right), [
+        DockPane.diff,
+        DockPane.commit,
+        DockPane.history,
+        DockPane.blame,
+      ]);
+      expect(restored.activePaneIn(DockSlot.right), DockPane.diff);
     });
 
     test('migrateLegacy maps old visibility and mode preferences', () {
