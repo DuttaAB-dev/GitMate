@@ -554,7 +554,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
                   AppInlineMessage(
                     _testStatus ??
                         (detected
-                            ? 'Active git CLI version: ${c.gitVersion!.raw}'
+                            ? 'Active git CLI version: ${c.gitVersion!}'
                             : 'git CLI not detected. Install git 2.30+ or '
                                   'configure a valid path above.'),
                     kind: (_testOk ?? detected)

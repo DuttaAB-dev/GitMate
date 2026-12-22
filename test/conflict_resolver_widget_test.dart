@@ -193,11 +193,18 @@ void main() {
     expect(File(p.join(repo, 'bin.dat')).readAsBytesSync(), [0, 9, 9, 3]);
 
     // Structural conflict (gone.txt: modified by us, deleted by them)
+    await settle(
+      tester,
+      () => find.byKey(const Key('conflict_keep_ours')).evaluate().isNotEmpty,
+    );
     expect(find.byKey(const Key('conflict_keep_ours')), findsOneWidget);
     await tester.tap(find.byKey(const Key('conflict_keep_ours')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Resolve').last);
-    await settle(tester, () => tab.files.every((f) => !f.isConflicted));
+    await settle(
+      tester,
+      () => tab.files.every((f) => !f.isConflicted) && !tab.isRefreshing,
+    );
     expect(tester.takeException(), isNull);
     expect(find.text('All conflicts resolved'), findsOneWidget);
     expect(File(p.join(repo, 'gone.txt')).existsSync(), isTrue);

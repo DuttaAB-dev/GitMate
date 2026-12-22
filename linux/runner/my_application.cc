@@ -491,7 +491,7 @@ static void open_or_focus_settings_window(MyApplication* self) {
   self->settings_window = win;
   self->settings_is_fullscreen = FALSE;
 
-  gtk_window_set_default_size(win, 860, 620);
+  gtk_window_set_default_size(win, 1000, 620);  // 8 settings tabs need ~1000px
   apply_min_window_size(win, 760, 520);
   apply_frameless_rgba(win);
   gtk_window_set_title(win, "Settings — Smart Git Client");

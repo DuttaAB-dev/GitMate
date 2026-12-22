@@ -89,7 +89,7 @@ class RepoTabState {
     this.includeSubdirectories = true,
     this.filter = GitStatusFilter.changes,
     this.searchQuery = '',
-    this.sortColumn = FileSortColumn.path,
+    this.sortColumn = FileSortColumn.status,
     this.sortAscending = true,
     Set<String>? selectedPaths,
     this.focusedPath,
@@ -2746,7 +2746,7 @@ class GitController extends ChangeNotifier {
           if (st.sortColumn != null) {
             repo.sortColumn = FileSortColumn.values.firstWhere(
               (c) => c.name == st.sortColumn,
-              orElse: () => FileSortColumn.path,
+              orElse: () => FileSortColumn.status,
             );
           }
         }

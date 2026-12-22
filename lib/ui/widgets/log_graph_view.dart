@@ -690,8 +690,10 @@ class _LogGraphViewState extends State<LogGraphView> {
         children: [
           Expanded(
             child: Text(
-              '${_commits.length}${_hasMore ? '+' : ''} commits loaded'
-              ' · $branches branches · $tags tags',
+              '${_commits.length}${_hasMore ? '+' : ''} '
+              '${_commits.length == 1 && !_hasMore ? 'commit' : 'commits'} loaded'
+              ' · $branches ${branches == 1 ? 'branch' : 'branches'}'
+              ' · $tags ${tags == 1 ? 'tag' : 'tags'}',
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 11.5,

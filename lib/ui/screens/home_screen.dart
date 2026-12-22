@@ -831,7 +831,9 @@ class _HomeScreenState extends State<HomeScreen> {
           insetPadding: const EdgeInsets.all(24),
           clipBehavior: Clip.antiAlias,
           child: SizedBox(
-            width: (size.width - 48).clamp(320.0, 880.0),
+            // SVN uses 880; the Git app has 8 D5 tabs (SVN has 6), which
+            // need ~1000px so every tab label stays visible.
+            width: (size.width - 48).clamp(320.0, 1000.0),
             height: (size.height - 48).clamp(300.0, 640.0),
             child: SettingsWindowScreen(
               controller: controller,
