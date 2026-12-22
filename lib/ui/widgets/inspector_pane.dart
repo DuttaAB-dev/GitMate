@@ -162,27 +162,28 @@ class _InspectorPaneState extends State<InspectorPane> {
       }
 
       final opts = widget.controller.displayDiffOptions;
+      final plainContext = opts.contextLines >= 1 ? opts.contextLines : 3;
       final result = switch (_diffSource) {
         _DiffSource.unstaged =>
           file.isUntracked
               ? await widget.controller.gitService.diffUntracked(
                   tab.repoRoot,
                   file.path,
-                  contextLines: opts.contextLines,
+                  contextLines: plainContext,
                 )
               : await widget.controller.gitService.diffWorktree(
                   tab.repoRoot,
                   path: file.path,
-                  ignoreWhitespace: opts.ignoreWhitespace,
-                  contextLines: opts.contextLines,
-                  wordDiff: opts.wordDiff,
+                  ignoreWhitespace: false,
+                  contextLines: plainContext,
+                  wordDiff: false,
                 ),
         _DiffSource.staged => await widget.controller.gitService.diffStaged(
           tab.repoRoot,
           path: file.path,
-          ignoreWhitespace: opts.ignoreWhitespace,
-          contextLines: opts.contextLines,
-          wordDiff: opts.wordDiff,
+          ignoreWhitespace: false,
+          contextLines: plainContext,
+          wordDiff: false,
         ),
         _DiffSource.head => await widget.controller.gitService.diffRange(
           tab.repoRoot,
@@ -566,7 +567,8 @@ class _InspectorPaneState extends State<InspectorPane> {
                   ),
                 ),
               const Spacer(),
-              if (file != null &&
+              if (_diffSource != _DiffSource.head &&
+                  file != null &&
                   !file.isUntracked &&
                   _diffFiles.isNotEmpty &&
                   _diffFiles.first.hunks.isNotEmpty)
@@ -587,6 +589,16 @@ class _InspectorPaneState extends State<InspectorPane> {
             ],
           ),
         ),
+        if (_diffSource != _DiffSource.head &&
+            (widget.controller.displayDiffOptions.ignoreWhitespace ||
+                widget.controller.displayDiffOptions.wordDiff))
+          const Padding(
+            padding: EdgeInsets.fromLTRB(8, 6, 8, 0),
+            child: AppInlineMessage(
+              'Whitespace / word-diff display options are not applied here so hunks can be staged.',
+              kind: AppMessageKind.info,
+            ),
+          ),
         if (_diffError != null)
           Padding(
             padding: const EdgeInsets.all(8),
@@ -622,7 +634,9 @@ class _InspectorPaneState extends State<InspectorPane> {
                           : 'No differences for ${_diffSource.name}.',
                     ),
         ),
-        if (_diffFiles.isNotEmpty && _diffFiles.first.hunks.isNotEmpty)
+        if (_diffSource != _DiffSource.head &&
+            _diffFiles.isNotEmpty &&
+            _diffFiles.first.hunks.isNotEmpty)
           _buildHunkQuickActions(theme, _diffFiles.first),
       ],
     );
