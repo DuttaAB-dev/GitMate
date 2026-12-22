@@ -29,12 +29,16 @@ class DiffPane extends StatelessWidget {
     required this.tab,
     this.isDiffExpanded = false,
     this.onToggleDiffExpand,
+    this.onPreviousFile,
+    this.onNextFile,
   });
 
   final GitController controller;
   final RepoTabState tab;
   final bool isDiffExpanded;
   final VoidCallback? onToggleDiffExpand;
+  final VoidCallback? onPreviousFile;
+  final VoidCallback? onNextFile;
 
   @override
   Widget build(BuildContext context) => InspectorPane(
@@ -43,6 +47,8 @@ class DiffPane extends StatelessWidget {
     fixedTab: InspectorTab.diff,
     isDiffExpanded: isDiffExpanded,
     onToggleDiffExpand: onToggleDiffExpand,
+    onPreviousFile: onPreviousFile,
+    onNextFile: onNextFile,
   );
 }
 
@@ -116,6 +122,8 @@ class InspectorPane extends StatefulWidget {
     this.fixedTab,
     this.isDiffExpanded = false,
     this.onToggleDiffExpand,
+    this.onPreviousFile,
+    this.onNextFile,
     this.onCollapse,
     this.onJumpToCommit,
   });
@@ -128,6 +136,8 @@ class InspectorPane extends StatefulWidget {
   final InspectorTab? fixedTab;
   final bool isDiffExpanded;
   final VoidCallback? onToggleDiffExpand;
+  final VoidCallback? onPreviousFile;
+  final VoidCallback? onNextFile;
 
   /// Hides the inspector pane; shows a collapse button in the header when set.
   final VoidCallback? onCollapse;
@@ -781,12 +791,15 @@ class _InspectorPaneState extends State<InspectorPane> {
         file.path,
         staged: _diffSource == _DiffSource.staged,
       ),
+      onPreviousFile: widget.onPreviousFile,
+      onNextFile: widget.onNextFile,
       emptyMessage: empty ?? 'No differences for ${_diffSource.label}.',
       hunkHeaderTrailingBuilder: _diffSource == _DiffSource.head
           ? null
           : _buildHunkTrailingActions,
     );
     if (_diffLoading) {
+      if (widget.isDiffExpanded) return const DelayedSpinner();
       return Stack(
         children: [
           Positioned.fill(child: viewer(_diffFiles, empty: '')),
@@ -795,6 +808,24 @@ class _InspectorPaneState extends State<InspectorPane> {
       );
     }
     if (_diffError != null) {
+      if (widget.isDiffExpanded) {
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  icon: const Icon(Icons.close_fullscreen, size: 16),
+                  label: const Text('Restore 3-Pane View'),
+                  onPressed: widget.onToggleDiffExpand,
+                ),
+              ),
+            ),
+            Expanded(child: Center(child: SelectableText(_diffError!))),
+          ],
+        );
+      }
       return viewer(const [], empty: _diffError!);
     }
     if (_isImage(file.path) &&

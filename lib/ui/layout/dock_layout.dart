@@ -167,8 +167,19 @@ class DockPaneTabStrip extends StatelessWidget {
     final collapseIcon = switch (slot) {
       DockSlot.left => Icons.chevron_left,
       DockSlot.right => Icons.chevron_right,
-      DockSlot.bottom => Icons.keyboard_arrow_down,
+      DockSlot.bottom => Icons.expand_more,
     };
+    final collapseButton = IconButton(
+      key: Key('collapse_dock_${slot.name}_button'),
+      tooltip: 'Hide ${slot.label} Dock',
+      icon: Icon(collapseIcon, size: 16),
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(
+        width: 26,
+        height: 26,
+      ),
+      onPressed: onCollapse,
+    );
 
     return DragTarget<DockPane>(
       onWillAcceptWithDetails: (_) => true,
@@ -194,6 +205,10 @@ class DockPaneTabStrip extends StatelessWidget {
           ),
           child: Row(
             children: [
+              if (slot == DockSlot.left) ...[
+                collapseButton,
+                const SizedBox(width: 2),
+              ],
               Expanded(
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
@@ -221,17 +236,7 @@ class DockPaneTabStrip extends StatelessWidget {
                   ),
                 ),
               ),
-              IconButton(
-                key: Key('collapse_dock_${slot.name}_button'),
-                tooltip: 'Hide ${slot.label} Dock',
-                icon: Icon(collapseIcon, size: 16),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
-                  width: 26,
-                  height: 26,
-                ),
-                onPressed: onCollapse,
-              ),
+              if (slot != DockSlot.left) collapseButton,
             ],
           ),
         );

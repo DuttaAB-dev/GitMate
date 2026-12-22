@@ -691,6 +691,21 @@ class _FileStatusTableState extends State<FileStatusTable> {
             'Resolve Conflict…',
             () => onResolveConflict?.call([entry.path]),
           ),
+        if (!entry.isIgnored)
+          item(
+            Icons.publish,
+            'Commit$countSuffix…',
+            () async {
+              final toStage = selectedEntries
+                  .where((f) => f.stageState != true)
+                  .map((f) => f.path)
+                  .toList();
+              if (toStage.isNotEmpty) {
+                await controller.stageFiles(tab, toStage);
+              }
+              if (context.mounted) reveal(InspectorTab.commit);
+            },
+          ),
         if (entry.stageState != true)
           item(
             Icons.add_box_outlined,

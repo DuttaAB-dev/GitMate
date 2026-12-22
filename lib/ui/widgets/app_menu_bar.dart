@@ -736,6 +736,24 @@ List<AppSubmenu> buildAppMenuModel({
           icon: Icons.open_in_full,
           onPressed: s.hasTab ? controller.toggleDiffExpanded : null,
         ),
+        const AppMenuSeparator(),
+        AppMenuCommand(
+          label: 'View Diff for Selected',
+          description: 'Show the changes in the selected file.',
+          icon: Icons.difference_outlined,
+          onPressed: s.hasSelection
+              ? () => controller.setInspectorTab(InspectorTab.diff)
+              : null,
+        ),
+        AppMenuCommand(
+          label: 'View History (Log)',
+          description: 'Show the commit history of the repository.',
+          icon: Icons.history,
+          onPressed: s.hasTab
+              ? () => controller.setInspectorTab(InspectorTab.history)
+              : null,
+        ),
+        const AppMenuSeparator(),
         AppMenuCommand(
           label: 'Refresh',
           shortcut: s.keys(AppShortcutAction.refresh),

@@ -1570,7 +1570,14 @@ class _HomeScreenState extends State<HomeScreen> {
   Map<ShortcutActivator, VoidCallback> _shortcutBindings(bool isMac) {
     final s = controller.shortcuts;
     final tab = controller.activeTab;
-    final out = <ShortcutActivator, VoidCallback>{};
+    final out = <ShortcutActivator, VoidCallback>{
+      // Not configurable: Esc also closes dialogs and menus.
+      const SingleActivator(LogicalKeyboardKey.escape): () {
+        if (controller.diffExpanded) {
+          controller.setDiffExpanded(false);
+        }
+      },
+    };
     void bind(AppShortcutAction action, VoidCallback fn) {
       for (final kb in s.of(action)) {
         out[kb.activator(isMacOs: isMac)] = fn;
@@ -1826,12 +1833,30 @@ class _RepositoryWorkspace extends StatelessWidget {
     }
 
     if (controller.diffExpanded) {
-      return InspectorPane(
-        controller: controller,
-        tab: tab,
-        isDiffExpanded: true,
-        onToggleDiffExpand: controller.toggleDiffExpanded,
-        onJumpToCommit: (sha) => controller.openLogAtCommit(tab, sha),
+      final files = tab.filteredFiles;
+      final idx = files.indexWhere((e) => e.path == tab.focusedPath);
+      final canPrev = files.isNotEmpty && idx > 0;
+      final canNext =
+          files.isNotEmpty && (idx == -1 || idx < files.length - 1);
+      void stepFile(int delta) {
+        if (files.isEmpty) return;
+        final nextIdx = idx == -1
+            ? 0
+            : (idx + delta).clamp(0, files.length - 1);
+        controller.selectFile(tab, files[nextIdx].path);
+      }
+
+      return Container(
+        key: const Key('expanded_diff_workspace'),
+        color: Theme.of(context).cardColor,
+        child: DiffPane(
+          controller: controller,
+          tab: tab,
+          isDiffExpanded: true,
+          onToggleDiffExpand: controller.toggleDiffExpanded,
+          onPreviousFile: canPrev ? () => stepFile(-1) : null,
+          onNextFile: canNext ? () => stepFile(1) : null,
+        ),
       );
     }
 
