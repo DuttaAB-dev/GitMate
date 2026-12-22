@@ -609,9 +609,23 @@ class GitController extends ChangeNotifier {
   String? get uiFontFamily => _uiFontFamily;
   String? get monospaceFontFamily => _monospaceFontFamily;
   double get monospaceFontSize => _monospaceFontSize;
-  String? get effectiveUiFontFamily => _uiFontFamily ?? _systemUiFont;
+  String? get effectiveUiFontFamily =>
+      _uiFontFamily ??
+      ((_systemUiFont?.trim().isNotEmpty ?? false) ? _systemUiFont : null);
   String? get effectiveMonospaceFontFamily =>
-      _monospaceFontFamily ?? _systemMonospaceFont;
+      _monospaceFontFamily ??
+      ((_systemMonospaceFont?.trim().isNotEmpty ?? false)
+          ? _systemMonospaceFont
+          : null);
+
+  /// Pushes the chosen (or system) monospace font into [AppTheme] so every
+  /// `AppTheme.monoStyle` user — diffs, blame, editor, hashes — follows it.
+  void _syncThemeFonts() {
+    AppTheme.configureFonts(
+      monospaceFontFamily: effectiveMonospaceFontFamily,
+      monospaceFontSize: _monospaceFontSize,
+    );
+  }
 
   bool _leftPaneVisible = true;
   bool get leftPaneVisible => _paneLayout.isDockExpandedFor(DockPane.project);
@@ -750,6 +764,7 @@ class GitController extends ChangeNotifier {
     _uiFontFamily = prefs.getUiFontFamily();
     _monospaceFontFamily = prefs.getMonospaceFontFamily();
     _monospaceFontSize = prefs.getMonospaceFontSize();
+    _syncThemeFonts();
     _leftPaneVisible = prefs.getLeftPaneVisible();
     _inspectorPaneVisible = prefs.getInspectorPaneVisible();
     _leftPaneMode = prefs.getLeftPaneMode() == 'refs'
@@ -797,6 +812,7 @@ class GitController extends ChangeNotifier {
         uiFont != _systemUiFont || monospaceFont != _systemMonospaceFont;
     _systemUiFont = uiFont;
     _systemMonospaceFont = monospaceFont;
+    _syncThemeFonts();
     if (changed) _notify();
   }
 
@@ -1684,12 +1700,14 @@ class GitController extends ChangeNotifier {
         : family.trim();
     _monospaceFontFamily = clean;
     await _prefs?.setMonospaceFontFamily(clean);
+    _syncThemeFonts();
     _notify();
   }
 
   Future<void> setMonospaceFontSize(double size) async {
     _monospaceFontSize = size.clamp(9.0, 20.0);
     await _prefs?.setMonospaceFontSize(_monospaceFontSize);
+    _syncThemeFonts();
     _notify();
   }
 
@@ -2649,6 +2667,9 @@ class GitController extends ChangeNotifier {
   void setDiffExpanded(bool expanded) {
     if (_diffExpanded == expanded) return;
     _diffExpanded = expanded;
+    // "Expand diff" always shows the Diff tab, whichever inspector tab or
+    // dock pane was active before.
+    if (expanded) _inspectorTab = InspectorTab.diff;
     _scheduleSaveSession();
     _notify();
   }

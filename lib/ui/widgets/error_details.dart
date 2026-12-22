@@ -135,29 +135,19 @@ class _ErrorDetailsState extends State<ErrorDetails> {
                   if (e.commandLine.isNotEmpty) ...[
                     Text(
                       'Command: ${e.commandLine}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontFamily: 'monospace',
-                        fontSize: 11,
-                      ),
+                      style: AppTheme.monoStyle(fontSize: 11),
                     ),
                     const SizedBox(height: 4),
                   ],
                   Text(
                     'Exit code: ${e.exitCode}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontFamily: 'monospace',
-                      fontSize: 11,
-                    ),
+                    style: AppTheme.monoStyle(fontSize: 11),
                   ),
                   if (e.stderr.trim().isNotEmpty) ...[
                     const SizedBox(height: 4),
                     SelectableText(
                       e.stderr.trim(),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontFamily: 'monospace',
-                        fontSize: 11,
-                        color: scheme.error,
-                      ),
+                      style: AppTheme.monoStyle(fontSize: 11, color: scheme.error),
                     ),
                   ],
                   const SizedBox(height: 6),
