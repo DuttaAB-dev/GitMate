@@ -1201,8 +1201,8 @@ class _ConflictResolverState extends State<ConflictResolverDialog> {
     final warn = AppInlineMessage.colorFor(AppMessageKind.warning, theme);
     final ok = AppInlineMessage.colorFor(AppMessageKind.success, theme);
     final accent = r.isResolved ? ok : warn;
-    // Semantic diff tint: ours = modified blue (per D1), theirs = purple.
-    final oursColor = dark ? const Color(0x2658A6FF) : const Color(0x1F0969DA);
+    // Semantic diff tint: ours = git green (non-blue), theirs = purple.
+    final oursColor = dark ? const Color(0x263FB950) : const Color(0x1F1A7F37);
     final theirsColor = dark
         ? const Color(0x26BC8CFF)
         : const Color(0x1F8250DF);

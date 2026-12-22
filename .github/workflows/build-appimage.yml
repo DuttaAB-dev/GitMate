@@ -14,6 +14,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: Smart-Git-Client
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/Smart-VCS-Kit
+          path: Smart-VCS-Kit
+          token: ${{ secrets.KIT_REPO_TOKEN || github.token }}
 
       - name: Install Git
         run: |
@@ -27,12 +35,15 @@ jobs:
           cache: true
 
       - name: Get dependencies
+        working-directory: Smart-Git-Client
         run: flutter pub get
 
       - name: Analyze
+        working-directory: Smart-Git-Client
         run: dart analyze lib test
 
       - name: Run tests
+        working-directory: Smart-Git-Client
         run: flutter test --no-pub -r failures-only -j $(nproc)
 
   build-appimage:
@@ -47,6 +58,14 @@ jobs:
             runner: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: Smart-Git-Client
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/Smart-VCS-Kit
+          path: Smart-VCS-Kit
+          token: ${{ secrets.KIT_REPO_TOKEN || github.token }}
 
       - name: Install Linux Desktop & AppImage Dependencies
         run: |
@@ -68,18 +87,21 @@ jobs:
           cache: true
 
       - name: Get dependencies
+        working-directory: Smart-Git-Client
         run: flutter pub get
 
       - name: Cache AppImage tooling
         uses: actions/cache@v4
         with:
-          path: .tooling
+          path: Smart-Git-Client/.tooling
           key: appimage-tooling-${{ matrix.arch }}-v1
 
       - name: Build Linux Release & AppImage
+        working-directory: Smart-Git-Client
         run: ./scripts/build_appimage.sh
 
       - name: Verify AppImage Extraction
+        working-directory: Smart-Git-Client
         run: |
           APPIMAGE="$(ls dist/*.AppImage | head -n 1)"
           test -x "${APPIMAGE}"
@@ -93,13 +115,13 @@ jobs:
         with:
           name: smart-git-client-linux-${{ matrix.arch }}
           path: |
-            dist/*.AppImage
-            dist/*.sha256
+            Smart-Git-Client/dist/*.AppImage
+            Smart-Git-Client/dist/*.sha256
 
       - name: Attach to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/*.AppImage
-            dist/*.sha256
+            Smart-Git-Client/dist/*.AppImage
+            Smart-Git-Client/dist/*.sha256

@@ -61,6 +61,10 @@ class _TagsDialogState extends State<TagsDialog> {
       setState(() => _error = 'Tag name is required.');
       return;
     }
+    if (_sign && _msgCtrl.text.trim().isEmpty) {
+      setState(() => _error = 'Signed tags require an annotation message.');
+      return;
+    }
     setState(() {
       _running = true;
       _error = null;
@@ -215,9 +219,12 @@ class _TagsDialogState extends State<TagsDialog> {
                     const SizedBox(height: 8),
                     TextField(
                       controller: _msgCtrl,
+                      onChanged: (_) => setState(() {}),
                       style: const TextStyle(fontSize: 12.5),
-                      decoration: const InputDecoration(
-                        labelText: 'Annotation message (blank = lightweight)',
+                      decoration: InputDecoration(
+                        labelText: _sign
+                            ? 'Annotation message (required for signed tag)'
+                            : 'Annotation message (blank = lightweight)',
                         isDense: true,
                       ),
                     ),
@@ -232,11 +239,24 @@ class _TagsDialogState extends State<TagsDialog> {
                           'Sign tag (-s)',
                           style: TextStyle(fontSize: 12.5),
                         ),
+                        if (_sign && _msgCtrl.text.trim().isEmpty) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            'Message required',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        ],
                         const Spacer(),
                         FilledButton.icon(
                           icon: const Icon(Icons.add, size: 15),
                           label: const Text('Create Tag'),
-                          onPressed: _running ? null : _createTag,
+                          onPressed: _running ||
+                                  (_sign && _msgCtrl.text.trim().isEmpty)
+                              ? null
+                              : _createTag,
                         ),
                       ],
                     ),

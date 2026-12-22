@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_git_client/models/conflict_models.dart';
@@ -137,6 +138,84 @@ void main() {
         ]),
         isNot(contains(GitConflictAccept.base)),
       );
+      expect(
+        GitConflictAccept.theirs.labelFor(GitConflictKind.deletedByThem),
+        'Accept deletion (theirs)',
+      );
+      expect(
+        GitConflictAccept.ours.labelFor(GitConflictKind.deletedByThem),
+        'Keep file (ours)',
+      );
+      expect(
+        GitConflictAccept.theirs.deletesFor(GitConflictKind.deletedByThem),
+        isTrue,
+      );
+      expect(
+        GitConflictAccept.ours.deletesFor(GitConflictKind.deletedByThem),
+        isFalse,
+      );
+      expect(
+        GitConflictAccept.ours.deletesFor(GitConflictKind.deletedByUs),
+        isTrue,
+      );
+      expect(
+        GitConflictAccept.theirs.deletesFor(GitConflictKind.deletedByUs),
+        isFalse,
+      );
+    });
+
+    test('resolves modify/delete conflict both ways with real git', () async {
+      final env = {
+        ...Platform.environment,
+        'GIT_CONFIG_GLOBAL': '/dev/null',
+        'GIT_CONFIG_NOSYSTEM': '1',
+      };
+      Future<ProcessResult> git(String cwd, List<String> args) =>
+          Process.run(
+            'git',
+            ['-c', 'user.name=Test', '-c', 'user.email=t@e.st', ...args],
+            workingDirectory: cwd,
+            environment: env,
+          );
+
+      Future<String> makeModifyDeleteRepo() async {
+        final dir = await Directory.systemTemp.createTemp('sgc_md_');
+        await git(dir.path, ['init', '-b', 'main']);
+        await File('${dir.path}/file.txt').writeAsString('base\n');
+        await git(dir.path, ['add', 'file.txt']);
+        await git(dir.path, ['commit', '-m', 'base']);
+        await git(dir.path, ['checkout', '-b', 'theirs']);
+        await git(dir.path, ['rm', 'file.txt']);
+        await git(dir.path, ['commit', '-m', 'delete']);
+        await git(dir.path, ['checkout', 'main']);
+        await File('${dir.path}/file.txt').writeAsString('ours\n');
+        await git(dir.path, ['add', 'file.txt']);
+        await git(dir.path, ['commit', '-m', 'modify']);
+        final merge = await git(dir.path, ['merge', 'theirs']);
+        expect(merge.exitCode, isNot(0));
+        return dir.path;
+      }
+
+      final dirDelete = await makeModifyDeleteRepo();
+      try {
+        final rm = await git(dirDelete, ['rm', '--', 'file.txt']);
+        expect(rm.exitCode, 0);
+        expect(File('$dirDelete/file.txt').existsSync(), isFalse);
+      } finally {
+        await Directory(dirDelete).delete(recursive: true);
+      }
+
+      final dirKeep = await makeModifyDeleteRepo();
+      try {
+        final co = await git(dirKeep, ['checkout', '--ours', '--', 'file.txt']);
+        expect(co.exitCode, 0);
+        final add = await git(dirKeep, ['add', '--', 'file.txt']);
+        expect(add.exitCode, 0);
+        expect(File('$dirKeep/file.txt').existsSync(), isTrue);
+        expect(File('$dirKeep/file.txt').readAsStringSync(), 'ours\n');
+      } finally {
+        await Directory(dirKeep).delete(recursive: true);
+      }
     });
 
     test('summarizes content and structural conflicts separately', () {
