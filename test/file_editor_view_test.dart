@@ -58,28 +58,34 @@ void main() {
   for (final wrap in [false, true]) {
     testWidgets('one vertical scrollbar, word wrap: $wrap', (tester) async {
       await pumpEditor(tester, text: longText, wordWrap: wrap);
-      // None inside the text field; the editor's own is around it.
-      expect(
-        find.descendant(of: field, matching: find.bySubtype<RawScrollbar>()),
-        findsNothing,
+      // None of Flutter's, except the horizontal one for long lines.
+      final flutterBars = find.descendant(
+        of: find.byType(FileEditorView),
+        matching: find.bySubtype<RawScrollbar>(),
       );
-      final own = find.ancestor(of: field, matching: find.byType(Scrollbar));
-      expect(own, findsNWidgets(wrap ? 1 : 2)); // plus the horizontal one
-
-      // Hovering shows it at the edge beside the minimap; dragging its thumb
-      // scrolls the text.
+      expect(
+        tester
+            .widgetList<RawScrollbar>(flutterBars)
+            .where((b) => b.controller?.position.axis != Axis.horizontal),
+        isEmpty,
+      );
+      // The editor's own is at the right edge, against the minimap.
+      final bar = tester.getRect(find.byKey(const Key('editor_scrollbar')));
       final map = tester.getRect(find.byKey(const Key('editor_minimap')));
-      final thumb = Offset(map.left - 4, map.top + 10);
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: tester.getCenter(field));
-      await mouse.moveTo(thumb);
-      await tester.pumpAndSettle();
-      await mouse.down(thumb);
+      final view = tester.getRect(find.byType(FileEditorView));
+      expect(bar.right, view.right);
+      expect(bar.left, map.right);
+      expect((bar.top, bar.bottom), (map.top, map.bottom));
+
+      final drag = await tester.startGesture(
+        bar.topCenter + const Offset(0, 10),
+        kind: PointerDeviceKind.mouse,
+      );
       for (var i = 0; i < 4; i++) {
-        await mouse.moveBy(const Offset(0, 30));
+        await drag.moveBy(const Offset(0, 30));
         await tester.pump();
       }
-      await mouse.up();
+      await drag.up();
       await tester.pumpAndSettle();
       expect(textScroll(tester).pixels, greaterThan(0));
     }, variant: linux);

@@ -1103,31 +1103,24 @@ class _FileEditorViewState extends State<FileEditorView> {
                         ),
                       ),
                     Expanded(
-                      child: Scrollbar(
-                        controller: _vScroll,
-                        // The text field's viewport sits below the
-                        // horizontal one when not wrapping (depth 1).
-                        notificationPredicate: (n) =>
-                            n.metrics.axis == Axis.vertical,
-                        child: wrap
-                            ? field
-                            : LayoutBuilder(
-                                builder: (context, c) => Scrollbar(
+                      child: wrap
+                          ? field
+                          : LayoutBuilder(
+                              builder: (context, c) => Scrollbar(
+                                controller: _hScroll,
+                                child: SingleChildScrollView(
                                   controller: _hScroll,
-                                  child: SingleChildScrollView(
-                                    controller: _hScroll,
-                                    scrollDirection: Axis.horizontal,
-                                    child: SizedBox(
-                                      width: (longest * charWidth + 48).clamp(
-                                        c.maxWidth,
-                                        double.infinity,
-                                      ),
-                                      child: field,
+                                  scrollDirection: Axis.horizontal,
+                                  child: SizedBox(
+                                    width: (longest * charWidth + 48).clamp(
+                                      c.maxWidth,
+                                      double.infinity,
                                     ),
+                                    child: field,
                                   ),
                                 ),
                               ),
-                      ),
+                            ),
                     ),
                     if (showMinimap)
                       EditorMinimap(
@@ -1140,7 +1133,18 @@ class _FileEditorViewState extends State<FileEditorView> {
                         textLineHeight: lineHeight,
                         textTopPadding: 0,
                         onLineTap: _goToLineIndex,
+                        showRuler: false, // the scrollbar has the marks
                       ),
+                    EditorOverviewScrollbar(
+                      key: const Key('editor_scrollbar'),
+                      text: _editor.text,
+                      lineIndex: () => _lines,
+                      matches: () => _editor.text.matches,
+                      changes: _editor.changes,
+                      showChanges: settings.showChangeMarkers,
+                      scroll: _vScroll,
+                      textLineHeight: lineHeight,
+                    ),
                   ],
                 );
               },
@@ -1346,7 +1350,7 @@ class EditorStatusItems extends StatelessWidget {
 }
 
 /// Leaves out the scrollbar Flutter adds inside multi-line text fields on
-/// desktop: the editor has its own beside the minimap. Turning it off with
+/// desktop: the editor has its own ([EditorOverviewScrollbar]). Turning it off with
 /// `copyWith(scrollbars: false)` has no effect, as the text field turns it
 /// back on.
 class _NoAutoScrollbar extends MaterialScrollBehavior {

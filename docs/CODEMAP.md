@@ -33,6 +33,7 @@ Where to look for what. Paths marked **kit** are in `../Smart-VCS-Kit`. No line 
 | Console | `lib/ui/widgets/console_pane.dart` |
 | Terminal: look and colours; shell process | `lib/ui/widgets/terminal_pane.dart`; `lib/services/terminal_session.dart` |
 | Text editor | `lib/ui/widgets/file_editor_view.dart`, **kit** `lib/src/editor/file_editor_state.dart` |
+| Editor scrollbar with overview marks | **kit** `lib/src/editor/editor_overview_scrollbar.dart` |
 | Editor minimap, change colours | **kit** `lib/src/editor/editor_decorations.dart` |
 | Merge, rebase and bisect banner | `lib/ui/widgets/operation_banner.dart` |
 | Pull requests and issues | `lib/ui/widgets/pull_requests_view.dart` |
