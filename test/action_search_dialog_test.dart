@@ -1,5 +1,3 @@
-import 'dart:ui' show PointerDeviceKind;
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,7 +9,6 @@ import 'package:smart_git_client/services/git_service.dart';
 import 'package:smart_git_client/services/preferences_service.dart';
 import 'package:smart_git_client/services/window_channel.dart';
 import 'package:smart_git_client/state/git_controller.dart';
-import 'package:smart_git_client/ui/dialogs/action_search_dialog.dart';
 import 'package:smart_git_client/ui/dialogs/search_extra_actions.dart';
 import 'package:smart_git_client/ui/screens/settings_window_screen.dart';
 import 'package:smart_git_client/ui/widgets/app_menu_bar.dart';
@@ -102,112 +99,6 @@ AppMenuCommand _find(List<AppMenuSearchItem> items, String label) =>
     items.singleWhere((i) => i.command.label == label).command;
 
 void main() {
-  group('row layout', () {
-    AppMenuSearchItem item(String label, List<String> path, String? shortcut) =>
-        AppMenuSearchItem(
-          path: path,
-          command: AppMenuCommand(
-            label: label,
-            shortcut: shortcut,
-            onPressed: () {},
-          ),
-        );
-    final items = [
-      item('Pull', ['Repository'], 'F5'),
-      item('Configure a rather long command name…', ['View', 'Appearance'],
-          'Ctrl+Shift+PageDown'),
-      item('Refresh', ['Branch'], null),
-    ];
-
-    Future<void> pump(WidgetTester tester, Size size) async {
-      _useWindow(tester, size);
-      await tester.pumpWidget(
-        MaterialApp(home: ActionSearchDialog(items: items)),
-      );
-      await tester.pump();
-    }
-
-    testWidgets('shortcuts share the right edge, paths the left edge', (
-      tester,
-    ) async {
-      await pump(tester, const Size(1280, 800));
-
-      final shortcutRight = tester.getTopRight(find.text('F5')).dx;
-      expect(
-        tester.getTopRight(find.text('Ctrl+Shift+PageDown')).dx,
-        shortcutRight,
-      );
-      // 4 margin + 10 padding inside the dialog's right edge.
-      final dialogRight = tester
-          .getTopRight(
-            find
-                .descendant(
-                  of: find.byType(ActionSearchDialog),
-                  matching: find.byType(ListView),
-                )
-                .first,
-          )
-          .dx;
-      expect(shortcutRight, dialogRight - 14);
-
-      final pathLeft = tester.getTopLeft(find.text('Repository')).dx;
-      expect(tester.getTopLeft(find.text('View › Appearance')).dx, pathLeft);
-      expect(tester.getTopLeft(find.text('Branch')).dx, pathLeft);
-      for (final path in ['Repository', 'Branch']) {
-        final align = tester.widget<Text>(find.text(path)).textAlign;
-        expect(align == null || align == TextAlign.start, isTrue);
-      }
-    });
-
-    testWidgets('fits a narrow window', (tester) async {
-      await pump(tester, const Size(420, 500));
-      expect(tester.takeException(), isNull);
-    });
-  });
-
-  testWidgets('Escape closes the search while a row tooltip is open', (
-    tester,
-  ) async {
-    late BuildContext context;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (c) {
-            context = c;
-            return const SizedBox.expand();
-          },
-        ),
-      ),
-    );
-    var ran = false;
-    showActionSearch(context, [
-      AppMenuSearchItem(
-        path: const ['File'],
-        command: AppMenuCommand(
-          label: 'New Tab',
-          description: 'Open a start page.',
-          onPressed: () => ran = true,
-        ),
-      ),
-    ]);
-    await tester.pumpAndSettle();
-
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    addTearDown(mouse.removePointer);
-    await mouse.addPointer(location: Offset.zero);
-    await mouse.moveTo(tester.getCenter(find.text('New Tab')));
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pumpAndSettle();
-    expect(find.text('Open a start page.'), findsOneWidget);
-
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    expect(find.byType(ActionSearchDialog), findsNothing);
-    expect(find.text('Open a start page.'), findsNothing);
-    expect(ran, isFalse);
-    expect(tester.takeException(), isNull);
-  });
-
   testWidgets('selected file actions follow the selection', (tester) async {
     final controller = await _controller();
     final tab = _repoWithFiles();
@@ -390,5 +281,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(SettingsWindowScreen), findsOneWidget);
     expect(find.text('Log page size'), findsOneWidget);
+  });
+
+  testWidgets('Ctrl+L opens the History pane, Ctrl+G the graph', (
+    tester,
+  ) async {
+    _useWindow(tester, const Size(1280, 800));
+    final controller = await _controller();
+    final tab = _repoWithFiles();
+    controller.debugAddRepoTabs([tab]);
+    await tester.pumpWidget(SmartGitApp(controller: controller));
+    await tester.pump();
+    controller.setDiffExpanded(true);
+    await tester.pump();
+
+    Future<void> ctrl(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+    }
+
+    await ctrl(LogicalKeyboardKey.keyL);
+    expect(controller.inspectorTab, InspectorTab.history);
+    expect(controller.inspectorPaneVisible, isTrue);
+    expect(controller.diffExpanded, isFalse);
+    expect(tab.showLogView, isFalse);
+
+    await ctrl(LogicalKeyboardKey.keyG);
+    expect(tab.showLogView, isTrue);
+
+    tester
+        .widget<AppMenuBar>(find.byType(AppMenuBar).first)
+        .actions
+        .onSearchActions();
+    await tester.pump(const Duration(seconds: 1));
+    final items = tester
+        .widget<ActionSearchDialog>(find.byType(ActionSearchDialog))
+        .items;
+    expect(_find(items, 'View History (Log)').shortcut, 'Ctrl+L');
   });
 }

@@ -6,7 +6,6 @@ import '../../models/git_models.dart';
 import '../../services/git_service_advanced.dart';
 import '../../state/git_controller.dart';
 import '../screens/settings_window_screen.dart';
-import '../widgets/app_menu_bar.dart';
 import '../widgets/console_pane.dart';
 import '../widgets/terminal_pane.dart';
 import 'export_review_dialog.dart';

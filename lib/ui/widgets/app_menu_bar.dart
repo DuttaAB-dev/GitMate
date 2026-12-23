@@ -208,90 +208,6 @@ class _MenuStateSnapshot {
   late final ShortcutMap shortcuts;
 }
 
-/// One entry of the application menu model. The same model drives the
-/// in-window [AppMenuBar] and the Help > Search Actions palette.
-sealed class AppMenuEntry {
-  const AppMenuEntry();
-}
-
-/// A menu command. [checked] is non-null for check items; [onPressed] is
-/// null when the command is currently unavailable.
-class AppMenuCommand extends AppMenuEntry {
-  const AppMenuCommand({
-    required this.label,
-    this.icon,
-    this.shortcut,
-    this.onPressed,
-    this.checked,
-    this.searchable = true,
-    this.description,
-  });
-
-  final String label;
-  final IconData? icon;
-  final String? shortcut;
-  final VoidCallback? onPressed;
-  final bool? checked;
-
-  /// Short plain-language explanation, shown as a tooltip in the menu and
-  /// in action search, for commands whose name alone may be unclear.
-  final String? description;
-
-  /// Whether the command is offered by the action search palette.
-  final bool searchable;
-}
-
-class AppSubmenu extends AppMenuEntry {
-  const AppSubmenu({
-    required this.label,
-    this.icon,
-    required this.children,
-    this.description,
-  });
-
-  final String label;
-  final IconData? icon;
-
-  /// Tooltip explaining what the submenu contains.
-  final String? description;
-  final List<AppMenuEntry> children;
-}
-
-class AppMenuSeparator extends AppMenuEntry {
-  const AppMenuSeparator();
-}
-
-/// A searchable command together with its location in the menus.
-class AppMenuSearchItem {
-  const AppMenuSearchItem({required this.path, required this.command});
-
-  /// Menu path, e.g. `['View', 'Toolbar']`.
-  final List<String> path;
-  final AppMenuCommand command;
-}
-
-/// Flattens [menus] into the commands the action search palette offers.
-List<AppMenuSearchItem> flattenAppMenu(List<AppSubmenu> menus) {
-  final out = <AppMenuSearchItem>[];
-  void visit(List<AppMenuEntry> entries, List<String> path) {
-    for (final e in entries) {
-      switch (e) {
-        case AppMenuCommand() when e.searchable:
-          out.add(AppMenuSearchItem(path: path, command: e));
-        case AppSubmenu():
-          visit(e.children, [...path, e.label]);
-        default:
-          break;
-      }
-    }
-  }
-
-  for (final m in menus) {
-    visit(m.children, [m.label]);
-  }
-  return out;
-}
-
 /// Builds the application's menus (File, Edit, [Editor], View, Repository,
 /// Branch, [Hosting], Window, Help) for the current state.
 List<AppSubmenu> buildAppMenuModel({
@@ -757,11 +673,10 @@ List<AppSubmenu> buildAppMenuModel({
         ),
         AppMenuCommand(
           label: 'View History (Log)',
+          shortcut: s.keys(AppShortcutAction.log),
           description: 'Show the commit history of the repository.',
           icon: Icons.history,
-          onPressed: s.hasTab
-              ? () => controller.setInspectorTab(InspectorTab.history)
-              : null,
+          onPressed: s.hasTab ? controller.showHistory : null,
         ),
         const AppMenuSeparator(),
         AppMenuCommand(

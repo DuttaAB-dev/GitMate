@@ -13,7 +13,6 @@ import '../../services/git_service.dart';
 import '../../services/git_service_advanced.dart';
 import '../../services/window_channel.dart';
 import '../../state/git_controller.dart';
-import '../dialogs/action_search_dialog.dart';
 import '../dialogs/auth_dialog.dart';
 import '../dialogs/bisect_dialog.dart';
 import '../dialogs/branch_dialogs.dart';
@@ -1693,7 +1692,7 @@ class _HomeScreenState extends State<HomeScreen> {
         () => StashDialog.show(context, controller: controller, tab: tab),
       );
       bind(AppShortcutAction.graph, () => controller.toggleLogView(tab));
-      bind(AppShortcutAction.log, () => controller.toggleLogView(tab));
+      bind(AppShortcutAction.log, controller.showHistory);
       bind(AppShortcutAction.commit, () {
         tab.showLogView = false;
         controller.setInspectorPaneVisible(true);

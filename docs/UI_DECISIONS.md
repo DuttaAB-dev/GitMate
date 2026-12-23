@@ -40,6 +40,9 @@ Settled with the user. Don't change these without asking. Where this file and `d
 - Actions that are not in the menu bar are listed only in the search. Don't add them to the menus.
 - Each row has three columns: name, menu path (left-justified, starting near the middle) and shortcut (right-aligned at the edge).
 
+## Shortcuts
+- Ctrl+L opens the History pane and Ctrl+G the commit graph.
+
 ## Look
 - The accent is green (`AppAccent.gitGreen`). Blue is only for the "modified" status.
 - Use `StageCheckbox` wherever a tick means "stage" or "include".

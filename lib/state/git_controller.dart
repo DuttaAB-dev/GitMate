@@ -2954,6 +2954,13 @@ class GitController extends ChangeNotifier {
     _applyPaneLayout(_paneLayout.selectPane(dockPaneForInspectorTab(tab)));
   }
 
+  /// Opens the History pane, leaving the expanded diff, which hides it.
+  void showHistory() {
+    if (activeTab == null) return;
+    setDiffExpanded(false);
+    setInspectorTab(InspectorTab.history);
+  }
+
   void toggleConsole() {
     if (!docksVisible) return;
     if (consoleExpanded) {
