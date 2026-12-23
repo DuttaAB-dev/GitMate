@@ -1122,6 +1122,16 @@ class _FileEditorViewState extends State<FileEditorView> {
                               ),
                             ),
                     ),
+                    EditorOverviewScrollbar(
+                      key: const Key('editor_scrollbar'),
+                      text: _editor.text,
+                      lineIndex: () => _lines,
+                      matches: () => _editor.text.matches,
+                      changes: _editor.changes,
+                      showChanges: settings.showChangeMarkers,
+                      scroll: _vScroll,
+                      textLineHeight: lineHeight,
+                    ),
                     if (showMinimap)
                       EditorMinimap(
                         text: _editor.text,
@@ -1135,16 +1145,6 @@ class _FileEditorViewState extends State<FileEditorView> {
                         onLineTap: _goToLineIndex,
                         showRuler: false, // the scrollbar has the marks
                       ),
-                    EditorOverviewScrollbar(
-                      key: const Key('editor_scrollbar'),
-                      text: _editor.text,
-                      lineIndex: () => _lines,
-                      matches: () => _editor.text.matches,
-                      changes: _editor.changes,
-                      showChanges: settings.showChangeMarkers,
-                      scroll: _vScroll,
-                      textLineHeight: lineHeight,
-                    ),
                   ],
                 );
               },

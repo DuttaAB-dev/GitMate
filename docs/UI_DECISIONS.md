@@ -32,7 +32,7 @@ Settled with the user. Don't change these without asking. Where this file and `d
 
 ## Text editor
 - Right-click opens the same context menu as everywhere else (`ContextMenuHost`), not Flutter's text toolbar.
-- There is one vertical scrollbar, at the far right, right of the minimap. As in VS Code it is also the overview ruler: change, find, conflict and caret marks are drawn in its track, under a see-through thumb.
+- There is one vertical scrollbar, left of the minimap, between it and the text. As in VS Code it is also the overview ruler: change, find, conflict and caret marks are drawn in its track, under a see-through thumb.
 - Git changes are highlighted sections inside the minimap, not a strip beside its text.
 
 ## Look

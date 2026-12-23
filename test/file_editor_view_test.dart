@@ -69,12 +69,12 @@ void main() {
             .where((b) => b.controller?.position.axis != Axis.horizontal),
         isEmpty,
       );
-      // The editor's own is at the right edge, against the minimap.
+      // The editor's own is between the text and the minimap.
       final bar = tester.getRect(find.byKey(const Key('editor_scrollbar')));
       final map = tester.getRect(find.byKey(const Key('editor_minimap')));
       final view = tester.getRect(find.byType(FileEditorView));
-      expect(bar.right, view.right);
-      expect(bar.left, map.right);
+      expect(bar.right, map.left);
+      expect(map.right, view.right);
       expect((bar.top, bar.bottom), (map.top, map.bottom));
 
       final drag = await tester.startGesture(
