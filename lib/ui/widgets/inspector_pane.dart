@@ -813,6 +813,9 @@ class _InspectorPaneState extends State<InspectorPane> {
         file.path,
         staged: _diffSource == _DiffSource.staged,
       ),
+      onEdit: GitController.canEditInEditor(file)
+          ? () => widget.controller.openFileEditor(widget.tab, file.path)
+          : null,
       onPreviousFile: widget.onPreviousFile,
       onNextFile: widget.onNextFile,
       emptyMessage: empty ?? 'No differences for ${_diffSource.label}.',

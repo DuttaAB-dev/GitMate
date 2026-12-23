@@ -37,6 +37,7 @@ class DiffTabView extends StatelessWidget {
                     newFileText: content.newFileText,
                     onToggleViewMode: controller.setDiffViewMode,
                     onRefresh: onRefresh,
+                    onEdit: diff.onEdit,
                     title: diff.description,
                     emptyMessage: error ?? 'No changes.',
                   ),

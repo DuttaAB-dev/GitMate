@@ -1000,7 +1000,12 @@ class _FileEditorViewState extends State<FileEditorView> {
         const SingleActivator(LogicalKeyboardKey.tab, shift: true): () =>
             _run(EditorCommand.outdent),
         const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_find.visible) _closeFind();
+          final menu = ContextMenuHost.maybeOf(context);
+          if (menu != null && menu.isOpen) {
+            menu.close();
+          } else if (_find.visible) {
+            _closeFind();
+          }
         },
       },
       // The text field scrolls itself vertically (expands + _vScroll)
@@ -1183,14 +1188,53 @@ class _FileEditorViewState extends State<FileEditorView> {
   /// Height of one text line, from the last build.
   double _lineHeight = EditorSettings.defaultFontSize * 1.45;
 
+  /// The app's own context menu instead of Flutter's text toolbar. Flutter
+  /// still decides when to open it and places the caret first; its toolbar
+  /// is replaced by the shared menu right after the frame it appears in.
+  Widget _buildContextMenu(BuildContext _, EditableTextState field) {
+    final host = ContextMenuHost.maybeOf(context);
+    if (host == null) {
+      return AdaptiveTextSelectionToolbar.editableText(
+        editableTextState: field,
+      );
+    }
+    final position = field.contextMenuAnchors.primaryAnchor;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !field.mounted) return;
+      field.hideToolbar();
+      final selection = _editor.text.selection;
+      final hasSelection = selection.isValid && !selection.isCollapsed;
+      // The text keeps the focus, and so its visible selection, while the
+      // menu is open.
+      Widget item(EditorCommand c, {bool enabled = true}) =>
+          TextFieldTapRegion(
+            child: ContextMenuItem(
+              label: c.label,
+              icon: c.icon,
+              onPressed: enabled ? () => _run(c) : null,
+              requestFocusOnHover: false,
+            ),
+          );
+      host.show(position, keepFocus: _focus, [
+        item(EditorCommand.cut, enabled: hasSelection),
+        item(EditorCommand.copy, enabled: hasSelection),
+        item(EditorCommand.paste),
+        const MenuSeparator(),
+        item(EditorCommand.selectAll),
+      ]);
+    });
+    return const SizedBox.shrink();
+  }
+
   Widget _buildTextField(TextStyle style, StrutStyle strut, EdgeInsets pad) {
-    return TextField(
+    final field = TextField(
       key: const Key('file_editor_text_field'),
       controller: _editor.text,
       focusNode: _focus,
       undoController: _editor.undo,
       autofocus: true,
       scrollController: _vScroll,
+      contextMenuBuilder: _buildContextMenu,
       expands: true,
       maxLines: null,
       minLines: null,
@@ -1214,6 +1258,10 @@ class _FileEditorViewState extends State<FileEditorView> {
         visualDensity: VisualDensity.standard,
         contentPadding: pad.copyWith(left: 6, right: 24),
       ),
+    );
+    return ScrollConfiguration(
+      behavior: const _NoAutoScrollbar(),
+      child: field,
     );
   }
 
@@ -1295,6 +1343,21 @@ class EditorStatusItems extends StatelessWidget {
       },
     );
   }
+}
+
+/// Leaves out the scrollbar Flutter adds inside multi-line text fields on
+/// desktop: the editor has its own beside the minimap. Turning it off with
+/// `copyWith(scrollbars: false)` has no effect, as the text field turns it
+/// back on.
+class _NoAutoScrollbar extends MaterialScrollBehavior {
+  const _NoAutoScrollbar();
+
+  @override
+  Widget buildScrollbar(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) => child;
 }
 
 class _MenuRow extends StatelessWidget {

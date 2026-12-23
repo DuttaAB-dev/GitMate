@@ -1355,6 +1355,9 @@ class GitController extends ChangeNotifier {
       repoRoot: tab.repoRoot,
       content: await load(),
       reload: load,
+      onEdit: file != null && canEditInEditor(file)
+          ? () => openFileEditor(tab, relPath)
+          : null,
     );
     await openDiffTab(diff);
   }

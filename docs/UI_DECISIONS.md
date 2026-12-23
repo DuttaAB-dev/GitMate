@@ -27,7 +27,13 @@ Settled with the user. Don't change these without asking. Where this file and `d
 
 ## Diff
 - The expanded diff has an "open in new tab" button.
+- The diff toolbar has an Edit button (pencil, "Edit in new tab") when the diff is of one file that can be edited. Commit, stash and combined diffs have none.
 - In narrow panes, toolbar and hunk buttons shrink to icons instead of being clipped.
+
+## Text editor
+- Right-click opens the same context menu as everywhere else (`ContextMenuHost`), not Flutter's text toolbar.
+- There is one vertical scrollbar, beside the minimap.
+- Git changes are highlighted sections inside the minimap, not a strip beside its text.
 
 ## Look
 - The accent is green (`AppAccent.gitGreen`). Blue is only for the "modified" status.

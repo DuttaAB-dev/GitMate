@@ -33,6 +33,7 @@ Where to look for what. Paths marked **kit** are in `../Smart-VCS-Kit`. No line 
 | Console | `lib/ui/widgets/console_pane.dart` |
 | Terminal: look and colours; shell process | `lib/ui/widgets/terminal_pane.dart`; `lib/services/terminal_session.dart` |
 | Text editor | `lib/ui/widgets/file_editor_view.dart`, **kit** `lib/src/editor/file_editor_state.dart` |
+| Editor minimap, change colours | **kit** `lib/src/editor/editor_decorations.dart` |
 | Merge, rebase and bisect banner | `lib/ui/widgets/operation_banner.dart` |
 | Pull requests and issues | `lib/ui/widgets/pull_requests_view.dart` |
 | Scrolling helpers | `lib/ui/widgets/min_width_scroll.dart`, `lib/ui/widgets/pinned_vertical_scrollbar.dart` |
@@ -68,5 +69,6 @@ Most files in `test/` match a source file or feature by name.
 |---|---|
 | Docks | `test/pane_layout_model_test.dart`, `test/dock_layout_widget_test.dart` |
 | Status bar, console, expanded diff, table scrollbar | `test/status_bar_dock_test.dart` |
+| Text editor scrollbar and context menu | `test/file_editor_view_test.dart` |
 | Terminal | `test/terminal_pane_test.dart`, `test/terminal_session_test.dart` |
 | Git commands on real temporary repos | `test/git_service_test.dart`, `test/git_service_advanced_test.dart` |

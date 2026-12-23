@@ -21,6 +21,7 @@ class DiffTabState {
     required this.content,
     this.repoRoot,
     this.reload,
+    this.onEdit,
   });
 
   /// Identifies what is diffed (e.g. a file path or a commit SHA).
@@ -38,6 +39,10 @@ class DiffTabState {
 
   /// Fetches the current diff again; null for diffs that cannot change.
   final Future<DiffTabContent> Function()? reload;
+
+  /// Opens the diffed file in the text editor; null when the diff is not of
+  /// one editable working file.
+  final void Function()? onEdit;
 
   /// What the tab shows; replaced by a reload.
   DiffTabContent content;
