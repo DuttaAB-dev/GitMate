@@ -40,6 +40,8 @@ class SessionTab {
     this.sortColumn,
     this.sortAscending = true,
     this.focusedPath,
+    this.terminalOutput,
+    this.terminalDirectory,
   }) : relPath = null,
        unsavedText = null;
 
@@ -53,7 +55,9 @@ class SessionTab {
        searchQuery = '',
        sortColumn = null,
        sortAscending = true,
-       focusedPath = null;
+       focusedPath = null,
+       terminalOutput = null,
+       terminalDirectory = null;
 
   final String path;
   final String? relPath;
@@ -67,6 +71,10 @@ class SessionTab {
   final String? sortColumn;
   final bool sortAscending;
   final String? focusedPath;
+
+  /// What the repository's terminal showed, if it was used.
+  final String? terminalOutput;
+  final String? terminalDirectory;
 
   Map<String, dynamic> toJson() => isEditor
       ? {
@@ -85,6 +93,8 @@ class SessionTab {
           'sortColumn': ?sortColumn,
           'sortAscending': sortAscending,
           'focusedPath': ?focusedPath,
+          'terminalOutput': ?terminalOutput,
+          'terminalDirectory': ?terminalDirectory,
         };
 
   static SessionTab? fromJson(Object? json) {
@@ -110,6 +120,8 @@ class SessionTab {
           sortColumn: json['sortColumn'] as String?,
           sortAscending: json['sortAscending'] as bool? ?? true,
           focusedPath: json['focusedPath'] as String?,
+          terminalOutput: json['terminalOutput'] as String?,
+          terminalDirectory: json['terminalDirectory'] as String?,
         );
     }
     return null;

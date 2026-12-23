@@ -1117,6 +1117,7 @@ class GitController extends ChangeNotifier {
     _cancelAutoFetchForRepo(repo.repoRoot);
     repo.terminal?.dispose();
     repo.terminal = null;
+    _savedTerminals.remove(repo.repoRoot);
   }
 
   Future<void> closeOtherTabs(int keepIndex) async {
@@ -3015,17 +3016,23 @@ class GitController extends ChangeNotifier {
     return requested;
   }
 
+  /// Terminals of the restored session by repository root, until they are
+  /// opened.
+  final Map<String, SavedTerminal> _savedTerminals = {};
+
   /// The terminal of [tab], created on first use.
   RepoTerminal terminalFor(RepoTabState tab) => tab.terminal ??= RepoTerminal(
     workingDirectory: tab.repoRoot,
     launcher: _terminalLauncher,
     onCommandSettled: () => _refreshAfterTerminal(tab),
+    saved: _savedTerminals.remove(tab.repoRoot),
   );
 
   /// Polling only watches the index and HEAD, so file edits made from the
   /// terminal need their own refresh. Returns false when it must wait.
   bool _refreshAfterTerminal(RepoTabState tab) {
     if (_isDisposed || !tabs.contains(tab)) return true;
+    _scheduleSaveSession();
     if (tab.isRefreshing || tab.isBusy) return false;
     unawaited(refreshTab(tab));
     return true;
@@ -3057,6 +3064,9 @@ class GitController extends ChangeNotifier {
       if (entry is RepoTabEntry) {
         final t = entry.repo;
         if (i == _activeIndex) mappedActive = savedTabs.length;
+        final terminal = t.terminal == null
+            ? _savedTerminals[t.repoRoot]
+            : t.terminal!.save();
         savedTabs.add(
           SessionTab.repository(
             path: t.repoRoot,
@@ -3067,6 +3077,8 @@ class GitController extends ChangeNotifier {
             sortColumn: t.sortColumn.name,
             sortAscending: t.sortAscending,
             focusedPath: t.focusedPath,
+            terminalOutput: terminal?.output,
+            terminalDirectory: terminal?.directory,
           ),
         );
       } else if (entry is EditorTabEntry) {
@@ -3150,6 +3162,13 @@ class GitController extends ChangeNotifier {
     _syncLegacyFromLayout();
     for (final st in snap.tabs) {
       if (!st.isEditor) {
+        // Before the tab exists: its terminal pane may open right away.
+        if (st.terminalOutput case final output?) {
+          _savedTerminals[st.path] = SavedTerminal(
+            output: output,
+            directory: st.terminalDirectory,
+          );
+        }
         await openRepository(st.path);
         final repo = tabs.where((t) => t.repoRoot == st.path).firstOrNull;
         if (repo != null) {

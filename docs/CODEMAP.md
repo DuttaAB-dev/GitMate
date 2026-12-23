@@ -31,6 +31,7 @@ Where to look for what. Paths marked **kit** are in `../Smart-VCS-Kit`. No line 
 | Diff tab | `lib/ui/widgets/diff_tab_view.dart` |
 | Diff toolbar, unified and side-by-side views | **kit** `lib/src/diff/diff_viewer.dart`, `lib/src/diff/side_by_side_diff_view.dart` |
 | Commit graph | `lib/ui/widgets/log_graph_view.dart`, `lib/models/commit_graph.dart` |
+| Rows, column handles and scrolling shared by the file table and the graph | `lib/ui/widgets/table_parts.dart` |
 | Console | `lib/ui/widgets/console_pane.dart` |
 | Terminal: look and colours; shell process | `lib/ui/widgets/terminal_pane.dart`; `lib/services/terminal_session.dart` |
 | Text editor | `lib/ui/widgets/file_editor_view.dart`, **kit** `lib/src/editor/file_editor_state.dart` |
@@ -75,5 +76,6 @@ Most files in `test/` match a source file or feature by name.
 | Status bar, console, expanded diff, table scrollbar | `test/status_bar_dock_test.dart` |
 | Text editor scrollbar and context menu | `test/file_editor_view_test.dart` |
 | Search Actions: entries; dialog | `test/action_search_dialog_test.dart`; **kit** `test/action_search_dialog_test.dart` |
-| Terminal | `test/terminal_pane_test.dart`, `test/terminal_session_test.dart` |
+| Terminal | `test/terminal_pane_test.dart`, `test/terminal_session_test.dart`, `test/terminal_restore_test.dart` |
+| Commit graph view | `test/log_graph_view_test.dart` |
 | Git commands on real temporary repos | `test/git_service_test.dart`, `test/git_service_advanced_test.dart` |

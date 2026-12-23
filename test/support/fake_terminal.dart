@@ -26,6 +26,9 @@ class FakeTerminalProcess implements TerminalProcess {
   final Completer<int> _exit = Completer();
   final StringBuffer input = StringBuffer();
   bool busy = false;
+
+  @override
+  String? currentDirectory;
   bool closed = false;
 
   void emit(List<int> bytes) => _output.add(bytes);

@@ -12,14 +12,14 @@ import '../../state/file_author_cache.dart';
 import '../../state/git_controller.dart';
 import '../dialogs/export_review_dialog.dart';
 import '../dialogs/file_action_dialogs.dart';
-import 'pinned_vertical_scrollbar.dart';
+import 'table_parts.dart';
 
 /// Full-parity Git file status table adapted directly from `Smart-SVN-Client`'s
 /// `FileStatusTable`, featuring:
 /// - Tri-state green-plus [StageCheckbox] in both header and rows
 /// - Two-letter `XY` status badge pill with full tooltip
 /// - Responsive [_FilterBar] with debounced search and [AppDropdown]
-/// - [_HorizontalScrollFrame] keeping columns readable and vertical scrollbar pinned
+/// - [TableScrollFrame] keeping columns readable and vertical scrollbar pinned
 /// - Triple-click to edit, double-click to expand the diff in place
 /// - Non-modal [ContextMenuHost] with row outlining and Ignore submenu
 /// - Keyboard `Space` (toggle stage selection) and `Ctrl+A` (select all)
@@ -266,7 +266,8 @@ class _FileStatusTableState extends State<FileStatusTable> {
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     _fitColumns(constraints.maxWidth);
-                    return _HorizontalScrollFrame(
+                    return TableScrollFrame(
+                      contentKey: const Key('file_table_content'),
                       minWidth: _totalTableWidth,
                       header: _buildTableHeader(
                         context,
@@ -433,7 +434,7 @@ class _FileStatusTableState extends State<FileStatusTable> {
               controller.toggleSort(tab, FileSortColumn.name);
             },
           ),
-          _ResizeHandle(
+          TableResizeHandle(
             key: const Key('col_resize_name'),
             onDrag: (dx) => setState(() {
               _userSized = true;
@@ -453,7 +454,7 @@ class _FileStatusTableState extends State<FileStatusTable> {
               controller.toggleSort(tab, FileSortColumn.path);
             },
           ),
-          _ResizeHandle(
+          TableResizeHandle(
             key: const Key('col_resize_path'),
             onDrag: (dx) => setState(() {
               _userSized = true;
@@ -473,7 +474,7 @@ class _FileStatusTableState extends State<FileStatusTable> {
               controller.toggleSort(tab, FileSortColumn.commit);
             },
           ),
-          _ResizeHandle(
+          TableResizeHandle(
             key: const Key('col_resize_commit'),
             onDrag: (dx) => setState(() {
               _userSized = true;
@@ -499,7 +500,7 @@ class _FileStatusTableState extends State<FileStatusTable> {
               });
             },
           ),
-          _ResizeHandle(
+          TableResizeHandle(
             key: const Key('col_resize_author'),
             onDrag: (dx) => setState(() {
               _userSized = true;
@@ -838,34 +839,6 @@ class _FileStatusTableState extends State<FileStatusTable> {
   }
 }
 
-class _ResizeHandle extends StatelessWidget {
-  const _ResizeHandle({super.key, required this.onDrag});
-
-  final ValueChanged<double> onDrag;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.resizeColumn,
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onHorizontalDragUpdate: (details) => onDrag(details.delta.dx),
-        child: SizedBox(
-          width: 6,
-          height: double.infinity,
-          child: Center(
-            child: Container(
-              width: 1,
-              height: 14,
-              color: Theme.of(context).dividerColor.withValues(alpha: 0.7),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _HeaderCell extends StatelessWidget {
   const _HeaderCell({
     super.key,
@@ -921,7 +894,7 @@ class _HeaderCell extends StatelessWidget {
   }
 }
 
-class _FileRow extends StatefulWidget {
+class _FileRow extends StatelessWidget {
   const _FileRow({
     required this.repoRoot,
     required this.entry,
@@ -959,214 +932,175 @@ class _FileRow extends StatefulWidget {
   final GestureTapDownCallback onSecondaryTapDown;
 
   @override
-  State<_FileRow> createState() => _FileRowState();
-}
-
-class _FileRowState extends State<_FileRow> {
-  bool _hovered = false;
-
-  Color? _background(ThemeData theme) {
-    final primary = theme.colorScheme.primary;
-    final onSurface = theme.colorScheme.onSurface;
-    if (widget.isSelected) {
-      return primary.withValues(alpha: _hovered ? 0.22 : 0.16);
-    }
-    if (_hovered) return primary.withValues(alpha: 0.08);
-    if (widget.isAlternate) return onSurface.withValues(alpha: 0.03);
-    return null;
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final entry = widget.entry;
     final theme = Theme.of(context);
     final status = entry.displayKind;
     final color = status.badgeColor(theme.brightness);
     final name = p.basename(entry.path);
     final dir = p.posix.dirname(entry.path.replaceAll('\\', '/'));
 
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onSecondaryTapDown: widget.onSecondaryTapDown,
-        child: InkWell(
-          onTap: widget.onTap,
-          hoverColor: Colors.transparent,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 90),
-            height: _FileRow.height,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            decoration: BoxDecoration(
-              color: _background(theme),
-              border: widget.isContextTarget
-                  ? Border.all(
-                      color: theme.colorScheme.primary.withValues(alpha: 0.8),
-                    )
-                  : Border(
-                      bottom: BorderSide(
-                        color: theme.dividerColor.withValues(alpha: 0.45),
-                      ),
-                    ),
-            ),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 32,
-                  child: Center(
-                    child: StageCheckbox(
-                      value: entry.stageState,
-                      tooltip: entry.statusTooltip,
-                      onChanged: widget.disabled || entry.isIgnored
-                          ? null
-                          : (_) => widget.onToggleStage(),
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: 56,
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Tooltip(
-                      message: entry.statusTooltip,
-                      waitDuration: const Duration(milliseconds: 400),
-                      child: Container(
-                        width: 28,
-                        height: 18,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: color.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: color.withValues(alpha: 0.5),
-                          ),
-                        ),
-                        child: Text(
-                          entry.xyBadge,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: color,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: widget.nameWidth,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Row(
-                      children: [
-                        Icon(
-                          entry.isDirectory
-                              ? Icons.folder_outlined
-                              : Icons.insert_drive_file_outlined,
-                          size: 14,
-                          color: theme.textTheme.bodySmall?.color?.withValues(
-                            alpha: 0.75,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            name,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: status == GitStatusKind.deleted
-                                  ? color
-                                  : null,
-                              decoration: status == GitStatusKind.deleted
-                                  ? TextDecoration.lineThrough
-                                  : null,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: FileStatusTable._handleWidth),
-                SizedBox(
-                  width: widget.pathWidth,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Text(
-                      entry.origPath != null
-                          ? '${entry.origPath} → ${entry.path}'
-                          : (dir == '.' ? '.' : dir),
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: theme.textTheme.bodySmall?.color?.withValues(
-                          alpha: 0.7,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: FileStatusTable._handleWidth),
-                SizedBox(
-                  width: widget.commitWidth,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: widget.commit == null
-                        ? const Text('-', style: TextStyle(fontSize: 11.5))
-                        : Tooltip(
-                            message: [
-                              widget.commit!.hash,
-                              if (widget.commit!.author.isNotEmpty)
-                                'Author: ${widget.commit!.author}',
-                              if (widget.commit!.date != null)
-                                'Date: ${widget.commit!.date!.toLocal()}',
-                              if (widget.commit!.subject.isNotEmpty)
-                                widget.commit!.subject,
-                            ].join('\n'),
-                            waitDuration: const Duration(milliseconds: 400),
-                            child: Row(
-                              children: [
-                                Text(
-                                  widget.commit!.shortHash,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                    color: theme.textTheme.bodySmall?.color
-                                        ?.withValues(alpha: 0.8),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    widget.commit!.subject,
-                                    style: const TextStyle(fontSize: 11.5),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                SizedBox(
-                  width: widget.authorWidth,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Text(
-                      widget.author ?? '-',
-                      style: const TextStyle(fontSize: 11.5),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-              ],
+    return TableRowSurface(
+      height: height,
+      isAlternate: isAlternate,
+      isSelected: isSelected,
+      isContextTarget: isContextTarget,
+      onTap: onTap,
+      onSecondaryTapDown: onSecondaryTapDown,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 32,
+            child: Center(
+              child: StageCheckbox(
+                value: entry.stageState,
+                tooltip: entry.statusTooltip,
+                onChanged: disabled || entry.isIgnored
+                    ? null
+                    : (_) => onToggleStage(),
+              ),
             ),
           ),
-        ),
+          SizedBox(
+            width: 56,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Tooltip(
+                message: entry.statusTooltip,
+                waitDuration: const Duration(milliseconds: 400),
+                child: Container(
+                  width: 28,
+                  height: 18,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: color.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  child: Text(
+                    entry.xyBadge,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: color,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: nameWidth,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Row(
+                children: [
+                  Icon(
+                    entry.isDirectory
+                        ? Icons.folder_outlined
+                        : Icons.insert_drive_file_outlined,
+                    size: 14,
+                    color: theme.textTheme.bodySmall?.color?.withValues(
+                      alpha: 0.75,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      name,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: status == GitStatusKind.deleted
+                            ? color
+                            : null,
+                        decoration: status == GitStatusKind.deleted
+                            ? TextDecoration.lineThrough
+                            : null,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: FileStatusTable._handleWidth),
+          SizedBox(
+            width: pathWidth,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                entry.origPath != null
+                    ? '${entry.origPath} → ${entry.path}'
+                    : (dir == '.' ? '.' : dir),
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: theme.textTheme.bodySmall?.color?.withValues(
+                    alpha: 0.7,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: FileStatusTable._handleWidth),
+          SizedBox(
+            width: commitWidth,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: commit == null
+                  ? const Text('-', style: TextStyle(fontSize: 11.5))
+                  : Tooltip(
+                      message: [
+                        commit!.hash,
+                        if (commit!.author.isNotEmpty)
+                          'Author: ${commit!.author}',
+                        if (commit!.date != null)
+                          'Date: ${commit!.date!.toLocal()}',
+                        if (commit!.subject.isNotEmpty)
+                          commit!.subject,
+                      ].join('\n'),
+                      waitDuration: const Duration(milliseconds: 400),
+                      child: Row(
+                        children: [
+                          Text(
+                            commit!.shortHash,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                              color: theme.textTheme.bodySmall?.color
+                                  ?.withValues(alpha: 0.8),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              commit!.subject,
+                              style: const TextStyle(fontSize: 11.5),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          SizedBox(
+            width: authorWidth,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                author ?? '-',
+                style: const TextStyle(fontSize: 11.5),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1348,76 +1282,6 @@ class _FilterBarState extends State<_FilterBar> {
           );
         },
       ),
-    );
-  }
-}
-
-class _HorizontalScrollFrame extends StatefulWidget {
-  const _HorizontalScrollFrame({
-    required this.minWidth,
-    required this.header,
-    required this.bodyBuilder,
-  });
-
-  final double minWidth;
-  final Widget header;
-  final Widget Function(ScrollController verticalController) bodyBuilder;
-
-  @override
-  State<_HorizontalScrollFrame> createState() => _HorizontalScrollFrameState();
-}
-
-class _HorizontalScrollFrameState extends State<_HorizontalScrollFrame> {
-  final ScrollController _horizontal = ScrollController();
-  final ScrollController _vertical = ScrollController();
-
-  @override
-  void dispose() {
-    _horizontal.dispose();
-    _vertical.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final scrollsHorizontally = constraints.maxWidth < widget.minWidth;
-        final contentWidth = math.max(widget.minWidth, constraints.maxWidth);
-        return ScrollConfiguration(
-          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-          child: Scrollbar(
-            controller: _horizontal,
-            thumbVisibility: scrollsHorizontally,
-            trackVisibility: scrollsHorizontally,
-            notificationPredicate: (n) =>
-                n.depth == 0 && n.metrics.axis == Axis.horizontal,
-            child: SingleChildScrollView(
-              controller: _horizontal,
-              scrollDirection: Axis.horizontal,
-              child: SizedBox(
-                key: const Key('file_table_content'),
-                width: contentWidth,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    widget.header,
-                    Expanded(
-                      child: PinnedVerticalScrollbar(
-                        vertical: _vertical,
-                        horizontal: _horizontal,
-                        contentWidth: contentWidth,
-                        viewportWidth: constraints.maxWidth,
-                        child: widget.bodyBuilder(_vertical),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 }

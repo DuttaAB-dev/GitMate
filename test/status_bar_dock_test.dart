@@ -236,7 +236,7 @@ void main() {
         tester.getRect(find.byTooltip('Back to files')).right,
         lessThanOrEqualTo(size.width),
       );
-      await tester.tap(find.text('More'), warnIfMissed: false);
+      await tester.tap(find.byKey(const Key('graph_more_filters')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: '$size with filters');
     }

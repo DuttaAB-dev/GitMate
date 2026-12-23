@@ -13,11 +13,12 @@ import '../../state/git_controller.dart';
 import '../../state/git_controller_refs_ext.dart';
 import '../dialogs/rebase_dialog.dart';
 import 'min_width_scroll.dart';
-import 'pinned_vertical_scrollbar.dart';
+import 'table_parts.dart';
 
 /// Virtualised Log & Commit Graph view with 500-commit paging, full filters
 /// (branch, message, author, path, pickaxe `-S`, date range, first-parent,
-/// no-merges), horizontal scroll frame, `CustomPainter` lane graph, ref chips,
+/// no-merges), `CustomPainter` lane graph, ref chips, the file table's rows,
+/// resizable columns and scrolling,
 /// commit context menu, and a resizable details pane.
 class LogGraphView extends StatefulWidget {
   const LogGraphView({
@@ -42,7 +43,6 @@ class _LogGraphViewState extends State<LogGraphView> {
   static const double _rowHeight = 22.0;
 
   final ScrollController _scrollCtrl = ScrollController();
-  final ScrollController _hScrollCtrl = ScrollController();
   final TextEditingController _searchCtrl = TextEditingController();
   final TextEditingController _authorCtrl = TextEditingController();
   final TextEditingController _pathCtrl = TextEditingController();
@@ -71,6 +71,46 @@ class _LogGraphViewState extends State<LogGraphView> {
   List<DiffFile> _fileDiff = const [];
   bool _detailsLoading = false;
 
+  /// The commit whose context menu is open.
+  String? _contextSha;
+
+  /// Null until the user resizes it: as wide as the lanes need.
+  double? _graphWidth;
+  double _subjectWidth = 280;
+  double _authorWidth = 140;
+  double _dateWidth = 120;
+  double _shaWidth = 68;
+
+  /// False until the user drags a column handle. Until then the columns share
+  /// the visible width; afterwards each keeps its own and the table scrolls.
+  bool _userSized = false;
+
+  static const double _rowPadding = 16;
+
+  void _fitColumns(double viewportWidth, double graphWidth) {
+    if (_userSized || !viewportWidth.isFinite) return;
+    final avail =
+        viewportWidth -
+        _rowPadding -
+        graphWidth -
+        _shaWidth -
+        TableResizeHandle.width * 5;
+    // Author and Date give way first, down to a readable width.
+    final t = ((avail - 306) / 154).clamp(0.0, 1.0);
+    _authorWidth = 90 + 50 * t;
+    _dateWidth = 96 + 24 * t;
+    _subjectWidth = math.max(120, avail - _authorWidth - _dateWidth);
+  }
+
+  double _tableWidth(double graphWidth) =>
+      _rowPadding +
+      graphWidth +
+      _subjectWidth +
+      _authorWidth +
+      _dateWidth +
+      _shaWidth +
+      TableResizeHandle.width * 5;
+
   static final DateFormat _dateFmt = DateFormat('yyyy-MM-dd HH:mm');
 
   @override
@@ -94,7 +134,6 @@ class _LogGraphViewState extends State<LogGraphView> {
   @override
   void dispose() {
     _scrollCtrl.dispose();
-    _hScrollCtrl.dispose();
     _searchCtrl.dispose();
     _authorCtrl.dispose();
     _pathCtrl.dispose();
@@ -297,7 +336,9 @@ class _LogGraphViewState extends State<LogGraphView> {
   void _showCommitMenu(Offset pos, GitCommit commit) {
     final host = ContextMenuHost.maybeOf(context);
     if (host == null) return;
-    host.show(pos, [
+    host.show(pos, onClose: () {
+      if (mounted) setState(() => _contextSha = null);
+    }, [
       ContextMenuItem(
         icon: Icons.check,
         label: 'Checkout (detached HEAD)…',
@@ -391,6 +432,7 @@ class _LogGraphViewState extends State<LogGraphView> {
         ),
       ],
     ]);
+    setState(() => _contextSha = commit.sha);
   }
 
   Future<void> _handleCommitAction(String action, GitCommit commit) async {
@@ -597,20 +639,36 @@ class _LogGraphViewState extends State<LogGraphView> {
       (m, r) => r.laneCount > m ? r.laneCount : m,
     );
     // At least wide enough for the column's "Graph" heading.
-    final graphWidth = math.max(44.0, maxLanes.clamp(1, 16) * 14.0 + 12.0);
-    final minTableWidth = graphWidth + 280 + 140 + 120 + 68 + 16;
+    final graphWidth =
+        _graphWidth ?? math.max(48.0, maxLanes.clamp(1, 16) * 14.0 + 12.0);
 
     return LayoutBuilder(
+      builder: (context, box) => Column(
+        children: [
+          _buildFilterBar(theme, box.maxWidth),
+          if (_showMoreFilters)
+            ConstrainedBox(
+              // Leaves room for the table's header and a row, and the footer.
+              constraints: BoxConstraints(
+                maxHeight: math.max(0, box.maxHeight - 40 - 34 - 50),
+              ),
+              child: _buildMoreFilters(theme, box.maxWidth),
+            ),
+          Expanded(child: _buildContent(theme, palette, graphWidth)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildContent(ThemeData theme, List<Color> palette, double graphWidth) {
+    return LayoutBuilder(
       builder: (context, box) {
-        // Filters, footer, splitter and a few rows always fit; the details pane
-        // takes at most what is left, and drops out when that is unusable.
-        final room =
-            box.maxHeight - 40 - (_showMoreFilters ? 36 : 0) - 30 - 4 - 80;
+        // Footer, splitter and a few rows always fit; the details pane takes at
+        // most what is left, and drops out when that is unusable.
+        final room = box.maxHeight - 30 - 4 - 80;
         final detailsHeight = math.min(_detailsHeight, room);
         return Column(
           children: [
-            _buildFilterBar(theme),
-            if (_showMoreFilters) _buildAdvancedFilters(theme),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.all(8),
@@ -619,52 +677,31 @@ class _LogGraphViewState extends State<LogGraphView> {
             Expanded(
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final width = constraints.maxWidth < minTableWidth
-                      ? minTableWidth
-                      : constraints.maxWidth;
-                  return Scrollbar(
-                    controller: _hScrollCtrl,
-                    notificationPredicate: (n) =>
-                        n.depth == 0 && n.metrics.axis == Axis.horizontal,
-                    child: SingleChildScrollView(
-                      controller: _hScrollCtrl,
-                      scrollDirection: Axis.horizontal,
-                      child: SizedBox(
-                        width: width,
-                        child: Column(
-                          children: [
-                            _buildHeader(theme, graphWidth),
-                            Expanded(
-                              child: _rows.isEmpty && _loading
-                                  ? const Center(child: DelayedSpinner())
-                                  : PinnedVerticalScrollbar(
-                                      vertical: _scrollCtrl,
-                                      horizontal: _hScrollCtrl,
-                                      contentWidth: width,
-                                      viewportWidth: constraints.maxWidth,
-                                      child: ListView.builder(
-                                        controller: _scrollCtrl,
-                                        itemCount: _rows.length,
-                                        itemExtent: _rowHeight,
-                                        itemBuilder: (context, i) => _buildRow(
-                                          theme,
-                                          palette,
-                                          _rows[i],
-                                          graphWidth,
-                                        ),
-                                      ),
-                                    ),
+                  _fitColumns(constraints.maxWidth, graphWidth);
+                  return TableScrollFrame(
+                    contentKey: const Key('graph_table_content'),
+                    verticalController: _scrollCtrl,
+                    minWidth: _tableWidth(graphWidth),
+                    header: _buildHeader(theme, graphWidth),
+                    bodyBuilder: (vertical) => _rows.isEmpty && _loading
+                        ? const Center(child: DelayedSpinner())
+                        : ListView.builder(
+                            controller: vertical,
+                            itemCount: _rows.length,
+                            itemExtent: _rowHeight,
+                            itemBuilder: (context, i) => _buildRow(
+                              theme,
+                              palette,
+                              _rows[i],
+                              graphWidth,
+                              isAlternate: i.isOdd,
                             ),
-                            if (_loadingMore)
-                              const LinearProgressIndicator(minHeight: 2),
-                          ],
-                        ),
-                      ),
-                    ),
+                          ),
                   );
                 },
               ),
             ),
+            if (_loadingMore) const LinearProgressIndicator(minHeight: 2),
             _buildFooter(theme),
             MouseRegion(
               cursor: SystemMouseCursors.resizeUpDown,
@@ -728,11 +765,101 @@ class _LogGraphViewState extends State<LogGraphView> {
     );
   }
 
-  Widget _buildFilterBar(ThemeData theme) {
+  /// Below this width the path filter and the toggles move to the "More" row.
+  static const double _compactWidth = 640;
+
+  /// Below this width the toggles are icons without a label.
+  static const double _labelWidth = 900;
+
+  Widget _filterField(
+    ThemeData theme, {
+    required TextEditingController controller,
+    required String hint,
+    required IconData icon,
+  }) => SizedBox(
+    height: 30,
+    child: TextField(
+      controller: controller,
+      style: const TextStyle(fontSize: 12.5),
+      decoration: InputDecoration(
+        fillColor: theme.scaffoldBackgroundColor,
+        hintText: hint,
+        prefixIcon: Icon(icon, size: 15),
+        prefixIconConstraints: const BoxConstraints(
+          minWidth: 30,
+          minHeight: 30,
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        isDense: true,
+        border: _inputBorder(theme),
+        enabledBorder: _inputBorder(theme),
+        focusedBorder: _inputBorder(theme, color: theme.colorScheme.primary),
+      ),
+      onSubmitted: (_) => _load(reset: true),
+    ),
+  );
+
+  Widget _pathField(ThemeData theme) => _filterField(
+    theme,
+    controller: _pathCtrl,
+    hint: 'Path filter…',
+    icon: Icons.filter_list,
+  );
+
+  List<Widget> _toggles({required bool showLabels}) => [
+    _ToggleChip(
+      label: 'First parent',
+      icon: Icons.linear_scale,
+      tooltip: 'Follow only the first parent commit (--first-parent)',
+      showLabel: showLabels,
+      selected: _firstParent,
+      onChanged: (v) {
+        setState(() => _firstParent = v);
+        _load(reset: true);
+      },
+    ),
+    _ToggleChip(
+      label: 'No merges',
+      icon: Icons.merge_type,
+      tooltip: 'Hide merge commits (--no-merges)',
+      showLabel: showLabels,
+      selected: _noMerges,
+      onChanged: (v) {
+        setState(() => _noMerges = v);
+        _load(reset: true);
+      },
+    ),
+  ];
+
+  /// Whether a filter that is only in the "More" row is set.
+  bool _hasHiddenFilter(bool compact) =>
+      _authorCtrl.text.trim().isNotEmpty ||
+      _pickaxeCtrl.text.trim().isNotEmpty ||
+      _since != null ||
+      _until != null ||
+      (compact &&
+          (_pathCtrl.text.trim().isNotEmpty || _firstParent || _noMerges));
+
+  Widget _buildFilterBar(ThemeData theme, double width) {
     final localBranches = widget.tab.refs
         .where((r) => r.kind == GitRefKind.localBranch)
         .map((r) => r.shortName)
         .toList();
+    final compact = width < _compactWidth;
+    final showLabels = width >= _labelWidth;
+    final moreIcon = _showMoreFilters ? Icons.expand_less : Icons.tune;
+    final moreColor = _hasHiddenFilter(compact)
+        ? theme.colorScheme.primary
+        : null;
+    void toggleMore() => setState(() => _showMoreFilters = !_showMoreFilters);
+
+    const buttonSize = BoxConstraints.tightFor(width: 30, height: 30);
+    final search = _filterField(
+      theme,
+      controller: _searchCtrl,
+      hint: 'Search message, author, SHA…',
+      icon: Icons.search,
+    );
 
     return Container(
       height: 40,
@@ -743,138 +870,92 @@ class _LogGraphViewState extends State<LogGraphView> {
       ),
       child: Row(
         children: [
-          // The filters scroll when the docks leave little room; refresh and
-          // close stay reachable.
           Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  SizedBox(
-                    height: 30,
-                    child: AppDropdown<String>(
-                      value: _branchScope,
-                      dense: true,
-                      items: [
-                        const AppDropdownItem('all', 'All branches'),
-                        const AppDropdownItem('current', 'Current branch'),
-                        for (final b in localBranches) AppDropdownItem(b, b),
-                      ],
-                      onChanged: (v) {
-                        setState(() => _branchScope = v);
-                        _load(reset: true);
-                      },
-                    ),
+            child: Row(
+              children: [
+                ConstrainedBox(
+                  // Branch names can be long.
+                  constraints: BoxConstraints(
+                    maxWidth: compact ? math.min(130, width * 0.3) : 180,
                   ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 260,
-                    height: 30,
-                    child: TextField(
-                      controller: _searchCtrl,
-                      style: const TextStyle(fontSize: 12.5),
-                      decoration: InputDecoration(
-                        fillColor: Theme.of(context).scaffoldBackgroundColor,
-                        hintText: 'Search message, author, SHA…',
-                        prefixIcon: const Icon(Icons.search, size: 15),
-                        prefixIconConstraints: const BoxConstraints(
-                          minWidth: 30,
-                          minHeight: 30,
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 6,
-                        ),
-                        isDense: true,
-                        border: _inputBorder(theme),
-                        enabledBorder: _inputBorder(theme),
-                        focusedBorder: _inputBorder(
-                          theme,
-                          color: theme.colorScheme.primary,
-                        ),
-                      ),
-                      onSubmitted: (_) => _load(reset: true),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  SizedBox(
-                    width: 150,
-                    height: 30,
-                    child: TextField(
-                      controller: _pathCtrl,
-                      style: const TextStyle(fontSize: 12.5),
-                      decoration: InputDecoration(
-                        fillColor: Theme.of(context).scaffoldBackgroundColor,
-                        hintText: 'Path filter…',
-                        prefixIcon: const Icon(Icons.filter_list, size: 15),
-                        prefixIconConstraints: const BoxConstraints(
-                          minWidth: 30,
-                          minHeight: 30,
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 6,
-                        ),
-                        isDense: true,
-                        border: _inputBorder(theme),
-                        enabledBorder: _inputBorder(theme),
-                        focusedBorder: _inputBorder(
-                          theme,
-                          color: theme.colorScheme.primary,
-                        ),
-                      ),
-                      onSubmitted: (_) => _load(reset: true),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  _ToggleChip(
-                    label: 'First parent',
-                    icon: Icons.linear_scale,
-                    tooltip:
-                        'Follow only the first parent commit (--first-parent)',
-                    selected: _firstParent,
+                  child: AppDropdown<String>(
+                    value: _branchScope,
+                    dense: true,
+                    items: [
+                      const AppDropdownItem('all', 'All branches'),
+                      const AppDropdownItem('current', 'Current branch'),
+                      for (final b in localBranches) AppDropdownItem(b, b),
+                    ],
                     onChanged: (v) {
-                      setState(() => _firstParent = v);
+                      setState(() => _branchScope = v);
                       _load(reset: true);
                     },
                   ),
-                  const SizedBox(width: 4),
-                  _ToggleChip(
-                    label: 'No merges',
-                    icon: Icons.merge_type,
-                    tooltip: 'Hide merge commits (--no-merges)',
-                    selected: _noMerges,
-                    onChanged: (v) {
-                      setState(() => _noMerges = v);
-                      _load(reset: true);
-                    },
+                ),
+                const SizedBox(width: 8),
+                if (compact)
+                  Expanded(child: search)
+                else ...[
+                  Flexible(
+                    flex: 26,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 260),
+                      child: search,
+                    ),
                   ),
-                  const SizedBox(width: 4),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    flex: 15,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 150),
+                      child: _pathField(theme),
+                    ),
+                  ),
+                  for (final toggle in _toggles(showLabels: showLabels)) ...[
+                    const SizedBox(width: 4),
+                    toggle,
+                  ],
+                ],
+                const SizedBox(width: 4),
+                if (showLabels)
                   SizedBox(
                     height: 30,
                     child: TextButton.icon(
-                      icon: Icon(
-                        _showMoreFilters ? Icons.expand_less : Icons.tune,
-                        size: 14,
+                      key: const Key('graph_more_filters'),
+                      style: TextButton.styleFrom(
+                        foregroundColor:
+                            moreColor ?? theme.colorScheme.onSurface,
                       ),
+                      icon: Icon(moreIcon, size: 14),
                       label: const Text('More', style: TextStyle(fontSize: 12)),
-                      onPressed: () =>
-                          setState(() => _showMoreFilters = !_showMoreFilters),
+                      onPressed: toggleMore,
                     ),
+                  )
+                else
+                  IconButton(
+                    key: const Key('graph_more_filters'),
+                    tooltip: 'More filters',
+                    icon: Icon(moreIcon, size: 16, color: moreColor),
+                    padding: EdgeInsets.zero,
+                    constraints: buttonSize,
+                    onPressed: toggleMore,
                   ),
-                ],
-              ),
+              ],
             ),
           ),
           IconButton(
             tooltip: 'Refresh log',
             icon: const Icon(Icons.refresh, size: 16),
+            padding: EdgeInsets.zero,
+            constraints: buttonSize,
             onPressed: () => _load(reset: true),
           ),
           if (widget.onClose != null)
             IconButton(
               tooltip: 'Back to files',
               icon: const Icon(Icons.close, size: 16),
+              padding: EdgeInsets.zero,
+              constraints: buttonSize,
               onPressed: widget.onClose,
             ),
         ],
@@ -882,10 +963,21 @@ class _LogGraphViewState extends State<LogGraphView> {
     );
   }
 
-  Widget _buildAdvancedFilters(ThemeData theme) {
+  /// The rest of the filters, on as many lines as they need.
+  Widget _buildMoreFilters(ThemeData theme, double width) {
+    final compact = width < _compactWidth;
+    Widget field(Widget child) => SizedBox(width: 170, child: child);
+    Widget dateButton(String label, {required bool isSince}) => SizedBox(
+      height: 30,
+      child: OutlinedButton.icon(
+        icon: const Icon(Icons.date_range, size: 13),
+        label: Text(label, style: const TextStyle(fontSize: 11)),
+        onPressed: () => _pickDate(isSince: isSince),
+      ),
+    );
     return Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      key: const Key('graph_more_filters_row'),
+      width: double.infinity,
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(
           alpha: 0.25,
@@ -893,60 +985,46 @@ class _LogGraphViewState extends State<LogGraphView> {
         border: Border(bottom: BorderSide(color: theme.dividerColor)),
       ),
       child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        child: Wrap(
+          spacing: 6,
+          runSpacing: 5,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            SizedBox(
-              width: 150,
-              height: 24,
-              child: TextField(
+            if (compact) ...[
+              field(_pathField(theme)),
+              ..._toggles(showLabels: true),
+            ],
+            field(
+              _filterField(
+                theme,
                 controller: _authorCtrl,
-                style: const TextStyle(fontSize: 11.5),
-                decoration: InputDecoration(
-                  fillColor: Theme.of(context).scaffoldBackgroundColor,
-                  hintText: 'Author…',
-                  contentPadding: EdgeInsets.symmetric(horizontal: 6),
-                ),
-                onSubmitted: (_) => _load(reset: true),
+                hint: 'Author…',
+                icon: Icons.person_outline,
               ),
             ),
-            const SizedBox(width: 6),
-            SizedBox(
-              width: 150,
-              height: 24,
-              child: TextField(
+            field(
+              _filterField(
+                theme,
                 controller: _pickaxeCtrl,
-                style: const TextStyle(fontSize: 11.5),
-                decoration: InputDecoration(
-                  fillColor: Theme.of(context).scaffoldBackgroundColor,
-                  hintText: 'Pickaxe (-S text)…',
-                  contentPadding: EdgeInsets.symmetric(horizontal: 6),
-                ),
-                onSubmitted: (_) => _load(reset: true),
+                hint: 'Pickaxe (-S text)…',
+                icon: Icons.code,
               ),
             ),
-            const SizedBox(width: 8),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.date_range, size: 13),
-              label: Text(
-                _since == null ? 'Since…' : 'From $_since',
-                style: const TextStyle(fontSize: 11),
-              ),
-              onPressed: () => _pickDate(isSince: true),
+            dateButton(
+              _since == null ? 'Since…' : 'From $_since',
+              isSince: true,
             ),
-            const SizedBox(width: 6),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.date_range, size: 13),
-              label: Text(
-                _until == null ? 'Until…' : 'To $_until',
-                style: const TextStyle(fontSize: 11),
-              ),
-              onPressed: () => _pickDate(isSince: false),
-            ),
+            dateButton(_until == null ? 'Until…' : 'To $_until', isSince: false),
             if (_since != null || _until != null)
               IconButton(
                 tooltip: 'Clear dates',
                 icon: const Icon(Icons.close, size: 14),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 30,
+                  height: 30,
+                ),
                 onPressed: () {
                   setState(() {
                     _since = null;
@@ -962,49 +1040,60 @@ class _LogGraphViewState extends State<LogGraphView> {
   }
 
   Widget _buildHeader(ThemeData theme, double graphWidth) {
+    Widget cell(String label, double width) => SizedBox(
+      key: Key('graph_header_${label.toLowerCase()}'),
+      width: width,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+        ),
+      ),
+    );
+    Widget handle(String column, ValueChanged<double> resize) =>
+        TableResizeHandle(
+          key: Key('graph_resize_$column'),
+          onDrag: (dx) => setState(() {
+            _userSized = true;
+            resize(dx);
+          }),
+        );
     return Container(
-      height: 26,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: _rowPadding / 2),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        color: theme.cardColor.withValues(alpha: 0.7),
         border: Border(bottom: BorderSide(color: theme.dividerColor)),
       ),
       child: Row(
         children: [
-          SizedBox(
-            width: graphWidth,
-            child: const Text(
-              'Graph',
-              softWrap: false,
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-            ),
+          cell('Graph', graphWidth),
+          handle(
+            'graph',
+            (dx) => _graphWidth = (graphWidth + dx).clamp(24.0, 480.0),
           ),
-          const Expanded(
-            child: Text(
-              'Subject',
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-            ),
+          cell('Subject', _subjectWidth),
+          handle(
+            'subject',
+            (dx) => _subjectWidth = (_subjectWidth + dx).clamp(80.0, 1200.0),
           ),
-          const SizedBox(
-            width: 140,
-            child: Text(
-              'Author',
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-            ),
+          cell('Author', _authorWidth),
+          handle(
+            'author',
+            (dx) => _authorWidth = (_authorWidth + dx).clamp(64.0, 320.0),
           ),
-          const SizedBox(
-            width: 120,
-            child: Text(
-              'Date',
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-            ),
+          cell('Date', _dateWidth),
+          handle(
+            'date',
+            (dx) => _dateWidth = (_dateWidth + dx).clamp(64.0, 240.0),
           ),
-          const SizedBox(
-            width: 68,
-            child: Text(
-              'SHA',
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-            ),
+          cell('SHA', _shaWidth),
+          handle(
+            'sha',
+            (dx) => _shaWidth = (_shaWidth + dx).clamp(48.0, 240.0),
           ),
         ],
       ),
@@ -1037,8 +1126,9 @@ class _LogGraphViewState extends State<LogGraphView> {
     ThemeData theme,
     List<Color> palette,
     GraphRow row,
-    double graphWidth,
-  ) {
+    double graphWidth, {
+    required bool isAlternate,
+  }) {
     final c = row.commit;
     final selected = _selected?.sha == c.sha;
     final primary = theme.colorScheme.primary;
@@ -1055,30 +1145,86 @@ class _LogGraphViewState extends State<LogGraphView> {
               )
               .toList();
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    final muted = TextStyle(
+      fontSize: 12,
+      color: theme.colorScheme.onSurface.withValues(alpha: 0.62),
+    );
+    Widget text(String value, double width, TextStyle style) => SizedBox(
+      width: width + TableResizeHandle.width,
+      child: Padding(
+        padding: const EdgeInsets.only(
+          left: 4,
+          right: 4 + TableResizeHandle.width,
+        ),
+        child: Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        ),
+      ),
+    );
+
+    return TableRowSurface(
+      key: ValueKey(c.sha),
+      height: _rowHeight,
+      isAlternate: isAlternate,
+      isSelected: selected,
+      isContextTarget: _contextSha == c.sha,
+      // A line between the rows would cut through the graph.
+      divider: false,
       onTap: () => _selectCommit(c),
       onSecondaryTapDown: (d) => _showCommitMenu(d.globalPosition, c),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        color: selected ? primary.withValues(alpha: 0.16) : Colors.transparent,
-        child: Row(
-          children: [
-            SizedBox(
+      child: Row(
+        children: [
+          // Lanes that don't fit must not run into the subject.
+          ClipRect(
+            child: SizedBox(
               width: graphWidth,
               height: _rowHeight,
               child: CustomPaint(
                 painter: _CommitGraphPainter(row: row, palette: palette),
               ),
             ),
-            Expanded(
-              child: Row(
-                children: [
-                  for (final refLabel in visibleRefs.take(4))
-                    _buildRefChip(theme, refLabel),
-                  Expanded(
+          ),
+          const SizedBox(width: TableResizeHandle.width),
+          SizedBox(
+            width: _subjectWidth + TableResizeHandle.width,
+            child: Row(
+              children: [
+                if (visibleRefs.isNotEmpty)
+                  ConstrainedBox(
+                    // Refs that don't fit are cut off, so the subject stays readable.
+                    constraints: BoxConstraints(maxWidth: _subjectWidth * 0.6),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const NeverScrollableScrollPhysics(),
+                      padding: const EdgeInsets.only(left: 4),
+                      child: Row(
+                        children: [
+                          for (final refLabel in visibleRefs.take(4))
+                            _buildRefChip(
+                              theme,
+                              refLabel,
+                              // One long name ends in an ellipsis within the 60%.
+                              maxLabelWidth: (_subjectWidth * 0.6 - 40).clamp(
+                                0,
+                                160,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(
+                      left: 4,
+                      right: 4 + TableResizeHandle.width,
+                    ),
                     child: Text(
                       c.subject,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12.5,
@@ -1088,45 +1234,27 @@ class _LogGraphViewState extends State<LogGraphView> {
                       ),
                     ),
                   ),
-                ],
-              ),
-            ),
-            SizedBox(
-              width: 140,
-              child: Text(
-                c.authorName,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.62),
                 ),
-              ),
+              ],
             ),
-            SizedBox(
-              width: 120,
-              child: Text(
-                dateStr,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.62),
-                ),
-              ),
-            ),
-            SizedBox(
-              width: 68,
-              child: Text(
-                c.shortSha,
-                style: AppTheme.monoStyle(fontSize: 11.5, color: primary),
-              ),
-            ),
-          ],
-        ),
+          ),
+          text(c.authorName, _authorWidth, muted),
+          text(dateStr, _dateWidth, muted),
+          text(
+            c.shortSha,
+            _shaWidth,
+            AppTheme.monoStyle(fontSize: 11.5, color: primary),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildRefChip(ThemeData theme, String label) {
+  Widget _buildRefChip(
+    ThemeData theme,
+    String label, {
+    double maxLabelWidth = 160,
+  }) {
     final isTag = label.startsWith('tag: ');
     final isHead = label.startsWith('HEAD -> ') || label == 'HEAD';
     final isRemote = label.contains('/') && !isTag;
@@ -1158,15 +1286,17 @@ class _LogGraphViewState extends State<LogGraphView> {
         children: [
           Icon(icon, size: 11, color: color),
           const SizedBox(width: 3),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 160),
-            child: Text(
-              clean,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: isHead ? FontWeight.w700 : FontWeight.w600,
-                color: color,
+          Flexible(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxLabelWidth),
+              child: Text(
+                clean,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: isHead ? FontWeight.w700 : FontWeight.w600,
+                  color: color,
+                ),
               ),
             ),
           ),
@@ -1229,19 +1359,17 @@ class _LogGraphViewState extends State<LogGraphView> {
                           onPressed: () =>
                               Clipboard.setData(ClipboardData(text: c.sha)),
                         ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Wrap(
-                            spacing: 4,
-                            runSpacing: 4,
-                            children: [
-                              for (final refLabel in c.refs.take(4))
-                                _buildRefChip(theme, refLabel),
-                            ],
-                          ),
-                        ),
                       ],
                     ),
+                    if (c.refs.isNotEmpty)
+                      // On their own line: branch names can be long.
+                      Wrap(
+                        runSpacing: 4,
+                        children: [
+                          for (final refLabel in c.refs.take(4))
+                            _buildRefChip(theme, refLabel),
+                        ],
+                      ),
                     const SizedBox(height: 6),
                     SelectableText(
                       '${c.authorName} <${c.authorEmail}>'
@@ -1362,6 +1490,7 @@ class _ToggleChip extends StatelessWidget {
     required this.tooltip,
     required this.selected,
     required this.onChanged,
+    this.showLabel = true,
   });
 
   final String label;
@@ -1369,14 +1498,18 @@ class _ToggleChip extends StatelessWidget {
   final String tooltip;
   final bool selected;
   final ValueChanged<bool> onChanged;
+  final bool showLabel;
 
   @override
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
       child: FilterChip(
-        label: Text(label, style: const TextStyle(fontSize: 12)),
-        avatar: Icon(icon, size: 14),
+        label: showLabel
+            ? Text(label, style: const TextStyle(fontSize: 12))
+            : Icon(icon, size: 14, semanticLabel: label),
+        labelPadding: showLabel ? null : EdgeInsets.zero,
+        avatar: showLabel ? Icon(icon, size: 14) : null,
         selected: selected,
         showCheckmark: false,
         visualDensity: VisualDensity.compact,
