@@ -1,3 +1,6 @@
+import 'dart:ui' show PointerDeviceKind;
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -160,6 +163,49 @@ void main() {
       await pump(tester, const Size(420, 500));
       expect(tester.takeException(), isNull);
     });
+  });
+
+  testWidgets('Escape closes the search while a row tooltip is open', (
+    tester,
+  ) async {
+    late BuildContext context;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (c) {
+            context = c;
+            return const SizedBox.expand();
+          },
+        ),
+      ),
+    );
+    var ran = false;
+    showActionSearch(context, [
+      AppMenuSearchItem(
+        path: const ['File'],
+        command: AppMenuCommand(
+          label: 'New Tab',
+          description: 'Open a start page.',
+          onPressed: () => ran = true,
+        ),
+      ),
+    ]);
+    await tester.pumpAndSettle();
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(tester.getCenter(find.text('New Tab')));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Open a start page.'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionSearchDialog), findsNothing);
+    expect(find.text('Open a start page.'), findsNothing);
+    expect(ran, isFalse);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('selected file actions follow the selection', (tester) async {

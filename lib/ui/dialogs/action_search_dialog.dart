@@ -39,10 +39,12 @@ class _ActionSearchDialogState extends State<ActionSearchDialog> {
   void initState() {
     super.initState();
     _results = _filter('');
+    FocusManager.instance.addEarlyKeyEventHandler(_onEarlyKey);
   }
 
   @override
   void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_onEarlyKey);
     _queryCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
@@ -131,6 +133,18 @@ class _ActionSearchDialogState extends State<ActionSearchDialog> {
     final cmd = _results[index].command;
     if (cmd.onPressed == null) return;
     Navigator.of(context).pop(cmd);
+  }
+
+  /// Closes the search on Escape. An open tooltip, such as a row's
+  /// description, would otherwise use up the key press before it gets here.
+  KeyEventResult _onEarlyKey(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape ||
+        !(ModalRoute.of(context)?.isCurrent ?? false)) {
+      return KeyEventResult.ignored;
+    }
+    Navigator.of(context).pop();
+    return KeyEventResult.handled;
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
