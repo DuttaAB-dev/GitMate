@@ -535,14 +535,19 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: SizedBox(
-                    height: 24,
+                    height: 28,
                     child: TextField(
+                      key: const Key('refs_filter'),
                       controller: _filterCtrl,
-                      style: const TextStyle(fontSize: 11.5),
+                      style: const TextStyle(fontSize: 12),
                       decoration: InputDecoration(
+                        fillColor: Theme.of(context).scaffoldBackgroundColor,
                         hintText: 'Filter refs…',
+                        // Also makes the box fill its height; without an icon
+                        // it shrinks to the text.
+                        prefixIcon: const Icon(Icons.search, size: 15),
                         contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 6,
+                          horizontal: 8,
                           vertical: 0,
                         ),
                         suffixIcon: _filterCtrl.text.isEmpty

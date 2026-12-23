@@ -334,7 +334,8 @@ class _BranchQuickSwitcherDialogState
             controller: _query,
             autofocus: true,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 13),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
+              fillColor: Theme.of(context).scaffoldBackgroundColor,
               hintText: 'Search branches…',
               prefixIcon: Icon(Icons.search, size: 16),
               isDense: true,

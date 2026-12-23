@@ -552,7 +552,8 @@ class _HostedReposCloneTabState extends State<HostedReposCloneTab> {
         TextField(
           controller: _queryCtrl,
           style: const TextStyle(fontSize: 12.5),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
+            fillColor: Theme.of(context).scaffoldBackgroundColor,
             hintText: 'Search repositories…',
             prefixIcon: Icon(Icons.search, size: 16),
             isDense: true,

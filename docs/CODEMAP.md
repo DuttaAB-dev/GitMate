@@ -12,7 +12,7 @@ Where to look for what. Paths marked **kit** are in `../Smart-VCS-Kit`. No line 
 | Status bar text | `lib/ui/widgets/status_info.dart`, `lib/ui/widgets/diff_status_bar.dart` |
 | Workspace tabs (repo, editor, diff) | `lib/ui/widgets/workspace_tab_bar.dart` |
 | Title bar and window buttons | `lib/ui/widgets/window_title_bar.dart` |
-| Dock hide/show toggle and its icon | `lib/ui/layout/dock_toggle.dart` |
+| Icon of the button that hides or shows a dock | `lib/ui/layout/dock_toggle.dart` |
 | Menus; menu entry classes | `lib/ui/widgets/app_menu_bar.dart`; **kit** `lib/src/widgets/app_menu_model.dart` |
 | Toolbar | `lib/ui/widgets/top_toolbar.dart`, `lib/models/toolbar_models.dart` |
 | Shortcuts | `lib/models/shortcut_models.dart` |

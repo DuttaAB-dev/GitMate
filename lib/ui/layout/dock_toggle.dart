@@ -1,54 +1,32 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import 'pane_layout_model.dart';
 
-/// Hides or shows [slot]'s dock. The icon is a small window whose side is
-/// filled while the dock is [open].
-class DockToggle extends StatelessWidget {
-  const DockToggle({
-    super.key,
-    required this.slot,
-    required this.open,
-    required this.onPressed,
-  });
-
-  static const double size = 26;
+/// The icon of the button that hides or shows [slot]'s dock: a small window
+/// whose side is filled while the dock is [open]. Size and colour come from
+/// the [IconTheme], like an [Icon]'s.
+class DockIcon extends StatelessWidget {
+  const DockIcon({super.key, required this.slot, required this.open});
 
   final DockSlot slot;
   final bool open;
-  final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: '${open ? 'Hide' : 'Show'} ${slot.label} Dock',
-      waitDuration: const Duration(milliseconds: 500),
-      child: HoverSurface(
-        key: Key('toggle_dock_${slot.name}_button'),
-        onTap: onPressed,
-        child: SizedBox.square(
-          dimension: size,
-          child: Center(
-            child: CustomPaint(
-              size: const Size(16, 14),
-              painter: DockIconPainter(
-                slot: slot,
-                open: open,
-                color: Theme.of(
-                  context,
-                ).colorScheme.onSurface.withValues(alpha: 0.85),
-              ),
-            ),
-          ),
-        ),
+    final theme = IconTheme.of(context);
+    return CustomPaint(
+      size: Size.square(theme.size ?? 16),
+      painter: DockIconPainter(
+        slot: slot,
+        open: open,
+        color: theme.color ?? Theme.of(context).colorScheme.onSurface,
       ),
     );
   }
 }
 
-/// A window outline with [slot]'s side filled when [open], else only divided
-/// off by a line.
+/// Draws on the 24-unit grid of the Material icons, with their 2-unit strokes,
+/// so that it is as large and as bold as the pane icons beside it.
 class DockIconPainter extends CustomPainter {
   const DockIconPainter({
     required this.slot,
@@ -62,44 +40,28 @@ class DockIconPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24, size.height / 24);
     final stroke = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    // Half-pixel inset keeps the 1px lines sharp.
-    final frame = (Offset.zero & size).deflate(0.5);
-    final outline = RRect.fromRectAndRadius(frame, const Radius.circular(2.5));
+      ..strokeWidth = 2;
+    const frame = Rect.fromLTRB(3, 5, 21, 19);
+    final outline = RRect.fromRectAndRadius(frame, const Radius.circular(1.5));
     canvas.drawRRect(outline, stroke);
 
-    final side = switch (slot) {
-      DockSlot.left => Rect.fromLTRB(0.5, 0.5, 6.5, frame.bottom),
-      DockSlot.right => Rect.fromLTRB(
-        size.width - 6.5,
-        0.5,
-        frame.right,
-        frame.bottom,
-      ),
-      DockSlot.bottom => Rect.fromLTRB(
-        0.5,
-        size.height - 5.5,
-        frame.right,
-        frame.bottom,
-      ),
-    };
-    if (open) {
-      canvas
-        ..save()
-        ..clipRRect(outline)
-        ..drawRect(side, Paint()..color = color)
-        ..restore();
-      return;
-    }
     final (from, to) = switch (slot) {
-      DockSlot.left => (side.topRight, side.bottomRight),
-      DockSlot.right => (side.topLeft, side.bottomLeft),
-      DockSlot.bottom => (side.topLeft, side.topRight),
+      DockSlot.left => (const Offset(9, 5), const Offset(9, 19)),
+      DockSlot.right => (const Offset(15, 5), const Offset(15, 19)),
+      DockSlot.bottom => (const Offset(3, 14), const Offset(21, 14)),
     };
     canvas.drawLine(from, to, stroke);
+    if (!open) return;
+    final side = switch (slot) {
+      DockSlot.left => const Rect.fromLTRB(3, 5, 9, 19),
+      DockSlot.right => const Rect.fromLTRB(15, 5, 21, 19),
+      DockSlot.bottom => const Rect.fromLTRB(3, 14, 21, 19),
+    };
+    canvas.drawRect(side, Paint()..color = color);
   }
 
   @override

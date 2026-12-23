@@ -63,6 +63,9 @@ Widget _harness({
 
 void main() {
   testWidgets('Project and Refs are tabs in the left dock', (tester) async {
+    tester.view.physicalSize = const Size(960, 620);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       _harness(initial: PaneLayout.defaults().setDockSize(DockSlot.left, 360)),
     );
@@ -214,11 +217,12 @@ void main() {
       }
       expect(dock, findsNothing);
 
-      // The rail holds only the pane icons, and its empty part does nothing.
+      // The rail holds the toggle and the pane icons; its empty part does
+      // nothing.
       final rail = find.byKey(Key('dock_rail_$slot'));
       expect(
         find.descendant(of: rail, matching: find.byType(IconButton)),
-        findsNWidgets(panes.length),
+        findsNWidgets(panes.length + 1),
       );
       await tester.tapAt(tester.getRect(rail).bottomCenter - const Offset(0, 5));
       await tester.pump();

@@ -774,6 +774,7 @@ class _LogGraphViewState extends State<LogGraphView> {
                       controller: _searchCtrl,
                       style: const TextStyle(fontSize: 12.5),
                       decoration: InputDecoration(
+                        fillColor: Theme.of(context).scaffoldBackgroundColor,
                         hintText: 'Search message, author, SHA…',
                         prefixIcon: const Icon(Icons.search, size: 15),
                         prefixIconConstraints: const BoxConstraints(
@@ -803,6 +804,7 @@ class _LogGraphViewState extends State<LogGraphView> {
                       controller: _pathCtrl,
                       style: const TextStyle(fontSize: 12.5),
                       decoration: InputDecoration(
+                        fillColor: Theme.of(context).scaffoldBackgroundColor,
                         hintText: 'Path filter…',
                         prefixIcon: const Icon(Icons.filter_list, size: 15),
                         prefixIconConstraints: const BoxConstraints(
@@ -900,7 +902,8 @@ class _LogGraphViewState extends State<LogGraphView> {
               child: TextField(
                 controller: _authorCtrl,
                 style: const TextStyle(fontSize: 11.5),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
+                  fillColor: Theme.of(context).scaffoldBackgroundColor,
                   hintText: 'Author…',
                   contentPadding: EdgeInsets.symmetric(horizontal: 6),
                 ),
@@ -914,7 +917,8 @@ class _LogGraphViewState extends State<LogGraphView> {
               child: TextField(
                 controller: _pickaxeCtrl,
                 style: const TextStyle(fontSize: 11.5),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
+                  fillColor: Theme.of(context).scaffoldBackgroundColor,
                   hintText: 'Pickaxe (-S text)…',
                   contentPadding: EdgeInsets.symmetric(horizontal: 6),
                 ),

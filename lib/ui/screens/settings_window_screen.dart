@@ -1722,6 +1722,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
                   controller: _shortcutFilterCtrl,
                   style: const TextStyle(fontSize: 12.5),
                   decoration: InputDecoration(
+                    fillColor: Theme.of(context).scaffoldBackgroundColor,
                     hintText: 'Search commands or keys…',
                     prefixIcon: const Icon(Icons.search, size: 16),
                     suffixIcon: _shortcutFilter.isEmpty

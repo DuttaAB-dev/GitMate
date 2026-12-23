@@ -8,12 +8,13 @@ Settled with the user. Don't change these without asking. Where this file and `d
 - **Expanded diff and diff tabs show only the diff** and a diff-specific status bar: no docks, no console.
 - The text editor and Welcome have a plain status bar: no docks, no console.
 - Each dock has its own toggle, not grouped in one place: left and right at the top outer corner of their dock, bottom at the far right of the status bar. It stays in the same spot whether the dock is open or hidden. Its icon is filled on that side while the dock is open. Showing a dock again restores the tabs it had open.
-- A dock is open while at least one of its tabs is open and hides when the last one is minimized. The icons of minimized panes stay at the window edge to reopen them.
+- A dock is open while at least one of its tabs is open and hides when the last one is minimized. The strip of icons at the window edge always stays, even with every tab open.
+- The strip has an icon for every pane of its dock, green while that pane is open. Clicking an icon opens the pane, brings it to the front, or minimizes it if it is already in front. A thin separator divides the icons from the dock's toggle, which is as large and bold as they are.
 - The overflow dropdown for tabs that don't fit sits at the right edge of its panel.
 - The minimize button on a selected tab uses the accent colour. Unselected tabs have a hover effect.
 
 ## Status bar
-- The bottom dock's toggle is at its far right, with the icons of minimized panes to the left of it.
+- The bottom dock's toggle is at its far right, with the pane icons to the left of it.
 - Status info stays visible on the left at all times, even with every bottom pane open.
 
 ## Console and terminal
@@ -45,6 +46,7 @@ Settled with the user. Don't change these without asking. Where this file and `d
 - Ctrl+L opens the History pane and Ctrl+G the commit graph.
 
 ## Look
+- Search and filter boxes use the darker window background (`scaffoldBackgroundColor`), not the default field colour.
 - The accent is green (`AppAccent.gitGreen`). Blue is only for the "modified" status.
 - Use `StageCheckbox` wherever a tick means "stage" or "include".
 - Code, paths and output use the user's monospace font through `AppTheme.monoStyle`.

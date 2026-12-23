@@ -281,7 +281,8 @@ class _MergeDialogState extends State<MergeDialog> {
                 child: TextField(
                   controller: _searchCtrl,
                   style: const TextStyle(fontSize: 12.5),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
+                    fillColor: Theme.of(context).scaffoldBackgroundColor,
                     labelText: 'Filter refs',
                     prefixIcon: Icon(Icons.search, size: 16),
                     isDense: true,

@@ -1253,7 +1253,8 @@ class _FilterBarState extends State<_FilterBar> {
       onChanged: (v) => widget.controller.setSearchQuery(widget.tab, v),
       autofocus: autofocus,
       style: const TextStyle(fontSize: 12),
-      decoration: const InputDecoration(
+      decoration: InputDecoration(
+        fillColor: Theme.of(context).scaffoldBackgroundColor,
         hintText: 'Filter by path…',
         prefixIcon: Icon(Icons.search, size: 15),
         contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),

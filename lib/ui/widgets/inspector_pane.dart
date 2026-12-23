@@ -1321,7 +1321,8 @@ class _InspectorPaneState extends State<InspectorPane> {
                   child: TextField(
                     controller: _logSearchCtrl,
                     style: const TextStyle(fontSize: 12),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
+                      fillColor: Theme.of(context).scaffoldBackgroundColor,
                       hintText: 'Search commit messages / authors…',
                       prefixIcon: Icon(Icons.search, size: 15),
                     ),

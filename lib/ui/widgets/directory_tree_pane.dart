@@ -89,6 +89,7 @@ class _DirectoryTreePaneState extends State<DirectoryTreePane> {
                       controller: _searchCtrl,
                       style: const TextStyle(fontSize: 12),
                       decoration: InputDecoration(
+                        fillColor: Theme.of(context).scaffoldBackgroundColor,
                         hintText: 'Search files and folders...',
                         prefixIcon: const Icon(Icons.search, size: 15),
                         suffixIcon: _searchQuery.isEmpty

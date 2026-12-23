@@ -64,7 +64,7 @@ void main() {
     await tester.pumpWidget(SmartGitApp(controller: c));
     await tester.pump();
     // Welcome has no docks to toggle.
-    expect(find.byType(DockToggle), findsNothing);
+    expect(find.byType(DockIcon), findsNothing);
 
     c.debugAddRepoTabs([RepoTabState(repoRoot: '/r/a')]);
     c.selectPane(DockPane.console);
@@ -76,8 +76,11 @@ void main() {
     expect(left.left, lessThan(4));
     expect(right.right, greaterThan(1276));
     expect(left.top, right.top);
+    // The separator under it continues the tab strip's border.
     final strip = tester.getRect(find.byKey(const Key('dock_tab_strip_left')));
-    expect(strip.contains(left.center), isTrue);
+    final line = tester.getRect(find.byKey(const Key('dock_separator_left')));
+    expect(line.bottom, strip.bottom);
+    expect(left.bottom, lessThanOrEqualTo(line.top));
     expect(bottom.right, greaterThan(1276));
     expect(bottom.bottom, greaterThan(796));
 
@@ -107,7 +110,7 @@ void main() {
       expect(tester.getRect(_toggle(slot)), spot);
     }
 
-    // With some panes minimized the toggle is on the rail, in the same spot.
+    // Minimizing a pane does not move it either.
     c.minimizePane(DockPane.refs);
     await tester.pump();
     expect(_toggle(DockSlot.left), findsOneWidget);
@@ -126,7 +129,102 @@ void main() {
 
     c.setDiffExpanded(true);
     await tester.pump();
-    expect(find.byType(DockToggle), findsNothing);
+    expect(find.byType(DockIcon), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('pane icons stay, and are accented while the pane is open', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final c = _controller();
+    await tester.pumpWidget(SmartGitApp(controller: c));
+    c.debugAddRepoTabs([RepoTabState(repoRoot: '/r/a')]);
+    await tester.pump();
+    final green = Theme.of(
+      tester.element(find.byKey(const Key('dock_rail_left'))),
+    ).colorScheme.primary;
+    Finder icon(DockPane pane) => find.byKey(Key('rail_pane_${pane.name}'));
+    void check() {
+      for (final pane in DockPane.values) {
+        final color = tester
+            .widget<Icon>(
+              find.descendant(of: icon(pane), matching: find.byType(Icon)),
+            )
+            .color;
+        expect(
+          color == green,
+          !c.paneLayout.isMinimized(pane),
+          reason: pane.name,
+        );
+      }
+    }
+
+    // Both side docks have every tab open.
+    check();
+
+    // A tab behind another comes to the front; the front one is minimized.
+    await tester.tap(icon(DockPane.refs));
+    await tester.pump();
+    expect(c.paneLayout.activePaneIn(DockSlot.left), DockPane.refs);
+    expect(c.paneLayout.isMinimized(DockPane.project), isFalse);
+    await tester.tap(icon(DockPane.refs));
+    await tester.pump();
+    expect(c.paneLayout.isMinimized(DockPane.refs), isTrue);
+    check();
+    await tester.tap(icon(DockPane.refs));
+    await tester.pump();
+    expect(c.paneLayout.isMinimized(DockPane.refs), isFalse);
+    check();
+
+    // With little height left the rail scrolls instead of overflowing.
+    c.selectPane(DockPane.console);
+    c.setDockSize(DockSlot.bottom, 500);
+    tester.view.physicalSize = const Size(1280, 760);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('the refs filter is as tall as the project search, and as dark', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final c = _controller();
+    await tester.pumpWidget(SmartGitApp(controller: c));
+    c.debugAddRepoTabs([RepoTabState(repoRoot: '/r/a')]);
+    await tester.pump();
+
+    // The drawn frame, which can be smaller than the field around it.
+    double frameHeight(Finder field) => tester
+        .getSize(
+          find.descendant(
+            of: field,
+            matching: find.byWidgetPredicate(
+              (w) => '${w.runtimeType}' == '_BorderContainer',
+            ),
+          ),
+        )
+        .height;
+    Color? fill(Finder field) =>
+        tester.widget<TextField>(field).decoration!.fillColor;
+
+    final search = find.byKey(const Key('project_tree_search'));
+    final dark = Theme.of(tester.element(search)).scaffoldBackgroundColor;
+    expect(frameHeight(search), 28);
+    expect(fill(search), dark);
+
+    c.selectPane(DockPane.refs);
+    await tester.pump();
+    final refs = find.byKey(const Key('refs_filter'));
+    expect(frameHeight(refs), 28);
+    expect(fill(refs), dark);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 5));
   });

@@ -100,7 +100,7 @@ void main() {
     final rail = find.byKey(const Key('dock_rail_bottom'));
     expect(
       find.descendant(of: rail, matching: find.byType(IconButton)),
-      findsNWidgets(3),
+      findsNWidgets(4),
     );
     expect(tester.getRect(toggle).right, greaterThan(790));
     expect(
@@ -113,10 +113,10 @@ void main() {
       await tester.pump();
       expect(find.text('BODY:$pane'), findsOneWidget);
     }
-    // Everything is open: only the toggle is left, and the info stays.
+    // Everything is open: the icons and the info stay.
     expect(
       find.descendant(of: rail, matching: find.byType(IconButton)),
-      findsNothing,
+      findsNWidgets(4),
     );
     expect(toggle, findsOneWidget);
     expect(find.text('INFO'), findsOneWidget);
