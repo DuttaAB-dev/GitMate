@@ -43,7 +43,7 @@ GitController _makeController() => GitController(
 
 void main() {
   testWidgets(
-    'Task 4: DockPaneTabStrip places collapse chevron at leading edge on left dock, trailing edge on right and bottom docks',
+    'Dock tab strips have no hide button',
     (tester) async {
       final layout = PaneLayout.defaults().movePane(
         DockPane.blame,
@@ -60,7 +60,6 @@ void main() {
                 paneBuilder: (pane) => const SizedBox.expand(),
                 onMovePane: (_, _, {index}) {},
                 onSelectPane: (_) {},
-                onSetCollapsed: (_, _) {},
                 onSetDockSize: (_, _) {},
               ),
             ),
@@ -68,47 +67,21 @@ void main() {
         ),
       );
 
-      // Left dock: chevron_left is left of the first tab.
-      final leftBtn = find.byKey(const Key('collapse_dock_left_button'));
-      final leftTab = find.byKey(const Key('dock_tab_project'));
-      expect(leftBtn, findsOneWidget);
-      expect(
-        tester.getCenter(leftBtn).dx,
-        lessThan(tester.getCenter(leftTab).dx),
-      );
-      expect(
-        find.descendant(of: leftBtn, matching: find.byIcon(Icons.chevron_left)),
-        findsOneWidget,
-      );
-
-      // Right dock: chevron_right is right of the tab.
-      final rightBtn = find.byKey(const Key('collapse_dock_right_button'));
-      final rightTab = find.byKey(const Key('dock_tab_diff'));
-      expect(rightBtn, findsOneWidget);
-      expect(
-        tester.getCenter(rightBtn).dx,
-        greaterThan(tester.getCenter(rightTab).dx),
-      );
-      expect(
-        find.descendant(
-          of: rightBtn,
-          matching: find.byIcon(Icons.chevron_right),
-        ),
-        findsOneWidget,
-      );
-
-      // Bottom dock: expand_more is right of the tab.
-      final bottomBtn = find.byKey(const Key('collapse_dock_bottom_button'));
-      final bottomTab = find.byKey(const Key('dock_tab_blame'));
-      expect(bottomBtn, findsOneWidget);
-      expect(
-        tester.getCenter(bottomBtn).dx,
-        greaterThan(tester.getCenter(bottomTab).dx),
-      );
-      expect(
-        find.descendant(of: bottomBtn, matching: find.byIcon(Icons.expand_more)),
-        findsOneWidget,
-      );
+      for (final (slot, pane) in const [
+        ('left', 'project'),
+        ('right', 'diff'),
+        ('bottom', 'blame'),
+      ]) {
+        final strip = find.byKey(Key('dock_tab_strip_$slot'));
+        expect(
+          find.descendant(of: strip, matching: find.byKey(Key('dock_tab_$pane'))),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: strip, matching: find.byType(IconButton)),
+          findsNothing,
+        );
+      }
     },
   );
 
@@ -142,7 +115,6 @@ void main() {
                       : const SizedBox.expand(),
                   onMovePane: (_, _, {index}) {},
                   onSelectPane: (_) {},
-                  onSetCollapsed: (_, _) {},
                   onSetDockSize: (_, _) {},
                 ),
               ),

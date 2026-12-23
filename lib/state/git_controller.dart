@@ -2892,14 +2892,6 @@ class GitController extends ChangeNotifier {
     _applyPaneLayout(_paneLayout.openFromRail(pane));
   }
 
-  void showAllInDock(DockSlot slot) {
-    _applyPaneLayout(_paneLayout.showAllInDock(slot));
-  }
-
-  void setDockCollapsed(DockSlot slot, bool collapsed) {
-    _applyPaneLayout(_paneLayout.setCollapsed(slot, collapsed));
-  }
-
   void setDockSize(DockSlot slot, double size) {
     final next = _paneLayout.setDockSize(slot, size);
     if (next == _paneLayout) return;

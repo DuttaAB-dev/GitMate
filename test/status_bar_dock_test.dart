@@ -69,8 +69,6 @@ Widget _harness(PaneLayout initial, {void Function(PaneLayout)? onChanged}) {
               onSelectPane: (p) => apply(layout.selectPane(p)),
               onMinimizePane: (p) => apply(layout.minimizePane(p)),
               onShowOnlyPane: (p) => apply(layout.openFromRail(p)),
-              onShowAllInDock: (s) => apply(layout.showAllInDock(s)),
-              onSetCollapsed: (s, c) => apply(layout.setCollapsed(s, c)),
               onSetDockSize: (s, v) => apply(layout.setDockSize(s, v)),
             );
           },
@@ -81,10 +79,9 @@ Widget _harness(PaneLayout initial, {void Function(PaneLayout)? onChanged}) {
 }
 
 void main() {
-  const expand = Key('expand_dock_bottom_button');
   const consoleIcon = Key('rail_pane_console');
 
-  testWidgets('status bar keeps its info and hosts the bottom dock controls', (
+  testWidgets('status bar keeps its info and hosts the bottom pane icons', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -96,25 +93,29 @@ void main() {
     );
     final bar = find.byKey(const Key('status_bar'));
     expect(find.descendant(of: bar, matching: find.text('INFO')), findsOneWidget);
-    // Icons sit left of the expand button, which is at the right edge.
-    final expandX = tester.getCenter(find.byKey(expand)).dx;
-    expect(tester.getCenter(find.byKey(consoleIcon)).dx, lessThan(expandX));
-    expect(tester.getRect(find.byKey(expand)).right, greaterThan(790));
+    // Only the pane icons, up to the right edge.
+    final rail = find.byKey(const Key('dock_rail_bottom'));
+    expect(
+      find.descendant(of: rail, matching: find.byType(IconButton)),
+      findsNWidgets(3),
+    );
+    expect(tester.getRect(rail).right, greaterThan(790));
 
-    await tester.tap(find.byKey(consoleIcon));
-    await tester.pump();
-    expect(find.text('BODY:console'), findsOneWidget);
-    expect(find.byKey(const Key('rail_pane_blame')), findsOneWidget);
-
-    await tester.tap(find.byKey(expand));
-    await tester.pump();
-    expect(find.byKey(const Key('dock_tab_console')), findsOneWidget);
-    expect(find.byKey(const Key('dock_tab_blame')), findsOneWidget);
+    for (final pane in ['console', 'terminal', 'blame']) {
+      await tester.tap(find.byKey(Key('rail_pane_$pane')));
+      await tester.pump();
+      expect(find.text('BODY:$pane'), findsOneWidget);
+    }
+    // Everything is open: no icons are left, but the info stays.
+    expect(rail, findsNothing);
     expect(find.text('INFO'), findsOneWidget);
 
-    // Everything is open: the button now hides the dock.
-    await tester.tap(find.byKey(expand));
-    await tester.pump();
+    // Minimizing the last open tab hides the dock.
+    for (final pane in ['blame', 'console', 'terminal']) {
+      expect(find.byKey(const Key('dock_container_bottom')), findsOneWidget);
+      await tester.tap(find.byKey(Key('minimize_pane_${pane}_button')));
+      await tester.pump();
+    }
     expect(find.byKey(const Key('dock_container_bottom')), findsNothing);
     expect(find.byKey(consoleIcon), findsOneWidget);
     expect(find.text('INFO'), findsOneWidget);
@@ -301,7 +302,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.byKey(const Key('expand_dock_bottom_button')), findsNothing);
+    expect(find.byKey(const Key('dock_rail_bottom')), findsNothing);
   });
 
   testWidgets('pill icons are equally far from the pill edges', (tester) async {

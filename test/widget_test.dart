@@ -55,7 +55,7 @@ void main() {
     // Welcome has a plain status bar: no console, no dock controls.
     expect(find.byKey(const Key('status_bar')), findsOneWidget);
     expect(find.byKey(const Key('rail_pane_console')), findsNothing);
-    expect(find.byKey(const Key('expand_dock_bottom_button')), findsNothing);
+    expect(find.byKey(const Key('dock_rail_bottom')), findsNothing);
     expect(find.text('File'), findsOneWidget);
     expect(find.text('Repository'), findsOneWidget);
     expect(find.text('Branch'), findsNWidgets(2)); // menu bar + toolbar

@@ -42,18 +42,6 @@ Widget _harness({
               });
               onChanged?.call(layout);
             },
-            onShowAllInDock: (slot) {
-              setState(() {
-                layout = layout.showAllInDock(slot);
-              });
-              onChanged?.call(layout);
-            },
-            onSetCollapsed: (slot, collapsed) {
-              setState(() {
-                layout = layout.setCollapsed(slot, collapsed);
-              });
-              onChanged?.call(layout);
-            },
             onSetDockSize: (slot, size) {
               setState(() {
                 layout = layout.setDockSize(slot, size);
@@ -168,7 +156,7 @@ void main() {
     expect(find.byKey(const Key('dock_drop_zone_bottom')), findsNothing);
   });
 
-  testWidgets('Minimize button moves tab to rail, rail icon solos, show-dock restores all', (
+  testWidgets('Minimize button moves tab to rail, rail icon solos', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -198,15 +186,44 @@ void main() {
     expect(find.byKey(const Key('dock_tab_refs')), findsNothing);
     expect(find.byKey(const Key('rail_pane_refs')), findsOneWidget);
     expect(find.text('BODY:project'), findsOneWidget);
+  });
 
-    // Click show-dock chevron -> un-minimizes all panes in left dock.
-    await tester.tap(find.byKey(const Key('expand_dock_left_button')));
-    await tester.pump();
+  testWidgets('A dock is open exactly while it has an open tab', (tester) async {
+    await tester.pumpWidget(_harness(initial: PaneLayout.defaults()));
 
-    expect(find.byKey(const Key('dock_rail_left')), findsNothing);
-    expect(find.byKey(const Key('dock_tab_project')), findsOneWidget);
-    expect(find.byKey(const Key('dock_tab_refs')), findsOneWidget);
-    expect(find.text('BODY:project'), findsOneWidget);
+    for (final (slot, panes) in const [
+      ('left', [DockPane.project, DockPane.refs]),
+      ('right', [
+        DockPane.diff,
+        DockPane.commit,
+        DockPane.history,
+        DockPane.blame,
+      ]),
+    ]) {
+      final dock = find.byKey(Key('dock_container_$slot'));
+      for (final pane in panes) {
+        expect(dock, findsOneWidget);
+        await tester.tap(find.byKey(Key('minimize_pane_${pane.name}_button')));
+        await tester.pump();
+      }
+      expect(dock, findsNothing);
+
+      // The rail holds only the pane icons, and its empty part does nothing.
+      final rail = find.byKey(Key('dock_rail_$slot'));
+      expect(
+        find.descendant(of: rail, matching: find.byType(IconButton)),
+        findsNWidgets(panes.length),
+      );
+      await tester.tapAt(tester.getRect(rail).bottomCenter - const Offset(0, 5));
+      await tester.pump();
+      expect(dock, findsNothing);
+
+      // Opening a single tab brings the dock back.
+      await tester.tap(find.byKey(Key('rail_pane_${panes.last.name}')));
+      await tester.pump();
+      expect(dock, findsOneWidget);
+      expect(find.text('BODY:${panes.last.name}'), findsOneWidget);
+    }
   });
 
   testWidgets('Overflow button appears at narrow width and keeps active tab visible', (
