@@ -1,0 +1,72 @@
+# Code Map
+
+Where to look for what. Paths marked **kit** are in `../Smart-VCS-Kit`. No line numbers on purpose, because they go stale; search for the class name.
+
+## App shell and layout
+| Area | File |
+|---|---|
+| Startup, theme, settings window entry | `lib/main.dart` |
+| Main window: which view shows, dialogs, shortcuts, expanded diff | `lib/ui/screens/home_screen.dart` |
+| Docks: tab pills, splitters, dragging, status bar controls | `lib/ui/layout/dock_layout.dart` |
+| Dock rules and saved layout: which pane is where, minimized, sizes | `lib/ui/layout/pane_layout_model.dart` |
+| Status bar text | `lib/ui/widgets/status_info.dart`, `lib/ui/widgets/diff_status_bar.dart` |
+| Workspace tabs (repo, editor, diff) | `lib/ui/widgets/workspace_tab_bar.dart` |
+| Title bar and window buttons | `lib/ui/widgets/window_title_bar.dart` |
+| Menus | `lib/ui/widgets/app_menu_bar.dart` |
+| Toolbar | `lib/ui/widgets/top_toolbar.dart`, `lib/models/toolbar_models.dart` |
+| Shortcuts | `lib/models/shortcut_models.dart` |
+| Welcome view | `lib/ui/widgets/welcome_view.dart` |
+| Settings window | `lib/ui/screens/settings_window_screen.dart` |
+| Theme, accent colours, fonts | **kit** `lib/src/theme/app_theme.dart` |
+
+## Panes and views
+| Area | File |
+|---|---|
+| File table: columns, status badge, clicks, search | `lib/ui/widgets/file_status_table.dart` |
+| Project tree | `lib/ui/widgets/directory_tree_pane.dart`, `lib/state/repo_tree.dart` |
+| Refs: branches, remotes, tags, stashes | `lib/ui/widgets/refs_sidebar_pane.dart` |
+| Branch switcher | `lib/ui/widgets/branch_chip.dart` |
+| Diff, Commit, History and Blame panes | `lib/ui/widgets/inspector_pane.dart` |
+| Diff tab | `lib/ui/widgets/diff_tab_view.dart` |
+| Diff toolbar, unified and side-by-side views | **kit** `lib/src/diff/diff_viewer.dart`, `lib/src/diff/side_by_side_diff_view.dart` |
+| Commit graph | `lib/ui/widgets/log_graph_view.dart`, `lib/models/commit_graph.dart` |
+| Console | `lib/ui/widgets/console_pane.dart` |
+| Terminal: look and colours; shell process | `lib/ui/widgets/terminal_pane.dart`; `lib/services/terminal_session.dart` |
+| Text editor | `lib/ui/widgets/file_editor_view.dart`, **kit** `lib/src/editor/file_editor_state.dart` |
+| Merge, rebase and bisect banner | `lib/ui/widgets/operation_banner.dart` |
+| Pull requests and issues | `lib/ui/widgets/pull_requests_view.dart` |
+| Scrolling helpers | `lib/ui/widgets/min_width_scroll.dart`, `lib/ui/widgets/pinned_vertical_scrollbar.dart` |
+
+## Dialogs
+All are in `lib/ui/dialogs/`, named after what they do. Less obvious ones:
+| Area | File |
+|---|---|
+| Push and pull preview | `lib/ui/dialogs/sync_preview_dialog.dart` |
+| Progress and cancel | `lib/ui/dialogs/git_progress_dialog.dart` |
+| Three-way conflict resolver | `lib/ui/dialogs/conflict_resolver_dialog.dart` |
+| Fetch, pull and push options | `lib/ui/dialogs/remote_options_dialog.dart` |
+| Search Actions (Ctrl+Shift+P) | `lib/ui/dialogs/action_search_dialog.dart` |
+| Smaller tools | `lib/ui/dialogs/tools_dialogs.dart` |
+
+## State and Git
+| Area | File |
+|---|---|
+| App state and actions (`GitController`), per-repo state (`RepoTabState`) | `lib/state/git_controller.dart` |
+| Refs actions | `lib/state/git_controller_refs_ext.dart` |
+| Git commands: core; advanced | `lib/services/git_service.dart`; `lib/services/git_service_advanced.dart` |
+| Running git: environment, cancel, logging | `lib/services/git_runner.dart`, **kit** `lib/src/process/command_runner.dart` |
+| Parsing git output | `lib/services/git_parsers.dart` |
+| Stage or discard hunks and lines | `lib/services/patch_builder.dart` |
+| Login prompts and credentials | `lib/services/git_credentials.dart`, `lib/ui/dialogs/auth_dialog.dart` |
+| Friendly error messages | `lib/services/git_exception.dart`, `lib/ui/widgets/error_details.dart` |
+| Saved preferences; session | `lib/services/preferences_service.dart`; `lib/models/session_models.dart` |
+| GitHub; GitLab (see `docs/HOSTING_PROVIDERS.md`) | `lib/hosting/github/gh_provider.dart`; `lib/hosting/gitlab/glab_provider.dart` |
+
+## Tests
+Most files in `test/` match a source file or feature by name.
+| Area | File |
+|---|---|
+| Docks | `test/pane_layout_model_test.dart`, `test/dock_layout_widget_test.dart` |
+| Status bar, console, expanded diff, table scrollbar | `test/status_bar_dock_test.dart` |
+| Terminal | `test/terminal_pane_test.dart`, `test/terminal_session_test.dart` |
+| Git commands on real temporary repos | `test/git_service_test.dart`, `test/git_service_advanced_test.dart` |

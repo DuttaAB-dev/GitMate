@@ -1,35 +1,35 @@
-# Smart Git Client — Agent Instructions
+# Smart Git Client: Agent Instructions
 
-Read this file, `docs/PLAN.md`, and `docs/PROGRESS.md` **before making any edit**.
+Flutter desktop Git client. All planned phases are done, so work now is fixes and small features.
 
-## Hard Rules (never break these)
+## What to read
+- **`docs/CODEMAP.md`**: find the file to change. Start here instead of searching.
+- **`docs/UI_DECISIONS.md`**: read before any UI change. These are the user's decisions; don't undo them.
+- `docs/PLAN.md` (D1–D7) and `docs/PROGRESS.md` are long and mostly history. Search them only when you need the original spec or the reason behind something.
 
-1. **Strict phase order — never skip ahead.** Find the first phase in `docs/PROGRESS.md` that is not `done`. If asked to work on a later phase, **STOP and ask the user** before doing anything. Do one phase per session, commit, and stop unless the user explicitly approves running multiple phases.
-2. **`~/MyProjects/Smart-SVN-Client` is READ-ONLY** (until optional Phase 16). Copy files out of it; never edit it.
-3. **Copy, THEN adapt — never write SVN-equivalent UI from scratch.**
-   - Run `cp ~/MyProjects/Smart-SVN-Client/lib/<path> lib/<path>` first, then adapt imports (`package:smart_vcs_kit/smart_vcs_kit.dart`), identifiers (`Svn*`→`Git*`, `WorkingCopy*`→`Repo*`), staging checkbox (`StageCheckbox`), accent (`AppAccent.gitGreen`), and Git behaviour.
-   - Do **not** replace a 300–1,800-line SVN widget or dialog with a minimal stub.
-4. **Check APIs before calling them.** Use `read_file` or `grep` on `Smart-VCS-Kit` and `Smart-Git-Client` before using unfamiliar constructors/methods. Known gotchas:
-   - `AppDialog` takes `child:` (not `content:`), and put `child:` last.
-   - `AppDropdown<T>` takes `List<AppDropdownItem<T>>`, non-null `onChanged: ValueChanged<T>`, and `dense: true`.
-   - `FileEditorState` (from `smart_vcs_kit`) manages its own `load()`, `save(settings)`, `setBaseline(...)`, and `text` is an `EditorTextController` (use `text.text` for the `String` and listen on `editor.text`).
-   - `AppTheme` sets desktop menu button `maximumSize: Size(infinity, 26)` — never set `minimumSize` height above `26` on menu bar buttons.
-   - `GitVersion.parse(...)` (not `GitExecutable.parseVersion(...)`).
-   - `WindowControlService.close()` (not `closeWindow()`).
-   - Real-process calls inside `initState()` (like `detectGitVersion()`) trigger pending timers in widget tests unless you inject a fake `GitRunner` or run inside `tester.runAsync`.
-5. **Reuse `Smart-VCS-Kit`.** Never duplicate widgets/helpers already exported by `package:smart_vcs_kit/smart_vcs_kit.dart`. Do not introduce blue chrome — blue (`#58A6FF` / `#0969DA`) is **only** for the semantic "modified" status color.
-6. **Follow `docs/PLAN.md` D1–D7** for every screen, dialog, menu, toolbar button, shortcut, and setting. Use `StageCheckbox` everywhere checking means "include / stage".
+## Rules
+1. **Do only what was asked.** If something else looks wrong, report it instead of changing it.
+2. **`../Smart-SVN-Client` is read-only.** It is the reference for look and behaviour and is not under git. `../Smart-SVN-Client-Kit` is a separate project; leave it alone unless asked.
+3. **If the SVN client already has it, copy the file and adapt it.** Don't write a shorter lookalike. No stubs, empty handlers or "coming soon".
+4. **Reuse `../Smart-VCS-Kit`** (own git repo, see its README). Never duplicate its widgets here. Nothing in it may depend on Git or SVN commands, and changes there also affect the SVN app.
+5. **Read a constructor or method before calling it.** Known traps:
+   - `AppDialog` takes `child:` (not `content:`), placed last.
+   - `AppDropdown<T>` takes `List<AppDropdownItem<T>>`, a non-null `onChanged`, and `dense: true`.
+   - `FileEditorState.text` is an `EditorTextController`; the string is `text.text`.
+   - Menu bar buttons are at most 26px high; never set a larger `minimumSize`.
+   - Use `GitVersion.parse(...)` and `WindowControlService.close()`.
+   - Starting real processes in `initState()` leaves pending timers in widget tests. Inject a fake `GitRunner` or use `tester.runAsync`.
+6. **Never weaken or delete a test to make it pass.** A bug fix needs a test when the behaviour can be tested.
+7. **Never drive the user's live desktop.** GUI checks run only on a private Xvfb display.
 
-## Mandatory Phase Completion Gate (before marking `done`)
+## Checking
+Run `scripts/check.sh` before committing. It covers docs, analysis, kit tests, all app tests and the Linux build, prints one line per check, and works on a copy, so it is safe while the user is building.
+- While iterating: `dart analyze lib test` (never `flutter analyze`) and `flutter test test/<file>`.
+- If everything fails at once, run `flutter pub get` here and in the kit before suspecting the code.
+- On a Fedora immutable host, run these inside `toolbox run -c fedora-toolbox-44`.
 
-Do **not** mark a phase `done` in `docs/PROGRESS.md` until all 5 pass:
-
-1. **Line-count parity check:** run `wc -l` on every ported file vs. its `Smart-SVN-Client` counterpart. If any ported file is `< 70%` of the SVN source length, either finish porting the missing parts or explicitly document why in `PROGRESS.md` (e.g., code moved to `smart_vcs_kit` or dropped per D7).
-2. **Every bullet point wired:** every file, dialog, menu entry, toolbar item, and test listed in the phase section exists and is wired into the live UI (no dead files, no stubs for current-phase features).
-3. **Static analysis clean:** run `dart analyze lib test` (**never** `flutter analyze`). Must exit 0 with no errors.
-4. **Tests pass:** run `toolbox run -c fedora-toolbox-44 flutter test` (never run `flutter test` on the immutable host). Record the exact pass count in `PROGRESS.md`.
-5. **Linux build passes (Phases 7–15):** run `toolbox run -c fedora-toolbox-44 flutter build linux --debug` and confirm `Built build/linux/x64/debug/bundle/smart_git_client`.
-
-## Commit Rule
-
-At the end of each phase, update `docs/PROGRESS.md` (with ported file line counts and test results), commit in every modified repo with `git commit -m "Phase N: <title>"`, and stop.
+## Finishing
+- If you moved, added or removed a file, update `docs/CODEMAP.md`. If the user settled a UI question, add a line to `docs/UI_DECISIONS.md`.
+- Commit in each repo you changed, on `master`, with a short message saying what changed.
+- Report what you checked and what you did not. Say so if you haven't looked at a UI change in the running app.
+- To hand work to another agent, fill in `docs/AGENT_BRIEF.md`.

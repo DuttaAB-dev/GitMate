@@ -1,0 +1,36 @@
+# UI Decisions
+
+Settled with the user. Don't change these without asking. Where this file and `docs/PLAN.md` differ, this file wins. Anything not listed should match `../Smart-SVN-Client`.
+
+## Docks
+- Project, refs, diff, commit, history, blame, console and terminal are separate panes. Each can move to the left, right or bottom dock and be minimized on its own.
+- Docks stay as they are in every repo view, including the commit graph and pull requests.
+- **Expanded diff and diff tabs show only the diff** and a diff-specific status bar: no docks, no console.
+- The text editor and Welcome have a plain status bar: no docks, no console.
+- Buttons that show a dock have no tooltip while that dock is already open.
+- The overflow dropdown for tabs that don't fit sits at the right edge of its panel.
+- The minimize button on a selected tab uses the accent colour. Unselected tabs have a hover effect.
+
+## Status bar
+- It doubles as the bottom dock's control strip: the expand button is rightmost, with the pane icons to its left.
+- Status info stays visible on the left at all times, even with every bottom pane open.
+
+## Console and terminal
+- Each repository has its own console log and its own shell.
+- Both start minimized in the bottom dock.
+- The terminal uses the workspace tab bar's background, darker than the dock around it.
+
+## File table
+- The status column is a two-letter `XY` badge (index, worktree). The SVN client's single letter was offered and declined.
+- Double-click expands the diff in place, as in the SVN client. It does not open a new tab.
+- Columns resize independently. The vertical scrollbar spans only the rows, not the header.
+
+## Diff
+- The expanded diff has an "open in new tab" button.
+- In narrow panes, toolbar and hunk buttons shrink to icons instead of being clipped.
+
+## Look
+- The accent is green (`AppAccent.gitGreen`). Blue is only for the "modified" status.
+- Use `StageCheckbox` wherever a tick means "stage" or "include".
+- Code, paths and output use the user's monospace font through `AppTheme.monoStyle`.
+- Destructive actions ask first, with a red button. Force push always uses `--force-with-lease`.

@@ -19,7 +19,7 @@ import 'pinned_vertical_scrollbar.dart';
 /// - Two-letter `XY` status badge pill with full tooltip
 /// - Responsive [_FilterBar] with debounced search and [AppDropdown]
 /// - [_HorizontalScrollFrame] keeping columns readable and vertical scrollbar pinned
-/// - Triple-click to edit, double-click to open full-screen diff tab
+/// - Triple-click to edit, double-click to expand the diff in place
 /// - Non-modal [ContextMenuHost] with row outlining and Ignore submenu
 /// - Keyboard `Space` (toggle stage selection) and `Ctrl+A` (select all)
 class FileStatusTable extends StatefulWidget {

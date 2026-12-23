@@ -22,14 +22,13 @@ Cross-platform desktop Git client built with Flutter and [`Smart-VCS-Kit`](../Sm
 ## Development
 
 ```bash
-# Static analysis
+# All checks: analysis, kit and app tests, Linux debug build
+scripts/check.sh
+
+# Individually (on Fedora immutable hosts, inside the toolbox)
 dart analyze lib test
-
-# Tests (inside Fedora toolbox on immutable hosts)
-toolbox run -c fedora-toolbox-44 flutter test
-
-# Debug Linux build
-toolbox run -c fedora-toolbox-44 flutter build linux --debug
+flutter test
+flutter build linux --debug
 
 # Package AppImage (dist/Smart-Git-Client-<version>-x86_64.AppImage)
 chmod +x scripts/build_appimage.sh

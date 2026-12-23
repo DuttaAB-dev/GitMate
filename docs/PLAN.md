@@ -1,5 +1,7 @@
 # Smart Git Client — Phased Build Plan
 
+> **History.** Every phase below is done. Current rules and commands are in [AGENTS.md](../AGENTS.md), and later UI changes are in [UI_DECISIONS.md](UI_DECISIONS.md); both override this file. D1–D7 remain the original design spec.
+
 ## Context
 
 `~/MyProjects/Smart-SVN-Client` is a mature Flutter desktop SVN client (~37k lines in `lib/`, 3-pane layout, side-by-side diff, built-in editor, conflict resolver, partial commits, review export, revision graph, configurable toolbar/menus, settings window, AppImage packaging). We want a **Git** client with the same look and workflow, built by a less capable agent in **pausable phases**.
