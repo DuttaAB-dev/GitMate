@@ -35,6 +35,11 @@ Settled with the user. Don't change these without asking. Where this file and `d
 - There is one vertical scrollbar, left of the minimap, between it and the text. As in VS Code it is also the overview ruler: change, find, conflict and caret marks are drawn in its track, under a see-through thumb.
 - Git changes are highlighted sections inside the minimap, not a strip beside its text.
 
+## Search Actions
+- It finds everything the app can do, like the search in macOS apps: menu commands, context menu and toolbar dropdown actions, and every setting. A new setting needs an entry; a test checks this.
+- Actions that are not in the menu bar are listed only in the search. Don't add them to the menus.
+- Each row has three columns: name, menu path (left-justified, starting near the middle) and shortcut (right-aligned at the edge).
+
 ## Look
 - The accent is green (`AppAccent.gitGreen`). Blue is only for the "modified" status.
 - Use `StageCheckbox` wherever a tick means "stage" or "include".

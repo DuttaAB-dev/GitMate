@@ -40,12 +40,8 @@ class SettingsWindowScreen extends StatefulWidget {
   static const int hostingPage = 6;
   static const int shortcutsPage = 7;
 
-  @override
-  State<SettingsWindowScreen> createState() => _SettingsWindowScreenState();
-}
-
-class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
-  static const _pages = [
+  /// The tabs, indexed by the page numbers above.
+  static const pages = [
     AppTabItem('General', icon: Icons.settings_outlined),
     AppTabItem('Appearance & Fonts', icon: Icons.palette_outlined),
     AppTabItem('Window & Chrome', icon: Icons.web_asset_outlined),
@@ -56,9 +52,17 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
     AppTabItem('Keyboard Shortcuts', icon: Icons.keyboard_outlined),
   ];
 
+  @override
+  State<SettingsWindowScreen> createState() => _SettingsWindowScreenState();
+}
+
+class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
   static const double _controlWidth = 250;
 
-  late int _page = widget.initialPage.clamp(0, _pages.length - 1);
+  late int _page = widget.initialPage.clamp(
+    0,
+    SettingsWindowScreen.pages.length - 1,
+  );
   final _shortcutFilterCtrl = TextEditingController();
   String _shortcutFilter = '';
 
@@ -402,7 +406,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
                 onClose: _closeWindow,
               ),
               AppTabStrip(
-                tabs: _pages,
+                tabs: SettingsWindowScreen.pages,
                 selectedIndex: _page,
                 onSelected: (i) => setState(() => _page = i),
                 style: AppTabStyle.squircle,

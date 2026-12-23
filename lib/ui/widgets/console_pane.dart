@@ -4,6 +4,21 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../../state/git_controller.dart';
 
+/// Copies every command in [tab]'s console log, with its result.
+void copyConsoleLog(RepoTabState tab) {
+  Clipboard.setData(
+    ClipboardData(
+      text: tab.commandLog
+          .map(
+            (l) =>
+                '${l.commandLine} [${l.exitCode}, ${l.duration.inMilliseconds}ms]'
+                '${l.stderr.trim().isEmpty ? '' : '\n${l.stderr.trim()}'}',
+          )
+          .join('\n'),
+    ),
+  );
+}
+
 /// Dock pane listing the commands run in [tab]'s repository.
 class ConsolePane extends StatelessWidget {
   const ConsolePane({super.key, required this.controller, required this.tab});
@@ -15,20 +30,6 @@ class ConsolePane extends StatelessWidget {
     minimumSize: Size.zero,
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
   );
-
-  void _copyAll() {
-    Clipboard.setData(
-      ClipboardData(
-        text: tab.commandLog
-            .map(
-              (l) =>
-                  '${l.commandLine} [${l.exitCode}, ${l.duration.inMilliseconds}ms]'
-                  '${l.stderr.trim().isEmpty ? '' : '\n${l.stderr.trim()}'}',
-            )
-            .join('\n'),
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -56,7 +57,7 @@ class ConsolePane extends StatelessWidget {
                   ),
                   TextButton(
                     style: _compactButton,
-                    onPressed: logs.isEmpty ? null : _copyAll,
+                    onPressed: logs.isEmpty ? null : () => copyConsoleLog(tab),
                     child: const Text('Copy', style: TextStyle(fontSize: 11)),
                   ),
                   TextButton(

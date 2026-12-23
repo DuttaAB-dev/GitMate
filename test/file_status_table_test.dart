@@ -98,4 +98,44 @@ void main() {
       );
     },
   );
+
+  testWidgets('sorting from Search Actions ends the author sort', (
+    tester,
+  ) async {
+    final controller = GitController(gitService: _FakeGitService());
+    addTearDown(controller.dispose);
+    final tab = RepoTabState(
+      repoRoot: '/tmp/fake_repo',
+      files: const [
+        GitFileStatus(path: 'a.dart', worktreeStatus: 'M'),
+        GitFileStatus(path: 'b.dart', worktreeStatus: 'M'),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(accent: AppAccent.gitGreen),
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: controller,
+            // Not const, so the table rebuilds with the controller.
+            builder: (_, _) => FileStatusTable(
+              controller: controller,
+              tab: tab,
+            ),
+          ),
+        ),
+      ),
+    );
+    double y(String name) => tester.getTopLeft(find.text(name).first).dy;
+
+    await tester.tap(find.byKey(const Key('col_header_author')));
+    await tester.pump();
+    expect(y('a.dart'), lessThan(y('b.dart')));
+
+    // What "Sort by Name" does, chosen twice: descending.
+    controller.toggleSort(tab, FileSortColumn.name);
+    controller.toggleSort(tab, FileSortColumn.name);
+    await tester.pump();
+    expect(y('a.dart'), greaterThan(y('b.dart')));
+  });
 }

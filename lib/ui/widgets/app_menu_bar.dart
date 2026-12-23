@@ -365,12 +365,14 @@ List<AppSubmenu> buildAppMenuModel({
         ),
         AppMenuCommand(
           label: 'Init Repository…',
+          shortcut: s.keys(AppShortcutAction.initRepository),
           description: 'Initialize a new empty Git repository in a folder.',
           icon: Icons.create_new_folder_outlined,
           onPressed: actions.onInitRepository,
         ),
         AppMenuCommand(
           label: 'Open Review Patch…',
+          shortcut: s.keys(AppShortcutAction.openReviewPatch),
           description: 'Open a received .patch file read-only to review it.',
           icon: Icons.description_outlined,
           onPressed: actions.onOpenReviewPatch,
@@ -889,6 +891,7 @@ List<AppSubmenu> buildAppMenuModel({
         ),
         AppMenuCommand(
           label: 'Discard Selected…',
+          shortcut: s.keys(AppShortcutAction.discardSelected),
           description: 'Discard unstaged changes in selected files (cannot be undone).',
           icon: Icons.undo,
           onPressed:

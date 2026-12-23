@@ -21,6 +21,7 @@ import '../dialogs/clean_dialog.dart';
 import '../dialogs/clone_dialog.dart';
 import '../dialogs/conflict_resolver_dialog.dart';
 import '../dialogs/export_review_dialog.dart';
+import '../dialogs/file_action_dialogs.dart';
 import '../dialogs/git_progress_dialog.dart';
 import '../dialogs/hosting_dialogs.dart';
 import '../dialogs/init_repo_dialog.dart';
@@ -31,7 +32,7 @@ import '../dialogs/remote_options_dialog.dart';
 import '../dialogs/remotes_dialog.dart';
 import '../dialogs/resolve_conflict_dialog.dart';
 import '../dialogs/review_patch_viewer_dialog.dart';
-import '../dialogs/stage_lines_dialog.dart';
+import '../dialogs/search_extra_actions.dart';
 import '../dialogs/stash_dialog.dart';
 import '../dialogs/sync_preview_dialog.dart';
 import '../dialogs/tags_dialog.dart';
@@ -1586,14 +1587,25 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _openActionSearch() {
-    final items = flattenAppMenu(
-      buildAppMenuModel(
+    final tab = controller.activeTab;
+    showActionSearch(context, [
+      ...flattenAppMenu(
+        buildAppMenuModel(
+          controller: controller,
+          windowService: _windowService,
+          actions: _menuActions(),
+        ),
+      ),
+      ...buildExtraSearchItems(
+        context: context,
         controller: controller,
         windowService: _windowService,
-        actions: _menuActions(),
+        onOpenSettingsPage: (page) => _openSettings(initialPage: page),
+        onBisectAction: (action) {
+          if (tab != null) _handleBisectAction(tab, action);
+        },
       ),
-    );
-    showActionSearch(context, items);
+    ]);
   }
 
   Map<ShortcutActivator, VoidCallback> _shortcutBindings(bool isMac) {
@@ -2010,21 +2022,12 @@ class _RepositoryWorkspace extends StatelessWidget {
                 child: FileStatusTable(
                   controller: controller,
                   tab: tab,
-                  onStageLines: (file) async {
-                    final diff = await controller.gitService.diffWorktree(
-                      tab.repoRoot,
-                      path: file.path,
-                    );
-                    if (context.mounted && diff.files.isNotEmpty) {
-                      await StageLinesDialog.show(
-                        context,
-                        controller: controller,
-                        tab: tab,
-                        diffFile: diff.files.first,
-                        staged: false,
-                      );
-                    }
-                  },
+                  onStageLines: (file) => showStageLines(
+                    context,
+                    controller: controller,
+                    tab: tab,
+                    file: file,
+                  ),
                   onResolveConflict: (paths) => onResolveConflicts(paths),
                   // SVN parity: double-click shows the file's diff in the
                   // expanded (diff-only) workspace, not in a new tab.

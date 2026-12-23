@@ -11,6 +11,7 @@ import '../../models/git_models.dart';
 import '../../state/file_author_cache.dart';
 import '../../state/git_controller.dart';
 import '../dialogs/export_review_dialog.dart';
+import '../dialogs/file_action_dialogs.dart';
 import 'pinned_vertical_scrollbar.dart';
 
 /// Full-parity Git file status table adapted directly from `Smart-SVN-Client`'s
@@ -53,7 +54,11 @@ class FileStatusTable extends StatefulWidget {
 
 class _FileStatusTableState extends State<FileStatusTable> {
   final FileAuthorCache _authorCache = FileAuthorCache();
-  bool _authorSortActive = false;
+  /// The tab's own sort order when Author was chosen, or null. Sorting by any
+  /// other column, here or from Search Actions, ends the author sort.
+  (FileSortColumn, bool)? _authorSortBase;
+  bool get _authorSortActive =>
+      _authorSortBase == (tab.sortColumn, tab.sortAscending);
   bool _authorSortAscending = true;
   bool _authorLoadScheduled = false;
   double _nameWidth = 180;
@@ -107,6 +112,11 @@ class _FileStatusTableState extends State<FileStatusTable> {
   @override
   void didUpdateWidget(covariant FileStatusTable oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final old = oldWidget.tab;
+    if (old != tab &&
+        _authorSortBase == (old.sortColumn, old.sortAscending)) {
+      _authorSortBase = (tab.sortColumn, tab.sortAscending);
+    }
     _scheduleAuthorLoad();
   }
 
@@ -406,7 +416,7 @@ class _FileStatusTableState extends State<FileStatusTable> {
             ascending: tab.sortAscending,
             isActiveOverride: _authorSortActive ? false : null,
             onTap: () {
-              setState(() => _authorSortActive = false);
+              setState(() => _authorSortBase = null);
               controller.toggleSort(tab, FileSortColumn.status);
             },
           ),
@@ -419,7 +429,7 @@ class _FileStatusTableState extends State<FileStatusTable> {
             ascending: tab.sortAscending,
             isActiveOverride: _authorSortActive ? false : null,
             onTap: () {
-              setState(() => _authorSortActive = false);
+              setState(() => _authorSortBase = null);
               controller.toggleSort(tab, FileSortColumn.name);
             },
           ),
@@ -439,7 +449,7 @@ class _FileStatusTableState extends State<FileStatusTable> {
             ascending: tab.sortAscending,
             isActiveOverride: _authorSortActive ? false : null,
             onTap: () {
-              setState(() => _authorSortActive = false);
+              setState(() => _authorSortBase = null);
               controller.toggleSort(tab, FileSortColumn.path);
             },
           ),
@@ -459,7 +469,7 @@ class _FileStatusTableState extends State<FileStatusTable> {
             ascending: tab.sortAscending,
             isActiveOverride: _authorSortActive ? false : null,
             onTap: () {
-              setState(() => _authorSortActive = false);
+              setState(() => _authorSortBase = null);
               controller.toggleSort(tab, FileSortColumn.commit);
             },
           ),
@@ -483,7 +493,7 @@ class _FileStatusTableState extends State<FileStatusTable> {
                 if (_authorSortActive) {
                   _authorSortAscending = !_authorSortAscending;
                 } else {
-                  _authorSortActive = true;
+                  _authorSortBase = (tab.sortColumn, tab.sortAscending);
                   _authorSortAscending = true;
                 }
               });
@@ -592,39 +602,6 @@ class _FileStatusTableState extends State<FileStatusTable> {
     if (ok) await controller.discardFiles(tab, files);
   }
 
-  Future<void> _promptRename(BuildContext context, GitFileStatus file) async {
-    final ctrl = TextEditingController(text: file.path);
-    final newPath = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AppDialog(
-        title: 'Rename / Move',
-        icon: Icons.drive_file_rename_outline,
-        width: 440,
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-            child: const Text('Rename'),
-          ),
-        ],
-        child: TextField(
-          controller: ctrl,
-          autofocus: true,
-          style: AppTheme.monoStyle(fontSize: 12.5),
-          decoration: const InputDecoration(labelText: 'New path'),
-          onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
-        ),
-      ),
-    );
-    ctrl.dispose();
-    if (newPath != null && newPath.isNotEmpty && newPath != file.path) {
-      await controller.renameFile(tab, file.path, newPath);
-    }
-  }
-
   Future<void> _confirmDelete(
     BuildContext context,
     List<GitFileStatus> files,
@@ -633,18 +610,12 @@ class _FileStatusTableState extends State<FileStatusTable> {
       onDeleteSelected!(files);
       return;
     }
-    final ok = await showAppConfirmDialog(
+    await confirmDeleteFiles(
       context,
-      title: 'Delete files?',
-      message:
-          'Delete ${files.length} file${files.length == 1 ? '' : 's'} from disk?\n\n'
-          '${files.take(8).map((f) => '• ${f.path}').join('\n')}',
-      confirmLabel: 'Delete',
-      destructive: true,
+      controller: controller,
+      tab: tab,
+      files: files,
     );
-    if (ok) {
-      await controller.deleteFiles(tab, files.map((f) => f.path).toList());
-    }
   }
 
   void _showContextMenu(
@@ -800,7 +771,12 @@ class _FileStatusTableState extends State<FileStatusTable> {
             item(
               Icons.drive_file_rename_outline,
               'Rename / Move…',
-              () => _promptRename(context, entry),
+              () => promptRenameFile(
+                context,
+                controller: controller,
+                tab: tab,
+                file: entry,
+              ),
             ),
         ],
         item(

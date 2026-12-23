@@ -48,6 +48,8 @@ All are in `lib/ui/dialogs/`, named after what they do. Less obvious ones:
 | Three-way conflict resolver | `lib/ui/dialogs/conflict_resolver_dialog.dart` |
 | Fetch, pull and push options | `lib/ui/dialogs/remote_options_dialog.dart` |
 | Search Actions (Ctrl+Shift+P) | `lib/ui/dialogs/action_search_dialog.dart` |
+| What Search Actions lists besides the menus | `lib/ui/dialogs/search_extra_actions.dart` |
+| Rename, delete and stage-lines prompts for files | `lib/ui/dialogs/file_action_dialogs.dart` |
 | Smaller tools | `lib/ui/dialogs/tools_dialogs.dart` |
 
 ## State and Git
@@ -71,5 +73,6 @@ Most files in `test/` match a source file or feature by name.
 | Docks | `test/pane_layout_model_test.dart`, `test/dock_layout_widget_test.dart` |
 | Status bar, console, expanded diff, table scrollbar | `test/status_bar_dock_test.dart` |
 | Text editor scrollbar and context menu | `test/file_editor_view_test.dart` |
+| Search Actions | `test/action_search_dialog_test.dart` |
 | Terminal | `test/terminal_pane_test.dart`, `test/terminal_session_test.dart` |
 | Git commands on real temporary repos | `test/git_service_test.dart`, `test/git_service_advanced_test.dart` |

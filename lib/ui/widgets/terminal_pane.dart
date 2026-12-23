@@ -9,6 +9,27 @@ import '../../models/shortcut_models.dart';
 import '../../services/terminal_session.dart';
 import '../../state/git_controller.dart';
 
+/// Restarts [session], asking first when a command is still running in it.
+/// Returns false when the user cancelled.
+Future<bool> confirmRestartTerminal(
+  BuildContext context,
+  RepoTerminal session,
+) async {
+  if (session.isBusy) {
+    final ok = await showAppConfirmDialog(
+      context,
+      title: 'Restart terminal?',
+      message: 'A command is still running in this terminal. Restarting '
+          'stops it.',
+      confirmLabel: 'Restart',
+      destructive: true,
+    );
+    if (!ok || !context.mounted) return false;
+  }
+  await session.restart();
+  return true;
+}
+
 /// Dock pane with an interactive shell in [tab]'s repository root.
 class TerminalPane extends StatefulWidget {
   const TerminalPane({
@@ -122,19 +143,8 @@ class _TerminalPaneState extends State<TerminalPane> {
   }
 
   Future<void> _restart() async {
-    if (_session.isBusy) {
-      final ok = await showAppConfirmDialog(
-        context,
-        title: 'Restart terminal?',
-        message: 'A command is still running in this terminal. Restarting '
-            'stops it.',
-        confirmLabel: 'Restart',
-        destructive: true,
-      );
-      if (!ok || !mounted) return;
-    }
-    await _session.restart();
-    if (mounted) _focus.requestFocus();
+    final restarted = await confirmRestartTerminal(context, _session);
+    if (restarted && mounted) _focus.requestFocus();
   }
 
   @override

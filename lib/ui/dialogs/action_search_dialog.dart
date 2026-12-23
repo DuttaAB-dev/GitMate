@@ -173,7 +173,7 @@ class _ActionSearchDialogState extends State<ActionSearchDialog> {
           ),
           clipBehavior: Clip.antiAlias,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 600, maxHeight: 440),
+            constraints: const BoxConstraints(maxWidth: 720, maxHeight: 440),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -235,6 +235,7 @@ class _ActionSearchDialogState extends State<ActionSearchDialog> {
   }
 }
 
+/// One result in three columns: label, menu path, shortcut.
 class _ResultRow extends StatelessWidget {
   const _ResultRow({
     required this.item,
@@ -242,6 +243,8 @@ class _ResultRow extends StatelessWidget {
     required this.onTap,
     required this.onHover,
   });
+
+  static const double _shortcutWidth = 130;
 
   final AppMenuSearchItem item;
   final bool highlighted;
@@ -283,7 +286,7 @@ class _ResultRow extends StatelessWidget {
                 width: 24,
                 child: icon == null ? null : Icon(icon, size: 15, color: fg),
               ),
-              Flexible(
+              Expanded(
                 child: Text(
                   cmd.label,
                   overflow: TextOverflow.ellipsis,
@@ -298,11 +301,17 @@ class _ResultRow extends StatelessWidget {
                   style: TextStyle(fontSize: 11.5, color: muted),
                 ),
               ),
-              if (cmd.shortcut != null)
-                Text(
-                  cmd.shortcut!,
+              const SizedBox(width: 10),
+              // Kept when empty, so the paths line up in every row.
+              SizedBox(
+                width: _shortcutWidth,
+                child: Text(
+                  cmd.shortcut ?? '',
+                  textAlign: TextAlign.end,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 11.5, color: muted),
                 ),
+              ),
             ],
           ),
         ),
