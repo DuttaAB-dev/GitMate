@@ -69,6 +69,8 @@ Widget _harness(PaneLayout initial, {void Function(PaneLayout)? onChanged}) {
               onSelectPane: (p) => apply(layout.selectPane(p)),
               onMinimizePane: (p) => apply(layout.minimizePane(p)),
               onShowOnlyPane: (p) => apply(layout.openFromRail(p)),
+              onToggleDock: (s) =>
+                  apply(layout.setCollapsed(s, !layout.isCollapsed(s))),
               onSetDockSize: (s, v) => apply(layout.setDockSize(s, v)),
             );
           },
@@ -81,7 +83,7 @@ Widget _harness(PaneLayout initial, {void Function(PaneLayout)? onChanged}) {
 void main() {
   const consoleIcon = Key('rail_pane_console');
 
-  testWidgets('status bar keeps its info and hosts the bottom pane icons', (
+  testWidgets('status bar keeps its info and hosts the bottom dock controls', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -93,21 +95,30 @@ void main() {
     );
     final bar = find.byKey(const Key('status_bar'));
     expect(find.descendant(of: bar, matching: find.text('INFO')), findsOneWidget);
-    // Only the pane icons, up to the right edge.
+    // The pane icons, then the toggle at the right edge.
+    final toggle = find.byKey(const Key('toggle_dock_bottom_button'));
     final rail = find.byKey(const Key('dock_rail_bottom'));
     expect(
       find.descendant(of: rail, matching: find.byType(IconButton)),
       findsNWidgets(3),
     );
-    expect(tester.getRect(rail).right, greaterThan(790));
+    expect(tester.getRect(toggle).right, greaterThan(790));
+    expect(
+      tester.getCenter(find.byKey(consoleIcon)).dx,
+      lessThan(tester.getCenter(toggle).dx),
+    );
 
     for (final pane in ['console', 'terminal', 'blame']) {
       await tester.tap(find.byKey(Key('rail_pane_$pane')));
       await tester.pump();
       expect(find.text('BODY:$pane'), findsOneWidget);
     }
-    // Everything is open: no icons are left, but the info stays.
-    expect(rail, findsNothing);
+    // Everything is open: only the toggle is left, and the info stays.
+    expect(
+      find.descendant(of: rail, matching: find.byType(IconButton)),
+      findsNothing,
+    );
+    expect(toggle, findsOneWidget);
     expect(find.text('INFO'), findsOneWidget);
 
     // Minimizing the last open tab hides the dock.

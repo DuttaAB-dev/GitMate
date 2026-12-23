@@ -7,13 +7,13 @@ Settled with the user. Don't change these without asking. Where this file and `d
 - Docks stay as they are in every repo view, including the commit graph and pull requests.
 - **Expanded diff and diff tabs show only the diff** and a diff-specific status bar: no docks, no console.
 - The text editor and Welcome have a plain status bar: no docks, no console.
-- The title bar has one toggle per dock: left, bottom, right. Its icon is filled on that side while the dock is open. Showing a dock again restores the tabs it had open. The docks themselves have no hide or show buttons.
+- Each dock has its own toggle, not grouped in one place: left and right at the top outer corner of their dock, bottom at the far right of the status bar. It stays in the same spot whether the dock is open or hidden. Its icon is filled on that side while the dock is open. Showing a dock again restores the tabs it had open.
 - A dock is open while at least one of its tabs is open and hides when the last one is minimized. The icons of minimized panes stay at the window edge to reopen them.
 - The overflow dropdown for tabs that don't fit sits at the right edge of its panel.
 - The minimize button on a selected tab uses the accent colour. Unselected tabs have a hover effect.
 
 ## Status bar
-- The icons of the bottom dock's minimized panes sit at its right edge.
+- The bottom dock's toggle is at its far right, with the icons of minimized panes to the left of it.
 - Status info stays visible on the left at all times, even with every bottom pane open.
 
 ## Console and terminal

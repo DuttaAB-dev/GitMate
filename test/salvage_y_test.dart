@@ -43,7 +43,7 @@ GitController _makeController() => GitController(
 
 void main() {
   testWidgets(
-    'Dock tab strips have no hide button',
+    'Each dock has its tab strip and one toggle',
     (tester) async {
       final layout = PaneLayout.defaults().movePane(
         DockPane.blame,
@@ -61,6 +61,7 @@ void main() {
                 onMovePane: (_, _, {index}) {},
                 onSelectPane: (_) {},
                 onSetDockSize: (_, _) {},
+                onToggleDock: (_) {},
               ),
             ),
           ),
@@ -72,14 +73,11 @@ void main() {
         ('right', 'diff'),
         ('bottom', 'blame'),
       ]) {
+        expect(find.byKey(Key('toggle_dock_${slot}_button')), findsOneWidget);
         final strip = find.byKey(Key('dock_tab_strip_$slot'));
         expect(
           find.descendant(of: strip, matching: find.byKey(Key('dock_tab_$pane'))),
           findsOneWidget,
-        );
-        expect(
-          find.descendant(of: strip, matching: find.byType(IconButton)),
-          findsNothing,
         );
       }
     },
@@ -116,6 +114,7 @@ void main() {
                   onMovePane: (_, _, {index}) {},
                   onSelectPane: (_) {},
                   onSetDockSize: (_, _) {},
+                onToggleDock: (_) {},
                 ),
               ),
             ),

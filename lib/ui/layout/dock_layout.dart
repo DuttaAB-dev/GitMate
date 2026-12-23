@@ -1,21 +1,24 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
+import 'dock_toggle.dart';
 import 'pane_layout_model.dart';
 
 /// Thin strip shown for any dock that has at least one minimized pane, with an
-/// icon per minimized pane. Clicking an icon opens that pane. The buttons
-/// that hide and show whole docks are in the title bar (`DockToggles`).
+/// icon per minimized pane. Clicking an icon opens that pane. [toggle], which
+/// hides or shows the whole dock, is at the top of a side rail and at the right
+/// end of the bottom one.
 ///
 /// Adapted from Smart-SVN-Client's `_CollapsedPaneRail`, extended with
 /// drag-and-drop and context-menu moves for minimized panes. For
-/// [DockSlot.bottom] it renders the right-aligned pane icons of the
+/// [DockSlot.bottom] it renders the right-aligned controls of the
 /// [DockStatusBar].
 class CollapsedPaneRail extends StatelessWidget {
   const CollapsedPaneRail({
     super.key,
     required this.slot,
     required this.panes,
+    required this.toggle,
     required this.onSelectPane,
     this.onMovePane,
     this.onDragStarted,
@@ -26,6 +29,7 @@ class CollapsedPaneRail extends StatelessWidget {
 
   final DockSlot slot;
   final List<DockPane> panes;
+  final Widget toggle;
   final ValueChanged<DockPane> onSelectPane;
   final void Function(DockPane pane, DockSlot target, {int? index})? onMovePane;
   final VoidCallback? onDragStarted;
@@ -108,7 +112,11 @@ class CollapsedPaneRail extends StatelessWidget {
     if (isBottom) {
       return Row(
         mainAxisSize: MainAxisSize.min,
-        children: [for (final pane in panes) paneButton(pane)],
+        children: [
+          for (final pane in panes) paneButton(pane),
+          // Whole pixels keep the icon sharp (the bar is 27 inside its border).
+          Padding(padding: const EdgeInsets.only(bottom: 1), child: toggle),
+        ],
       );
     }
 
@@ -123,7 +131,11 @@ class CollapsedPaneRail extends StatelessWidget {
       ),
       child: Column(
         children: [
-          const SizedBox(height: 3),
+          // Same spot as in the tab strip, which has the toggle without a rail.
+          Padding(
+            padding: EdgeInsets.fromLTRB(isLeft ? 1 : 0, 5, isLeft ? 0 : 1, 2),
+            child: toggle,
+          ),
           for (final pane in panes) paneButton(pane),
         ],
       ),
@@ -132,7 +144,7 @@ class CollapsedPaneRail extends StatelessWidget {
 }
 
 /// The window's status bar: [info] on the left, always visible, and the bottom
-/// dock's minimized pane icons as [controls] (if any) at the right edge.
+/// dock's [controls] (if any) at the right edge.
 class DockStatusBar extends StatelessWidget {
   const DockStatusBar({super.key, required this.info, this.controls});
 
@@ -221,6 +233,7 @@ class DockPaneTabStrip extends StatelessWidget {
     required this.onDragEnded,
     this.isDragging = false,
     this.labelBuilder,
+    this.toggle,
   });
 
   final DockSlot slot;
@@ -233,6 +246,10 @@ class DockPaneTabStrip extends StatelessWidget {
   final VoidCallback onDragEnded;
   final bool isDragging;
   final String Function(DockPane pane)? labelBuilder;
+
+  /// The dock's [DockToggle], at the strip's outer edge. Null when the rail or
+  /// status bar has it.
+  final Widget? toggle;
 
   static const double _overflowButtonWidth = 22;
 
@@ -367,8 +384,8 @@ class DockPaneTabStrip extends StatelessWidget {
             onDragStarted: onDragStarted,
             onDragEnded: onDragEnded,
           ),
-        // Pin the overflow button to the panel's right edge, not right after
-        // the last tab.
+        // Pin the overflow button to the panel's right edge (before the
+        // toggle on the right dock), not right after the last tab.
         if (hidden.isNotEmpty) const Spacer(),
         if (hidden.isNotEmpty)
           Tooltip(
@@ -398,6 +415,13 @@ class DockPaneTabStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final isLeft = slot == DockSlot.left;
+    final toggle = this.toggle == null
+        ? null
+        : Padding(
+            padding: EdgeInsets.fromLTRB(isLeft ? 1 : 2, 5, isLeft ? 2 : 1, 4),
+            child: this.toggle,
+          );
     return DragTarget<DockPane>(
       onWillAcceptWithDetails: (_) => true,
       onAcceptWithDetails: (details) {
@@ -409,7 +433,10 @@ class DockPaneTabStrip extends StatelessWidget {
         return Container(
           key: Key('dock_tab_strip_${slot.name}'),
           height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
+          padding: EdgeInsets.only(
+            left: toggle != null && isLeft ? 0 : 6,
+            right: toggle != null && !isLeft ? 0 : 6,
+          ),
           decoration: BoxDecoration(
             color: isDropHover
                 ? cs.primary.withValues(alpha: 0.12)
@@ -420,9 +447,17 @@ class DockPaneTabStrip extends StatelessWidget {
               ),
             ),
           ),
-          child: LayoutBuilder(
-            builder: (context, constraints) =>
-                _buildTabRow(context, constraints.maxWidth),
+          child: Row(
+            children: [
+              if (toggle != null && isLeft) toggle,
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) =>
+                      _buildTabRow(context, constraints.maxWidth),
+                ),
+              ),
+              if (toggle != null && !isLeft) toggle,
+            ],
           ),
         );
       },
@@ -620,6 +655,7 @@ class DockLayoutView extends StatefulWidget {
     required this.onMovePane,
     required this.onSelectPane,
     required this.onSetDockSize,
+    required this.onToggleDock,
     this.onMinimizePane,
     this.onShowOnlyPane,
     this.labelBuilder,
@@ -633,6 +669,7 @@ class DockLayoutView extends StatefulWidget {
   final void Function(DockPane pane, DockSlot target, {int? index}) onMovePane;
   final ValueChanged<DockPane> onSelectPane;
   final void Function(DockSlot slot, double size) onSetDockSize;
+  final ValueChanged<DockSlot> onToggleDock;
   final ValueChanged<DockPane>? onMinimizePane;
   final ValueChanged<DockPane>? onShowOnlyPane;
   final String Function(DockPane pane)? labelBuilder;
@@ -729,6 +766,11 @@ class _DockLayoutViewState extends State<DockLayoutView> {
               activePane: active,
               isDragging: _dragging,
               labelBuilder: widget.labelBuilder,
+              toggle:
+                  slot == DockSlot.bottom ||
+                      widget.layout.minimizedPanesIn(slot).isNotEmpty
+                  ? null
+                  : _buildToggle(slot),
               onSelectPane: widget.onSelectPane,
               onMinimizePane: (pane) =>
                   widget.onMinimizePane?.call(pane),
@@ -753,11 +795,18 @@ class _DockLayoutViewState extends State<DockLayoutView> {
     );
   }
 
+  Widget _buildToggle(DockSlot slot) => DockToggle(
+    slot: slot,
+    open: widget.layout.shownPanesIn(slot).isNotEmpty,
+    onPressed: () => widget.onToggleDock(slot),
+  );
+
   Widget _buildRail(DockSlot slot, List<DockPane> minimizedPanes) {
     return CollapsedPaneRail(
       key: Key('dock_rail_${slot.name}'),
       slot: slot,
       panes: minimizedPanes,
+      toggle: _buildToggle(slot),
       onSelectPane: (pane) {
         if (widget.onShowOnlyPane != null) {
           widget.onShowOnlyPane!(pane);
@@ -883,7 +932,7 @@ class _DockLayoutViewState extends State<DockLayoutView> {
         ),
         DockStatusBar(
           info: widget.statusInfo,
-          controls: bottomMin.isEmpty
+          controls: layout.panesIn(DockSlot.bottom).isEmpty
               ? null
               : _buildRail(DockSlot.bottom, bottomMin),
         ),

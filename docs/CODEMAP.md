@@ -12,7 +12,7 @@ Where to look for what. Paths marked **kit** are in `../Smart-VCS-Kit`. No line 
 | Status bar text | `lib/ui/widgets/status_info.dart`, `lib/ui/widgets/diff_status_bar.dart` |
 | Workspace tabs (repo, editor, diff) | `lib/ui/widgets/workspace_tab_bar.dart` |
 | Title bar and window buttons | `lib/ui/widgets/window_title_bar.dart` |
-| Dock toggles in the title bar | `lib/ui/widgets/dock_toggles.dart` |
+| Dock hide/show toggle and its icon | `lib/ui/layout/dock_toggle.dart` |
 | Menus; menu entry classes | `lib/ui/widgets/app_menu_bar.dart`; **kit** `lib/src/widgets/app_menu_model.dart` |
 | Toolbar | `lib/ui/widgets/top_toolbar.dart`, `lib/models/toolbar_models.dart` |
 | Shortcuts | `lib/models/shortcut_models.dart` |
@@ -71,7 +71,7 @@ All are in `lib/ui/dialogs/`, named after what they do. Less obvious ones:
 Most files in `test/` match a source file or feature by name.
 | Area | File |
 |---|---|
-| Docks | `test/pane_layout_model_test.dart`, `test/dock_layout_widget_test.dart`, `test/dock_toggles_test.dart` |
+| Docks | `test/pane_layout_model_test.dart`, `test/dock_layout_widget_test.dart`, `test/dock_toggle_test.dart` |
 | Status bar, console, expanded diff, table scrollbar | `test/status_bar_dock_test.dart` |
 | Text editor scrollbar and context menu | `test/file_editor_view_test.dart` |
 | Search Actions: entries; dialog | `test/action_search_dialog_test.dart`; **kit** `test/action_search_dialog_test.dart` |

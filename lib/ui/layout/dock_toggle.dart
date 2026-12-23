@@ -1,55 +1,43 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
-import '../../state/git_controller.dart';
+import 'pane_layout_model.dart';
 
-/// One button per dock (left, bottom, right) that hides or shows it. Each icon
-/// is a small window whose side is filled while that dock is open.
-class DockToggles extends StatelessWidget {
-  const DockToggles({super.key, required this.controller});
+/// Hides or shows [slot]'s dock. The icon is a small window whose side is
+/// filled while the dock is [open].
+class DockToggle extends StatelessWidget {
+  const DockToggle({
+    super.key,
+    required this.slot,
+    required this.open,
+    required this.onPressed,
+  });
 
-  final GitController controller;
+  static const double size = 26;
+
+  final DockSlot slot;
+  final bool open;
+  final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final slot in const [
-          DockSlot.left,
-          DockSlot.bottom,
-          DockSlot.right,
-        ])
-          _button(context, slot),
-      ],
-    );
-  }
-
-  Widget _button(BuildContext context, DockSlot slot) {
-    final layout = controller.paneLayout;
-    final hasPanes = layout.panesIn(slot).isNotEmpty;
-    final open = layout.shownPanesIn(slot).isNotEmpty;
-    final label = hasPanes
-        ? '${open ? 'Hide' : 'Show'} ${slot.label} Dock'
-        : 'No panes in the ${slot.label.toLowerCase()} dock';
     return Tooltip(
-      message: label,
+      message: '${open ? 'Hide' : 'Show'} ${slot.label} Dock',
       waitDuration: const Duration(milliseconds: 500),
       child: HoverSurface(
         key: Key('toggle_dock_${slot.name}_button'),
-        onTap: hasPanes ? () => controller.toggleDock(slot) : null,
-        child: SizedBox(
-          width: 28,
-          height: 28,
+        onTap: onPressed,
+        child: SizedBox.square(
+          dimension: size,
           child: Center(
             child: CustomPaint(
               size: const Size(16, 14),
               painter: DockIconPainter(
                 slot: slot,
                 open: open,
-                color: Theme.of(context).colorScheme.onSurface.withValues(
-                  alpha: hasPanes ? 0.85 : 0.3,
-                ),
+                color: Theme.of(
+                  context,
+                ).colorScheme.onSurface.withValues(alpha: 0.85),
               ),
             ),
           ),

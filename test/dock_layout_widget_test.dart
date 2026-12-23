@@ -42,6 +42,12 @@ Widget _harness({
               });
               onChanged?.call(layout);
             },
+            onToggleDock: (slot) {
+              setState(() {
+                layout = layout.setCollapsed(slot, !layout.isCollapsed(slot));
+              });
+              onChanged?.call(layout);
+            },
             onSetDockSize: (slot, size) {
               setState(() {
                 layout = layout.setDockSize(slot, size);
