@@ -224,10 +224,10 @@ class _TerminalPaneState extends State<TerminalPane> {
   }
 }
 
-/// GitHub's terminal palettes on the dock's own background.
+/// GitHub's terminal palettes on the workspace tab bar's background.
 TerminalTheme _terminalTheme(ThemeData theme) {
   final accent = theme.colorScheme.primary;
-  final background = theme.cardColor;
+  final background = theme.scaffoldBackgroundColor;
   final foreground = theme.colorScheme.onSurface;
   final selection = accent.withValues(alpha: 0.35);
   const hit = Color(0xFFD29922);
