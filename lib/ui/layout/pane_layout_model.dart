@@ -343,6 +343,23 @@ class PaneLayout {
     );
   }
 
+  /// Un-minimizes those of [panes] that are in [slot] and selects [active],
+  /// or shows every pane of the dock if none of them is there any more.
+  PaneLayout showPanesInDock(
+    DockSlot slot,
+    Iterable<DockPane> panes, {
+    DockPane? active,
+  }) {
+    final wanted = panes.where(panesIn(slot).contains).toSet();
+    if (wanted.isEmpty) return showAllInDock(slot);
+    return PaneLayout(
+      docks: docks,
+      activePanes: {...activePanes, slot: active},
+      dockSizes: dockSizes,
+      minimized: minimized.difference(wanted),
+    );
+  }
+
   PaneLayout setCollapsed(DockSlot slot, bool value) {
     if (value) {
       final panes = panesIn(slot);

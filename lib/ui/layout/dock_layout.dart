@@ -4,8 +4,8 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import 'pane_layout_model.dart';
 
 /// Thin strip shown for any dock that has at least one minimized pane, with an
-/// icon per minimized pane. Clicking an icon opens that pane. A dock has no
-/// show or hide button: it is open exactly while it has an open tab.
+/// icon per minimized pane. Clicking an icon opens that pane. The buttons
+/// that hide and show whole docks are in the title bar (`DockToggles`).
 ///
 /// Adapted from Smart-SVN-Client's `_CollapsedPaneRail`, extended with
 /// drag-and-drop and context-menu moves for minimized panes. For

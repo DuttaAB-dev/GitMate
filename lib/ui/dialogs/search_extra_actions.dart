@@ -465,6 +465,20 @@ List<AppMenuSearchItem> _consoleAndTerminalItems(
 List<AppMenuSearchItem> _paneItems(GitController controller) => _group(
   ['Panes'],
   [
+    for (final slot in DockSlot.values)
+      AppMenuCommand(
+        label: 'Toggle ${slot.label} Dock',
+        icon: Icons.view_sidebar_outlined,
+        checked:
+            controller.docksVisible &&
+            controller.paneLayout.shownPanesIn(slot).isNotEmpty,
+        description: 'Show or hide the ${slot.label.toLowerCase()} dock.',
+        onPressed:
+            controller.docksVisible &&
+                controller.paneLayout.panesIn(slot).isNotEmpty
+            ? () => controller.toggleDock(slot)
+            : null,
+      ),
     for (final pane in DockPane.values)
       if (PaneLayout.isAvailable(pane))
         for (final slot in DockSlot.values)

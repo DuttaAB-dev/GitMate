@@ -2905,7 +2905,35 @@ class GitController extends ChangeNotifier {
     _scheduleSaveSession();
   }
 
+  /// The tabs each dock had open when [toggleDock] hid it.
+  final Map<DockSlot, ({List<DockPane> panes, DockPane? active})>
+  _hiddenDockTabs = {};
+
+  /// Hides [slot]'s dock, or shows it again with the tabs it had open.
+  void toggleDock(DockSlot slot) {
+    if (!docksVisible) return;
+    final shown = _paneLayout.shownPanesIn(slot);
+    if (shown.isNotEmpty) {
+      _hiddenDockTabs[slot] = (
+        panes: shown,
+        active: _paneLayout.activePaneIn(slot),
+      );
+      _applyPaneLayout(_paneLayout.setCollapsed(slot, true));
+      return;
+    }
+    final last = _hiddenDockTabs.remove(slot);
+    final next = _paneLayout.showPanesInDock(
+      slot,
+      last?.panes ?? const [],
+      active: last?.active,
+    );
+    final active = next.activePaneIn(slot);
+    if (active != null) _requestTerminalFocusFor(active);
+    _applyPaneLayout(next);
+  }
+
   void resetPaneLayout() {
+    _hiddenDockTabs.clear();
     _applyPaneLayout(PaneLayout.defaults());
   }
 

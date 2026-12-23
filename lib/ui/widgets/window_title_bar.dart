@@ -7,6 +7,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../state/git_controller.dart';
 import 'app_menu_bar.dart';
 import 'branch_chip.dart';
+import 'dock_toggles.dart';
 import 'hosting_status_chip.dart';
 import 'top_toolbar.dart';
 
@@ -190,6 +191,7 @@ class WindowTitleBar extends StatelessWidget {
                   padding: const EdgeInsets.only(right: 6),
                   child: BranchChip(controller: controller, tab: activeTab),
                 ),
+              if (controller.docksVisible) DockToggles(controller: controller),
               _TitleBarIconButton(
                 key: const Key('titlebar_settings_button'),
                 icon: Icons.settings_outlined,
