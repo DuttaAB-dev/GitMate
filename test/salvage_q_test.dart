@@ -118,6 +118,8 @@ void main() {
       }
 
       await git(['init', '-b', 'main']);
+      await git(['config', 'user.name', 'Test']);
+      await git(['config', 'user.email', 't@e.st']);
       final file = File('${dir.path}/file.txt');
       await file.writeAsString('base\n');
       await git(['add', 'file.txt']);
