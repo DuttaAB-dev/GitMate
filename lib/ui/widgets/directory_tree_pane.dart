@@ -5,6 +5,7 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../../state/git_controller.dart';
 import '../../state/repo_tree.dart';
+import '../dialogs/folder_actions.dart';
 
 class DirectoryTreePane extends StatefulWidget {
   const DirectoryTreePane({
@@ -313,6 +314,58 @@ class _DirectoryTreePaneState extends State<DirectoryTreePane> {
     });
   }
 
+  /// Opens or closes [node] and every folder below it.
+  void _setAllExpanded(RepoTreeNode node, bool expanded) {
+    void walk(RepoTreeNode n) {
+      if (expanded) {
+        if (n.children.isNotEmpty) _expandedPaths.add(n.relativePath);
+      } else if (!n.isRoot) {
+        _expandedPaths.remove(n.relativePath);
+      }
+      n.children.forEach(walk);
+    }
+
+    setState(() {
+      walk(node);
+      _expandedVersion++;
+    });
+  }
+
+  void _showMenu(Offset position, _TreeRow row) {
+    ContextMenuItem item(AppMenuCommand c) => ContextMenuItem(
+      label: c.label,
+      icon: c.icon,
+      onPressed: c.onPressed,
+    );
+    final commands = folderCommands(
+      context,
+      controller: widget.controller,
+      tab: widget.tab,
+      dirPath: row.node.relativePath,
+    ).where((c) => c.onPressed != null).toList();
+    // The last two, reveal and copy, always apply.
+    final onChanges = commands.sublist(0, commands.length - 2);
+    ContextMenuHost.maybeOf(context)?.show(position, [
+      ...onChanges.map(item),
+      if (onChanges.isNotEmpty) const MenuSeparator(),
+      // Searching shows every match, whatever is open.
+      if (row.hasChildren && _searchQuery.isEmpty) ...[
+        ContextMenuItem(
+          label: 'Expand All',
+          icon: Icons.unfold_more,
+          onPressed: () => _setAllExpanded(row.node, true),
+        ),
+        ContextMenuItem(
+          label: 'Collapse All',
+          icon: Icons.unfold_less,
+          onPressed: () => _setAllExpanded(row.node, false),
+        ),
+        const MenuSeparator(),
+      ],
+      ...commands.sublist(commands.length - 2).map(item),
+    ]);
+  }
+
   Widget _buildRow(_TreeRow row, ThemeData theme) {
     final node = row.node;
     final depth = row.depth;
@@ -320,75 +373,78 @@ class _DirectoryTreePaneState extends State<DirectoryTreePane> {
     final hasChildren = row.hasChildren;
     final isSelected = widget.tab.selectedDirPath == node.relativePath;
 
-    return HoverSurface(
-      onTap: () => widget.controller.selectDirectory(
-        widget.tab,
-        node.relativePath,
-      ),
-      borderRadius: BorderRadius.zero,
-      color: isSelected
-          ? theme.colorScheme.primary.withValues(alpha: 0.16)
-          : null,
-      child: CustomPaint(
-        painter: SubtreeLinesPainter(
-          depth: depth,
-          color: theme.colorScheme.onSurface.withValues(alpha: 0.2),
+    return GestureDetector(
+      onSecondaryTapDown: (d) => _showMenu(d.globalPosition, row),
+      child: HoverSurface(
+        onTap: () => widget.controller.selectDirectory(
+          widget.tab,
+          node.relativePath,
         ),
-        child: Container(
-          height: _rowHeight,
-          padding: EdgeInsets.only(left: 6.0 + depth * 14.0, right: 8),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 18,
-                height: 18,
-                child: hasChildren
-                    ? GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => _toggleExpanded(node.relativePath),
-                        child: Icon(
-                          isExpanded
-                              ? Icons.keyboard_arrow_down
-                              : Icons.keyboard_arrow_right,
-                          size: 16,
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              ),
-              Icon(
-                node.isRoot
-                    ? Icons.inventory_2_outlined
-                    : (isExpanded ? Icons.folder_open : Icons.folder_outlined),
-                size: 15,
-                color: node.conflictCount > 0
-                    ? const Color(0xFFD29922)
-                    : node.dirtyCount > 0
-                    ? theme.colorScheme.primary
-                    : theme.textTheme.bodySmall?.color?.withValues(alpha: 0.75),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  node.name,
-                  overflow: TextOverflow.ellipsis,
-                  style: _nameStyle.copyWith(
-                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+        borderRadius: BorderRadius.zero,
+        color: isSelected
+            ? theme.colorScheme.primary.withValues(alpha: 0.16)
+            : null,
+        child: CustomPaint(
+          painter: SubtreeLinesPainter(
+            depth: depth,
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.2),
+          ),
+          child: Container(
+            height: _rowHeight,
+            padding: EdgeInsets.only(left: 6.0 + depth * 14.0, right: 8),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: hasChildren
+                      ? GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _toggleExpanded(node.relativePath),
+                          child: Icon(
+                            isExpanded
+                                ? Icons.keyboard_arrow_down
+                                : Icons.keyboard_arrow_right,
+                            size: 16,
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                Icon(
+                  node.isRoot
+                      ? Icons.inventory_2_outlined
+                      : (isExpanded ? Icons.folder_open : Icons.folder_outlined),
+                  size: 15,
+                  color: node.conflictCount > 0
+                      ? const Color(0xFFD29922)
+                      : node.dirtyCount > 0
+                      ? theme.colorScheme.primary
+                      : theme.textTheme.bodySmall?.color?.withValues(alpha: 0.75),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    node.name,
+                    overflow: TextOverflow.ellipsis,
+                    style: _nameStyle.copyWith(
+                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                    ),
                   ),
                 ),
-              ),
-              if (node.conflictCount > 0)
-                _CountPill(
-                  count: node.conflictCount,
-                  color: const Color(0xFFD29922),
-                ),
-              if (node.dirtyCount > 0) ...[
-                const SizedBox(width: 4),
-                _CountPill(
-                  count: node.dirtyCount,
-                  color: theme.colorScheme.primary,
-                ),
+                if (node.conflictCount > 0)
+                  _CountPill(
+                    count: node.conflictCount,
+                    color: const Color(0xFFD29922),
+                  ),
+                if (node.dirtyCount > 0) ...[
+                  const SizedBox(width: 4),
+                  _CountPill(
+                    count: node.dirtyCount,
+                    color: theme.colorScheme.primary,
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

@@ -612,19 +612,12 @@ class _FileStatusTableState extends State<FileStatusTable> {
       onRevertSelected!(files);
       return;
     }
-    final preview = files.take(8).map((f) => '• ${f.path}').join('\n');
-    final extra = files.length > 8 ? '\n…and ${files.length - 8} more.' : '';
-    final ok = await showAppConfirmDialog(
+    await confirmDiscardFiles(
       context,
-      title: 'Discard changes?',
-      message:
-          'Permanently discard local changes in '
-          '${files.length} file${files.length == 1 ? '' : 's'}:\n\n'
-          '$preview$extra',
-      confirmLabel: 'Discard',
-      destructive: true,
+      controller: controller,
+      tab: tab,
+      files: files,
     );
-    if (ok) await controller.discardFiles(tab, files);
   }
 
   Future<void> _confirmDelete(

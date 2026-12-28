@@ -10,6 +10,7 @@ import '../widgets/console_pane.dart';
 import '../widgets/terminal_pane.dart';
 import 'export_review_dialog.dart';
 import 'file_action_dialogs.dart';
+import 'folder_actions.dart';
 import 'stash_dialog.dart';
 
 /// Actions that Search Actions offers on top of the menu bar's: those found
@@ -28,6 +29,16 @@ List<AppMenuSearchItem> buildExtraSearchItems({
   final ready = tab != null && !tab.isBusy;
   return [
     ..._selectedFileItems(context, controller, tab),
+    if (tab != null && tab.selectedDirPath.isNotEmpty)
+      ..._group(
+        ['Selected Folder'],
+        folderCommands(
+          context,
+          controller: controller,
+          tab: tab,
+          dirPath: tab.selectedDirPath,
+        ),
+      ),
     ..._fileListItems(controller, tab),
     ..._group(['Tabs'], [
       AppMenuCommand(

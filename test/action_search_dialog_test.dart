@@ -125,6 +125,15 @@ void main() {
       expect(_find(items(), label).onPressed, isNotNull, reason: label);
     }
 
+    // The project tree's menu, for the folder selected there.
+    tab.selectedDirPath = 'lib';
+    expect(
+      items().where((i) => i.path.first == 'Selected Folder'),
+      isNotEmpty,
+    );
+    expect(_find(items(), 'Copy Folder Path').onPressed, isNotNull);
+    tab.selectedDirPath = '';
+
     // Two files: only what works on several files at once.
     tab.selectedPaths.add('lib/b.dart');
     expect(_find(items(), 'Show Combined Diff').onPressed, isNotNull);

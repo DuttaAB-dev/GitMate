@@ -51,7 +51,8 @@ All are in `lib/ui/dialogs/`, named after what they do. Less obvious ones:
 | Fetch, pull and push options | `lib/ui/dialogs/remote_options_dialog.dart` |
 | Search Actions (Ctrl+Shift+P) | **kit** `lib/src/widgets/action_search_dialog.dart` |
 | What Search Actions lists besides the menus | `lib/ui/dialogs/search_extra_actions.dart` |
-| Rename, delete and stage-lines prompts for files | `lib/ui/dialogs/file_action_dialogs.dart` |
+| Rename, delete, discard and stage-lines prompts for files | `lib/ui/dialogs/file_action_dialogs.dart` |
+| Folder actions: project tree menu and Search Actions | `lib/ui/dialogs/folder_actions.dart` |
 | Smaller tools | `lib/ui/dialogs/tools_dialogs.dart` |
 
 ## State and Git

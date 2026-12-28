@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
@@ -7,22 +8,31 @@ import '../../models/git_models.dart';
 import '../../services/git_service_advanced.dart';
 import '../../state/git_controller.dart';
 import '../../state/git_controller_refs_ext.dart';
+import '../dialogs/branch_dialogs.dart';
 import '../dialogs/hosting_dialogs.dart';
+import '../dialogs/remotes_dialog.dart';
+import '../dialogs/stash_dialog.dart';
+import '../dialogs/tags_dialog.dart';
+import '../dialogs/worktrees_dialog.dart';
 
 /// Left sidebar Refs view showing Local branches, Remotes, Tags, Stashes,
 /// Worktrees, and Submodules with header bar, search filter, context menus,
-/// and double-click checkout.
+/// tooltips, and double-click checkout.
 class RefsSidebarPane extends StatefulWidget {
   const RefsSidebarPane({
     super.key,
     required this.controller,
     required this.tab,
     this.onCollapse,
+    this.onFetch,
   });
 
   final GitController controller;
   final RepoTabState tab;
   final VoidCallback? onCollapse;
+
+  /// Fetches from [remote], or from every remote without one.
+  final void Function({String? remote})? onFetch;
 
   @override
   State<RefsSidebarPane> createState() => _RefsSidebarPaneState();
@@ -34,6 +44,7 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
   List<GitStash> _stashes = const [];
   List<GitWorktree> _worktrees = const [];
   List<GitSubmodule> _submodules = const [];
+  List<GitRemote> _remotes = const [];
   String? _loadedRepo;
   bool _loadingExtras = false;
   bool _reloadPending = false;
@@ -92,11 +103,13 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
           await widget.controller.gitService.worktreeList(tab.repoRoot);
       final submodules =
           await widget.controller.gitService.submoduleStatus(tab.repoRoot);
+      final remotes = await widget.controller.gitService.remotes(tab.repoRoot);
       if (mounted && _loadedRepo == tab.repoRoot) {
         setState(() {
           _stashes = stashes;
           _worktrees = worktrees;
           _submodules = submodules;
+          _remotes = remotes;
         });
       }
     } catch (_) {
@@ -316,6 +329,7 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
         label: 'Compare with current',
         onPressed: () => _handleBranchAction('compare', ref),
       ),
+      _newBranchItem(ref),
       if (widget.tab.hostingProvider != null && widget.tab.remoteUrl != null) ...[
         ContextMenuItem(
           icon: Icons.merge_type,
@@ -368,8 +382,204 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
             onPressed: () => _handleBranchAction('delete', ref),
           ),
       ],
+      const MenuSeparator(),
+      _copyItem('Copy name', ref.shortName),
     ]);
   }
+
+  ContextMenuItem _newBranchItem(GitRef from) => ContextMenuItem(
+    icon: Icons.add_road_outlined,
+    label: 'New branch from here…',
+    onPressed: () => CreateBranchDialog.show(
+      context,
+      controller: widget.controller,
+      tab: widget.tab,
+      startPoint: from.shortName,
+    ),
+  );
+
+  ContextMenuItem _copyItem(String label, String text) => ContextMenuItem(
+    icon: Icons.copy,
+    label: label,
+    onPressed: () => Clipboard.setData(ClipboardData(text: text)),
+  );
+
+  /// Menu of a section's header: what applies to the section as a whole.
+  void _showSectionMenu(Offset pos, String section) {
+    final controller = widget.controller;
+    final tab = widget.tab;
+    final onFetch = widget.onFetch;
+    ContextMenuHost.maybeOf(context)?.show(pos, [
+      ...switch (section) {
+        'branches' => [
+          ContextMenuItem(
+            icon: Icons.add,
+            label: 'New Branch…',
+            onPressed: () => CreateBranchDialog.show(
+              context,
+              controller: controller,
+              tab: tab,
+            ),
+          ),
+          ContextMenuItem(
+            icon: Icons.alt_route,
+            label: 'Switch Branch…',
+            onPressed: () => BranchQuickSwitcherDialog.show(
+              context,
+              controller: controller,
+              tab: tab,
+            ),
+          ),
+        ],
+        'remotes' => [
+          if (onFetch != null && _remotes.isNotEmpty)
+            ContextMenuItem(
+              icon: Icons.cloud_sync_outlined,
+              label: 'Fetch All Remotes',
+              onPressed: onFetch,
+            ),
+          _manageRemotesItem(),
+        ],
+        'tags' => [
+          ContextMenuItem(
+            icon: Icons.local_offer_outlined,
+            label: 'Manage Tags…',
+            onPressed: () =>
+                TagsDialog.show(context, controller: controller, tab: tab),
+          ),
+        ],
+        'stashes' => [
+          ContextMenuItem(
+            icon: Icons.inventory_2_outlined,
+            label: 'Stash Changes…',
+            onPressed: () async {
+              await StashDialog.show(context, controller: controller, tab: tab);
+              if (mounted) await _loadExtras();
+            },
+          ),
+        ],
+        'worktrees' => [
+          ContextMenuItem(
+            icon: Icons.work_outline,
+            label: 'Manage Worktrees…',
+            onPressed: () async {
+              await WorktreesDialog.show(
+                context,
+                controller: controller,
+                tab: tab,
+              );
+              if (mounted) await _loadExtras();
+            },
+          ),
+        ],
+        _ => _submoduleItems(),
+      },
+    ]);
+  }
+
+  ContextMenuItem _manageRemotesItem() => ContextMenuItem(
+    icon: Icons.dns_outlined,
+    label: 'Manage Remotes…',
+    onPressed: () async {
+      await RemotesDialog.show(
+        context,
+        controller: widget.controller,
+        tab: widget.tab,
+      );
+      if (mounted) await _loadExtras();
+    },
+  );
+
+  GitRemote? _remote(String name) =>
+      _remotes.where((r) => r.name == name).firstOrNull;
+
+  /// Menu of the remote called [name], above its branches.
+  void _showRemoteMenu(Offset pos, String name) {
+    final remote = _remote(name);
+    final onFetch = widget.onFetch;
+    ContextMenuHost.maybeOf(context)?.show(pos, [
+      if (remote != null) ...[
+        if (onFetch != null)
+          ContextMenuItem(
+            icon: Icons.sync_outlined,
+            label: 'Fetch $name',
+            onPressed: () => onFetch(remote: name),
+          ),
+        if (remote.fetchUrl.isNotEmpty) _copyItem('Copy URL', remote.fetchUrl),
+      ],
+      _manageRemotesItem(),
+    ]);
+  }
+
+  static final DateFormat _dateFmt = DateFormat('yyyy-MM-dd HH:mm');
+
+  static String _shortSha(String sha) =>
+      sha.length > 7 ? sha.substring(0, 7) : sha;
+
+  String _refTooltip(GitRef ref) {
+    final subject = ref.subject.trim();
+    final date = ref.date;
+    final upstream = ref.upstream?.replaceFirst('refs/remotes/', '');
+    return [
+      ref.isHead ? '${ref.shortName} (current branch)' : ref.shortName,
+      if (ref.kind == GitRefKind.localBranch)
+        if (upstream == null)
+          'No upstream'
+        else if (ref.isUpstreamGone)
+          'Upstream $upstream no longer exists'
+        else
+          'Upstream $upstream: ${switch ((ref.ahead, ref.behind)) {
+            (0, 0) => 'up to date',
+            (final ahead, 0) => '$ahead ahead',
+            (0, final behind) => '$behind behind',
+            (final ahead, final behind) => '$ahead ahead, $behind behind',
+          }}',
+      [
+        // An annotated tag has its own SHA; show the commit's.
+        _shortSha(ref.peeledSha ?? ref.sha),
+        if (subject.isNotEmpty) subject,
+      ].join('  '),
+      if (date != null) _dateFmt.format(date),
+    ].join('\n');
+  }
+
+  String _stashTooltip(GitStash stash) => [
+    stash.message,
+    'stash@{${stash.index}}  ${_shortSha(stash.sha)}',
+    if (stash.date != null) _dateFmt.format(stash.date!),
+  ].join('\n');
+
+  String _worktreeTooltip(GitWorktree wt) {
+    final head = wt.head;
+    final reason = wt.lockReason ?? '';
+    return [
+      wt.path,
+      if (wt.branch != null)
+        'Branch ${wt.branch!.replaceFirst('refs/heads/', '')}'
+      else if (wt.isDetached)
+        'Detached HEAD',
+      if (head != null && head.isNotEmpty) _shortSha(head),
+      if (wt.isLocked) reason.isEmpty ? 'Locked' : 'Locked: $reason',
+      if (wt.isPrunable) 'Its folder no longer exists',
+    ].join('\n');
+  }
+
+  String _submoduleTooltip(GitSubmodule sm) => [
+    sm.path,
+    [_shortSha(sm.sha), if (sm.describe != null) sm.describe!].join('  '),
+    switch (sm.state) {
+      '-' => 'Not initialized',
+      '+' => 'Checked out at a different commit than recorded',
+      'U' => 'Has merge conflicts',
+      _ => 'Up to date',
+    },
+  ].join('\n');
+
+  static Widget _tooltip(String message, Widget child) => Tooltip(
+    message: message,
+    waitDuration: const Duration(milliseconds: 600),
+    child: child,
+  );
 
   Future<void> _handleTagAction(String action, GitRef tag) async {
     final tab = widget.tab;
@@ -457,6 +667,7 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
         label: 'Checkout (detached)',
         onPressed: () => _handleTagAction('checkout_tag', tag),
       ),
+      _newBranchItem(tag),
       if (remote != null)
         ContextMenuItem(
           icon: Icons.upload_outlined,
@@ -553,6 +764,7 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
                         suffixIcon: _filterCtrl.text.isEmpty
                             ? null
                             : IconButton(
+                                tooltip: 'Clear filter',
                                 icon: const Icon(Icons.close, size: 12),
                                 padding: EdgeInsets.zero,
                                 onPressed: () {
@@ -594,15 +806,30 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
                 _sectionHeader(theme, 'remotes', 'Remotes', remotes.length),
                 if (!_collapsedSections.contains('remotes'))
                   for (final entry in remotesByName.entries) ...[
-                    Padding(
-                      padding: const EdgeInsets.only(left: 16, top: 4, bottom: 2),
-                      child: Text(
-                        entry.key,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: theme.colorScheme.onSurface.withValues(
-                            alpha: 0.6,
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onSecondaryTapDown: (d) =>
+                          _showRemoteMenu(d.globalPosition, entry.key),
+                      child: _tooltip(
+                        [
+                          entry.key,
+                          ?_remote(entry.key)?.fetchUrl,
+                        ].join('\n'),
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            left: 16,
+                            top: 4,
+                            bottom: 2,
+                          ),
+                          child: Text(
+                            entry.key,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: theme.colorScheme.onSurface.withValues(
+                                alpha: 0.6,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -630,21 +857,24 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
                     GestureDetector(
                       onSecondaryTapDown: (d) =>
                           _showStashMenu(d.globalPosition, s),
-                      child: ListTile(
-                        dense: true,
-                        visualDensity: const VisualDensity(vertical: -4),
-                        leading: const Icon(
-                          Icons.inventory_2_outlined,
-                          size: 13,
-                        ),
-                        title: Text(
-                          s.message,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11.5),
-                        ),
-                        subtitle: Text(
-                          'stash@{${s.index}}',
-                          style: AppTheme.monoStyle(fontSize: 10.5),
+                      child: _tooltip(
+                        _stashTooltip(s),
+                        ListTile(
+                          dense: true,
+                          visualDensity: const VisualDensity(vertical: -4),
+                          leading: const Icon(
+                            Icons.inventory_2_outlined,
+                            size: 13,
+                          ),
+                          title: Text(
+                            s.message,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          subtitle: Text(
+                            'stash@{${s.index}}',
+                            style: AppTheme.monoStyle(fontSize: 10.5),
+                          ),
                         ),
                       ),
                     ),
@@ -660,17 +890,20 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
                       onDoubleTap: () => widget.controller.openRepository(w.path),
                       onSecondaryTapDown: (d) =>
                           _showWorktreeMenu(d.globalPosition, w),
-                      child: ListTile(
-                        dense: true,
-                        visualDensity: const VisualDensity(vertical: -4),
-                        leading: Icon(
-                          w.isLocked ? Icons.lock_outline : Icons.work_outline,
-                          size: 13,
-                        ),
-                        title: Text(
-                          w.branch ?? w.path,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11.5),
+                      child: _tooltip(
+                        _worktreeTooltip(w),
+                        ListTile(
+                          dense: true,
+                          visualDensity: const VisualDensity(vertical: -4),
+                          leading: Icon(
+                            w.isLocked ? Icons.lock_outline : Icons.work_outline,
+                            size: 13,
+                          ),
+                          title: Text(
+                            w.branch ?? w.path,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
                         ),
                       ),
                     ),
@@ -688,14 +921,17 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
                       ),
                       onSecondaryTapDown: (d) =>
                           _showSubmoduleMenu(d.globalPosition, sm),
-                      child: ListTile(
-                        dense: true,
-                        visualDensity: const VisualDensity(vertical: -4),
-                        leading: const Icon(Icons.extension_outlined, size: 13),
-                        title: Text(
-                          sm.path,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11.5),
+                      child: _tooltip(
+                        _submoduleTooltip(sm),
+                        ListTile(
+                          dense: true,
+                          visualDensity: const VisualDensity(vertical: -4),
+                          leading: const Icon(Icons.extension_outlined, size: 13),
+                          title: Text(
+                            sm.path,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
                         ),
                       ),
                     ),
@@ -839,7 +1075,6 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
 
   void _showSubmoduleMenu(Offset pos, GitSubmodule sm) {
     final tab = widget.tab;
-    final svc = widget.controller.gitService;
     ContextMenuHost.maybeOf(context)?.show(pos, [
       ContextMenuItem(
         label: 'Open Submodule Tab',
@@ -848,6 +1083,14 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
             widget.controller.openRepository(p.join(tab.repoRoot, sm.path)),
       ),
       const MenuSeparator(),
+      ..._submoduleItems(),
+    ]);
+  }
+
+  List<Widget> _submoduleItems() {
+    final tab = widget.tab;
+    final svc = widget.controller.gitService;
+    return [
       ContextMenuItem(
         label: 'Submodule Init',
         onPressed: () => widget.controller.runCommand(
@@ -869,7 +1112,7 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
           () => svc.submoduleSync(tab.repoRoot),
         ),
       ),
-    ]);
+    ];
   }
 
   Widget _sectionHeader(
@@ -881,6 +1124,7 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
     final collapsed = _collapsedSections.contains(key);
     return InkWell(
       onTap: () => _toggleSection(key),
+      onSecondaryTapDown: (d) => _showSectionMenu(d.globalPosition, key),
       child: Container(
         height: 26,
         padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -934,47 +1178,50 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
       onSecondaryTapDown: (d) => isTag
           ? _showTagMenu(d.globalPosition, ref)
           : _showBranchMenu(d.globalPosition, ref),
-      child: HoverSurface(
-        child: SizedBox(
-          height: 25,
-          child: Padding(
-            padding: EdgeInsets.only(left: indent, right: 8),
-            child: Row(
-              children: [
-                if (showDot)
-                  Container(
-                    width: 6,
-                    height: 6,
-                    margin: const EdgeInsets.only(right: 5),
-                    decoration: BoxDecoration(
-                      color: primary,
-                      shape: BoxShape.circle,
+      child: _tooltip(
+        _refTooltip(ref),
+        HoverSurface(
+          child: SizedBox(
+            height: 25,
+            child: Padding(
+              padding: EdgeInsets.only(left: indent, right: 8),
+              child: Row(
+                children: [
+                  if (showDot)
+                    Container(
+                      width: 6,
+                      height: 6,
+                      margin: const EdgeInsets.only(right: 5),
+                      decoration: BoxDecoration(
+                        color: primary,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  Icon(icon, size: 13, color: iconColor),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      ref.shortName,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.monoStyle(
+                        fontSize: 11.5,
+                        fontWeight:
+                            ref.isHead ? FontWeight.w700 : FontWeight.normal,
+                        color: ref.isHead ? primary : null,
+                      ),
                     ),
                   ),
-                Icon(icon, size: 13, color: iconColor),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    ref.shortName,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTheme.monoStyle(
-                      fontSize: 11.5,
-                      fontWeight:
-                          ref.isHead ? FontWeight.w700 : FontWeight.normal,
-                      color: ref.isHead ? primary : null,
+                  if (badge != null)
+                    Text(
+                      badge,
+                      style: AppTheme.monoStyle(
+                        fontSize: 10.5,
+                        color: primary,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                ),
-                if (badge != null)
-                  Text(
-                    badge,
-                    style: AppTheme.monoStyle(
-                      fontSize: 10.5,
-                      color: primary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

@@ -14,17 +14,20 @@ class CreateBranchDialog extends StatefulWidget {
     required this.controller,
     required this.tab,
     this.initialName = '',
+    this.startPoint = 'HEAD',
   });
 
   final GitController controller;
   final RepoTabState tab;
   final String initialName;
+  final String startPoint;
 
   static Future<bool> show(
     BuildContext context, {
     required GitController controller,
     required RepoTabState tab,
     String initialName = '',
+    String startPoint = 'HEAD',
   }) async {
     final result = await showDialog<bool>(
       context: context,
@@ -32,6 +35,7 @@ class CreateBranchDialog extends StatefulWidget {
         controller: controller,
         tab: tab,
         initialName: initialName,
+        startPoint: startPoint,
       ),
     );
     return result ?? false;
@@ -43,8 +47,8 @@ class CreateBranchDialog extends StatefulWidget {
 
 class _CreateBranchDialogState extends State<CreateBranchDialog> {
   late final TextEditingController _nameCtrl;
-  final TextEditingController _startPointCtrl = TextEditingController(
-    text: 'HEAD',
+  late final TextEditingController _startPointCtrl = TextEditingController(
+    text: widget.startPoint,
   );
   bool _switchTo = true;
   bool _busy = false;

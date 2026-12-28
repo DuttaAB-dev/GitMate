@@ -1835,6 +1835,8 @@ class _HomeScreenState extends State<HomeScreen> {
         onResolveConflicts: (paths) => _openResolveConflicts(repo, paths: paths),
         // Every remote, as the background fetch that may have raised the notice.
         onRetryRemote: () => _runFetch(repo, all: true),
+        onFetch: ({remote}) =>
+            _runFetch(repo, remote: remote, all: remote == null),
         onOperationAction: (action) => _operationAction(repo, action),
         onBisectAction: (action) => _handleBisectAction(repo, action),
       ),
@@ -1848,6 +1850,7 @@ class _RepositoryWorkspace extends StatelessWidget {
     required this.tab,
     required this.onResolveConflicts,
     required this.onRetryRemote,
+    required this.onFetch,
     required this.onOperationAction,
     required this.onBisectAction,
     required this.onSearchActions,
@@ -1858,6 +1861,7 @@ class _RepositoryWorkspace extends StatelessWidget {
   final RepoTabState tab;
   final ValueChanged<List<String>?> onResolveConflicts;
   final VoidCallback onRetryRemote;
+  final void Function({String? remote}) onFetch;
   final ValueChanged<String> onOperationAction;
   final ValueChanged<String> onBisectAction;
   final VoidCallback onSearchActions;
@@ -1894,6 +1898,7 @@ class _RepositoryWorkspace extends StatelessWidget {
             DockPane.refs => RefsSidebarPane(
               controller: controller,
               tab: tab,
+              onFetch: onFetch,
             ),
             DockPane.diff => DiffPane(
               controller: controller,

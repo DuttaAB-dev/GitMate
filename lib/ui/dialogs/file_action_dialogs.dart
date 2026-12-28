@@ -47,6 +47,34 @@ Future<void> promptRenameFile(
   }
 }
 
+/// Discards the changes in [files] after a confirmation, which says so when
+/// that deletes untracked files.
+Future<void> confirmDiscardFiles(
+  BuildContext context, {
+  required GitController controller,
+  required RepoTabState tab,
+  required List<GitFileStatus> files,
+}) async {
+  final preview = files.take(8).map((f) => '• ${f.path}').join('\n');
+  final extra = files.length > 8 ? '\n…and ${files.length - 8} more.' : '';
+  final untracked = files.where((f) => f.isUntracked).length;
+  final deleted = untracked == 0
+      ? ''
+      : '\n\n$untracked untracked file${untracked == 1 ? '' : 's'} '
+            'will be deleted from disk.';
+  final ok = await showAppConfirmDialog(
+    context,
+    title: 'Discard changes?',
+    message:
+        'Permanently discard local changes in '
+        '${files.length} file${files.length == 1 ? '' : 's'}:\n\n'
+        '$preview$extra$deleted',
+    confirmLabel: 'Discard',
+    destructive: true,
+  );
+  if (ok) await controller.discardFiles(tab, files);
+}
+
 /// Deletes [files] from disk after a confirmation.
 Future<void> confirmDeleteFiles(
   BuildContext context, {
