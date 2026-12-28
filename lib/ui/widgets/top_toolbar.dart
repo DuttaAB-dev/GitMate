@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../../models/toolbar_models.dart';
@@ -87,6 +88,16 @@ bool _offersUnstageAll(ToolbarItem item, GitController controller) =>
       )
     : (item.label, item.menuLabel, item.icon);
 
+/// The names of the files at [paths], one per line. A tooltip has no room for
+/// a long list, so that ends with how many more there are.
+String _fileNames(Set<String> paths) {
+  const max = 10;
+  return [
+    ...paths.take(max).map(p.basename),
+    if (paths.length > max) '… and ${paths.length - max} more',
+  ].join('\n');
+}
+
 /// Tooltip and (possibly disabled) action for a toolbar [item].
 (String, VoidCallback?) describeToolbarItem(
   ToolbarItem item,
@@ -120,7 +131,9 @@ bool _offersUnstageAll(ToolbarItem item, GitController controller) =>
       ready && hasDirty ? a.onStageAll : null,
     ),
     ToolbarItem.discard => (
-      'Discard selected file changes',
+      hasSelection
+          ? 'Discard selected file changes:\n${_fileNames(tab.selectedPaths)}'
+          : 'Discard selected file changes',
       ready && hasSelection ? a.onDiscard : null,
     ),
     ToolbarItem.branch => ('Switch or create branch', ready ? a.onBranch : null),

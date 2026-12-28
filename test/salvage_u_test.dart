@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_git_client/models/git_models.dart';
+import 'package:smart_git_client/models/toolbar_models.dart';
 import 'package:smart_git_client/services/git_runner.dart';
 import 'package:smart_git_client/services/git_service.dart';
 import 'package:smart_git_client/state/git_controller.dart';
@@ -331,4 +332,21 @@ void main() {
       },
     );
   }
+
+  test('The Discard tooltip names the selected files, up to ten', () {
+    final tab = RepoTabState(repoRoot: '/tmp/fake_repo');
+    final controller = _FakeController(
+      gitService: _FakeGitService(),
+      tab: tab,
+    );
+    addTearDown(controller.dispose);
+    String tooltip() =>
+        describeToolbarItem(ToolbarItem.discard, controller, _noopActions()).$1;
+
+    expect(tooltip(), 'Discard selected file changes');
+    tab.selectedPaths.addAll(['lib/ui/a.dart', 'b.txt']);
+    expect(tooltip(), 'Discard selected file changes:\na.dart\nb.txt');
+    tab.selectedPaths.addAll([for (var i = 1; i <= 10; i++) 'src/$i.c']);
+    expect(tooltip(), endsWith('\n8.c\n… and 2 more'));
+  });
 }

@@ -4,6 +4,7 @@ import 'package:smart_git_client/models/git_models.dart';
 import 'package:smart_git_client/services/git_service.dart';
 import 'package:smart_git_client/state/git_controller.dart';
 import 'package:smart_git_client/ui/widgets/file_status_table.dart';
+import 'package:smart_git_client/ui/widgets/table_parts.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 class _FakeGitService extends GitService {
@@ -87,6 +88,22 @@ void main() {
 
       // Partially staged row + header (mixed) show minus icon.
       expect(find.byIcon(Icons.remove_rounded), findsNWidgets(2));
+
+      // Each row's tooltip says what a click does: a partial one stages.
+      String? rowTooltip(String file) => tester
+          .widget<StageCheckbox>(
+            find.descendant(
+              of: find.ancestor(
+                of: find.text(file),
+                matching: find.byType(TableRowSurface),
+              ),
+              matching: find.byType(StageCheckbox),
+            ),
+          )
+          .tooltip;
+      expect(rowTooltip('staged.dart'), 'Unstage');
+      expect(rowTooltip('partial.dart'), 'Stage');
+      expect(rowTooltip('untracked.dart'), 'Stage');
 
       // Clicking the header checkbox (currently partial/null) stages all visible files.
       final headerCheckbox = find.byType(StageCheckbox).first;

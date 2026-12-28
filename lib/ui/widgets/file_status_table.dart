@@ -977,7 +977,9 @@ class _FileRow extends StatelessWidget {
             child: Center(
               child: StageCheckbox(
                 value: entry.stageState,
-                tooltip: entry.statusTooltip,
+                tooltip: entry.isIgnored
+                    ? entry.statusTooltip
+                    : (entry.stageState == true ? 'Unstage' : 'Stage'),
                 onChanged: disabled || entry.isIgnored
                     ? null
                     : (_) => onToggleStage(),
