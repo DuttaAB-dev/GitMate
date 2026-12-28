@@ -330,6 +330,37 @@ void main() {
       expect(tab.lastError, isNull);
     });
 
+    test('a dismissed offline notice stays away until the user or remote acts', () async {
+      final runner = _FakeRemoteGitRunner(failFetchWith: _offlineStderr);
+      final controller = await makeController(runner);
+      addTearDown(controller.dispose);
+      await controller.openRepository('/tmp/demo_repo');
+      final tab = controller.activeTab!;
+
+      await controller.autoFetchTab(tab);
+      expect(tab.offlineNotice, isNotNull);
+
+      controller.dismissOfflineNotice(tab);
+      await controller.autoFetchTab(tab);
+      expect(tab.offlineNotice, isNull);
+      expect(tab.autoFetchFailed, isTrue, reason: 'branch chip still warns');
+
+      // Fetching by hand reports the problem again.
+      await expectLater(
+        () => controller.fetchTab(tab),
+        throwsA(isA<GitException>()),
+      );
+      expect(tab.offlineNotice, isNotNull);
+
+      // So does a new outage after the remote was reachable.
+      controller.dismissOfflineNotice(tab);
+      runner.failFetchWith = null;
+      await controller.autoFetchTab(tab);
+      runner.failFetchWith = _offlineStderr;
+      await controller.autoFetchTab(tab);
+      expect(tab.offlineNotice, isNotNull);
+    });
+
     test('autoFetch uses non-interactive env and only flags branch chip', () async {
       final runner = _FakeRemoteGitRunner(failFetchWith: _authStderr);
       final controller = await makeController(runner);

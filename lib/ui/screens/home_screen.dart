@@ -1992,14 +1992,6 @@ class _RepositoryWorkspace extends StatelessWidget {
                 onBisectSkip: () => onBisectAction('skip'),
                 onBisectReset: () => onBisectAction('reset'),
               ),
-              if (tab.offlineNotice != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                  child: AppInlineMessage(
-                    tab.offlineNotice!,
-                    kind: AppMessageKind.warning,
-                  ),
-                ),
               if (tab.lastError != null)
                 Padding(
                   padding: const EdgeInsets.all(8),

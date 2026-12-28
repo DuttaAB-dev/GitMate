@@ -185,7 +185,8 @@ class _FileStatusTableState extends State<FileStatusTable> {
     final color = theme.colorScheme.tertiary;
     return Container(
       key: const Key('offline_banner'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      // 6 on the right: the close button adds 4 around its icon.
+      padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
       color: color.withValues(alpha: 0.12),
       child: Row(
         children: [
@@ -202,9 +203,28 @@ class _FileStatusTableState extends State<FileStatusTable> {
               ),
             ),
           ),
+          const SizedBox(width: 8),
           TextButton(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: const Size(0, 24),
+            ),
             onPressed: tab.isBusy ? null : () => controller.refreshTab(tab),
             child: const Text('Retry', style: TextStyle(fontSize: 12)),
+          ),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: 'Dismiss',
+            iconSize: 16,
+            padding: EdgeInsets.zero,
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            constraints: const BoxConstraints.tightFor(width: 24, height: 24),
+            icon: const Icon(Icons.close),
+            onPressed: () => controller.dismissOfflineNotice(tab),
           ),
         ],
       ),

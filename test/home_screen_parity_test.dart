@@ -104,4 +104,47 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('an unreachable remote is shown once and can be dismissed', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final controller = GitController(
+      gitService: GitService(runner: _FakeGitRunner()),
+    );
+    addTearDown(controller.dispose);
+    final tmp = Directory.systemTemp.createTempSync('sgc_offline_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+
+    await controller.openRepository(tmp.path);
+    final tab = controller.activeTab!;
+    tab.offlineNotice = 'Remote unreachable (https://x.test/).\nfatal: no route';
+    await tester.pumpWidget(SmartGitApp(controller: controller));
+    await tester.pump();
+
+    final notice = find.textContaining('Remote unreachable');
+    final banner = find.byKey(const Key('offline_banner'));
+    expect(notice, findsOneWidget);
+
+    // The icons at both ends are equally far from the bar's edges.
+    final bar = tester.getRect(banner);
+    final icon = tester.getRect(
+      find.descendant(of: banner, matching: find.byIcon(Icons.cloud_off)),
+    );
+    final close = find.descendant(
+      of: banner,
+      matching: find.byIcon(Icons.close),
+    );
+    final closeRect = tester.getRect(close);
+    expect(icon.left - bar.left, bar.right - closeRect.right);
+    expect(icon.top - bar.top, bar.bottom - icon.bottom);
+    expect(icon.top - bar.top, icon.left - bar.left);
+
+    await tester.tap(close);
+    await tester.pump();
+    expect(notice, findsNothing);
+  });
 }

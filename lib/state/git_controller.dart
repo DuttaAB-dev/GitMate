@@ -163,6 +163,10 @@ class RepoTabState {
 
   String? offlineNotice;
 
+  /// Set when the user closes [offlineNotice]: background fetches then stay
+  /// quiet until the remote responds or the user contacts it again.
+  bool offlineNoticeDismissed = false;
+
   /// Optional cached combined diff paths when viewing multiple files.
   List<String>? combinedDiffPaths;
 
@@ -2176,10 +2180,11 @@ class GitController extends ChangeNotifier {
       if (res.cancelled || res.timedOut) return;
       tab.autoFetchFailed = false;
       tab.offlineNotice = null;
+      tab.offlineNoticeDismissed = false;
       await refreshTab(tab);
     } on GitException catch (e) {
       tab.autoFetchFailed = true;
-      if (e.isNetworkError) {
+      if (e.isNetworkError && !tab.offlineNoticeDismissed) {
         tab.offlineNotice = e.message;
       }
       _notify();
@@ -2189,6 +2194,12 @@ class GitController extends ChangeNotifier {
     } finally {
       _autoFetchInFlight.remove(tab.repoRoot);
     }
+  }
+
+  void dismissOfflineNotice(RepoTabState tab) {
+    tab.offlineNotice = null;
+    tab.offlineNoticeDismissed = true;
+    _notify();
   }
 
   Future<GitAuthCredential?> _promptAuthShared(
@@ -2232,6 +2243,7 @@ class GitController extends ChangeNotifier {
       );
     }
 
+    tab?.offlineNoticeDismissed = false;
     var hostKeyTried = false;
     while (true) {
       try {

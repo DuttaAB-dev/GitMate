@@ -27,6 +27,7 @@ Settled with the user. Don't change these without asking. Where this file and `d
 - The status column is a two-letter `XY` badge (index, worktree). The SVN client's single letter was offered and declined.
 - Double-click expands the diff in place, as in the SVN client. It does not open a new tab.
 - Columns resize independently. The vertical scrollbar spans only the rows, not the header.
+- An unreachable remote shows one slim bar above the table with Retry and a close button. Once closed, background fetches don't bring it back; a fetch, pull or push by the user does.
 
 ## Commit graph
 - Its table behaves like the file table: hover, alternating rows, outline under an open context menu, resizable columns, sideways scrolling. Both use `table_parts.dart`. There is no line between rows, as it would cut through the graph.
