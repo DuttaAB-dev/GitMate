@@ -305,6 +305,37 @@ List<Widget> _splitMenuItems(
   };
 }
 
+/// The visible toolbar buttons as they are right now.
+List<ToolbarEntry> toolbarEntries(
+  BuildContext context,
+  GitController controller,
+  ToolbarActions actions,
+) => [
+  for (final item in ToolbarItem.values)
+    if (controller.isToolbarItemVisible(item))
+      () {
+        final (tooltip, onPressed) = describeToolbarItem(
+          item,
+          controller,
+          actions,
+        );
+        final (label, name, icon) = _toolbarItemFace(item, controller);
+        return ToolbarEntry(
+          group: item.group,
+          icon: icon,
+          label: label,
+          name: name,
+          tooltip: tooltip,
+          onPressed: onPressed,
+          selected:
+              item == ToolbarItem.graph &&
+              (controller.activeTab?.showLogView ?? false),
+          accentColor: _accent(item, Theme.of(context)),
+          dropdownItems: _splitMenuItems(item, actions, context, controller),
+        );
+      }(),
+];
+
 /// Main action toolbar shown as its own row. Which buttons appear, and
 /// whether labels are shown, is configurable (right-click the toolbar,
 /// View > Toolbar, or Settings); it can also move onto the menu bar
@@ -321,222 +352,36 @@ class TopToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final tab = controller.activeTab;
-    final iconsOnly = controller.toolbarStyle == ToolbarStyle.iconsOnly;
-
-    final children = <Widget>[];
-    int? lastGroup;
-    for (final item in ToolbarItem.values) {
-      if (!controller.isToolbarItemVisible(item)) continue;
-      if (lastGroup != null && item.group != lastGroup) {
-        children.add(_ToolbarDivider(height: iconsOnly ? 20 : 28));
-      }
-      lastGroup = item.group;
-      final (tooltip, onPressed) = describeToolbarItem(
-        item,
-        controller,
-        actions,
-      );
-      final (label, _, icon) = _toolbarItemFace(item, controller);
-      final menuItems = onPressed == null
-          ? const <Widget>[]
-          : _splitMenuItems(item, actions, context, controller);
-      children.add(
-        _ToolbarButton(
-          icon: icon,
-          label: label,
-          tooltip: tooltip,
-          showLabel: !iconsOnly,
-          selected: item == ToolbarItem.graph && (tab?.showLogView ?? false),
-          accentColor: _accent(item, theme),
-          onPressed: onPressed,
-          dropdownItems: menuItems,
-        ),
-      );
-    }
-
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onSecondaryTapDown: (d) =>
-          showToolbarCustomizeMenu(context, controller, d.globalPosition),
-      child: Container(
-        height: iconsOnly ? 36 : 52,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: theme.cardColor,
-          border: Border(bottom: BorderSide(color: theme.dividerColor)),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(children: children),
-              ),
-            ),
-            const SizedBox(width: 8),
-            if (tab != null) BranchChip(controller: controller, tab: tab),
-          ],
-        ),
-      ),
+    return AppToolbar(
+      entries: toolbarEntries(context, controller, actions),
+      showLabels: controller.toolbarStyle != ToolbarStyle.iconsOnly,
+      onCustomize: (position) =>
+          showToolbarCustomizeMenu(context, controller, position),
+      trailing: tab == null
+          ? null
+          : BranchChip(controller: controller, tab: tab),
     );
   }
 }
 
-/// Toolbar buttons as compact icons on the menu bar row. Buttons that don't
-/// fit the available width collapse, from the end, into a "more" button that
-/// lists them in a menu, so nothing becomes unreachable on narrow windows.
-/// Right-click customizes the toolbar, as on the toolbar row.
+/// Toolbar buttons as compact icons on the menu bar row.
 class MenuBarToolbarStrip extends StatelessWidget {
   const MenuBarToolbarStrip({
     super.key,
     required this.controller,
     required this.actions,
-    this.buttonSize = 28,
   });
 
   final GitController controller;
   final ToolbarActions actions;
-  final double buttonSize;
-
-  static const double _dividerWidth = 13;
-  static const double _leadingDividerWidth = 13;
-
-  /// Smallest useful width: the leading divider plus the overflow button.
-  static double minWidthFor(double buttonSize) =>
-      _leadingDividerWidth + buttonSize;
-
-  /// Width the strip needs to show every visible button without overflow.
-  static double fullWidthFor(GitController controller, double buttonSize) {
-    final items = ToolbarItem.values.where(controller.isToolbarItemVisible);
-    if (items.isEmpty) return 0;
-    var width = _leadingDividerWidth;
-    int? lastGroup;
-    for (final item in items) {
-      if (lastGroup != null && item.group != lastGroup) width += _dividerWidth;
-      lastGroup = item.group;
-      width += buttonSize;
-    }
-    return width;
-  }
 
   @override
-  Widget build(BuildContext context) {
-    final items = ToolbarItem.values
-        .where(controller.isToolbarItemVisible)
-        .toList();
-    if (items.isEmpty) return const SizedBox.shrink();
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final maxWidth = constraints.maxWidth;
-        final full = fullWidthFor(controller, buttonSize);
-
-        // Decide how many buttons fit, reserving room for the overflow
-        // button when not all do.
-        var shown = items.length;
-        if (full > maxWidth) {
-          var width = _leadingDividerWidth + buttonSize; // overflow button
-          int? lastGroup;
-          shown = 0;
-          for (final item in items) {
-            final extra =
-                buttonSize +
-                (lastGroup != null && item.group != lastGroup
-                    ? _dividerWidth
-                    : 0);
-            if (width + extra > maxWidth) break;
-            width += extra;
-            lastGroup = item.group;
-            shown++;
-          }
-        }
-        final visible = items.take(shown).toList();
-        final overflow = items.skip(shown).toList();
-
-        final children = <Widget>[
-          const _ToolbarDivider(height: 16, horizontalMargin: 6),
-        ];
-        int? lastGroup;
-        for (final item in visible) {
-          if (lastGroup != null && item.group != lastGroup) {
-            children.add(
-              const _ToolbarDivider(height: 16, horizontalMargin: 6),
-            );
-          }
-          lastGroup = item.group;
-          final (tooltip, onPressed) = describeToolbarItem(
-            item,
-            controller,
-            actions,
-          );
-          final (_, name, icon) = _toolbarItemFace(item, controller);
-          children.add(
-            _CompactToolbarButton(
-              size: buttonSize,
-              icon: icon,
-              tooltip: '$name — $tooltip',
-              selected:
-                  item == ToolbarItem.graph &&
-                  (controller.activeTab?.showLogView ?? false),
-              accentColor: _accent(item, Theme.of(context)),
-              onPressed: onPressed,
-            ),
-          );
-        }
-        if (overflow.isNotEmpty) {
-          children.add(
-            Builder(
-              builder: (buttonContext) => _CompactToolbarButton(
-                size: buttonSize,
-                icon: Icons.keyboard_double_arrow_right,
-                tooltip: 'More toolbar buttons',
-                onPressed: () {
-                  final box = buttonContext.findRenderObject() as RenderBox;
-                  final pos = box.localToGlobal(Offset(0, box.size.height));
-                  ContextMenuHost.maybeOf(buttonContext)?.show(pos, [
-                    for (final item in overflow)
-                      () {
-                        final (_, onPressed) = describeToolbarItem(
-                          item,
-                          controller,
-                          actions,
-                        );
-                        final (_, name, icon) = _toolbarItemFace(
-                          item,
-                          controller,
-                        );
-                        return ContextMenuItem(
-                          label: name,
-                          icon: icon,
-                          onPressed: onPressed,
-                        );
-                      }(),
-                  ]);
-                },
-              ),
-            ),
-          );
-        }
-
-        return GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onSecondaryTapDown: (d) =>
-              showToolbarCustomizeMenu(context, controller, d.globalPosition),
-          // Clips rather than overflows if squeezed below the overflow
-          // button's width (the title bar keeps room for it, so this only
-          // happens in degenerate layouts).
-          child: UnconstrainedBox(
-            constrainedAxis: Axis.vertical,
-            alignment: AlignmentDirectional.centerStart,
-            clipBehavior: Clip.hardEdge,
-            child: Row(mainAxisSize: MainAxisSize.min, children: children),
-          ),
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => CompactToolbarStrip(
+    entries: toolbarEntries(context, controller, actions),
+    onCustomize: (position) =>
+        showToolbarCustomizeMenu(context, controller, position),
+  );
 }
 
 /// Context menu for showing/hiding toolbar buttons, choosing where the
@@ -655,178 +500,6 @@ class BranchBadge extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _ToolbarDivider extends StatelessWidget {
-  const _ToolbarDivider({required this.height, this.horizontalMargin = 6});
-
-  final double height;
-  final double horizontalMargin;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 1,
-      height: height,
-      margin: EdgeInsets.symmetric(horizontal: horizontalMargin),
-      color: Theme.of(context).dividerColor,
-    );
-  }
-}
-
-class _CompactToolbarButton extends StatelessWidget {
-  const _CompactToolbarButton({
-    required this.size,
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-    this.selected = false,
-    this.accentColor,
-  });
-
-  final double size;
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onPressed;
-  final bool selected;
-  final Color? accentColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final enabled = onPressed != null;
-    final primary = theme.colorScheme.primary;
-    final color = !enabled
-        ? theme.disabledColor
-        : (selected
-            ? primary
-            : (accentColor ??
-                theme.colorScheme.onSurface.withValues(alpha: 0.85)));
-    return Tooltip(
-      message: tooltip,
-      waitDuration: const Duration(milliseconds: 400),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: selected ? primary.withValues(alpha: 0.14) : null,
-          borderRadius: BorderRadius.circular(AppRadii.control),
-        ),
-        child: HoverSurface(
-          onTap: onPressed,
-          child: SizedBox(
-            width: size,
-            height: size,
-            child: Icon(icon, size: 17, color: color),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ToolbarButton extends StatelessWidget {
-  const _ToolbarButton({
-    required this.icon,
-    required this.label,
-    required this.tooltip,
-    required this.onPressed,
-    required this.showLabel,
-    this.selected = false,
-    this.accentColor,
-    this.dropdownItems = const [],
-  });
-
-  final IconData icon;
-  final String label;
-  final String tooltip;
-  final VoidCallback? onPressed;
-  final bool showLabel;
-  final bool selected;
-  final Color? accentColor;
-  final List<Widget> dropdownItems;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = onPressed != null;
-    final theme = Theme.of(context);
-    final primary = theme.colorScheme.primary;
-    final color = !enabled
-        ? theme.disabledColor
-        : (selected
-            ? primary
-            : (accentColor ?? theme.colorScheme.onSurface));
-
-    final mainButton = Tooltip(
-      message: showLabel ? tooltip : '$label — $tooltip',
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: selected ? primary.withValues(alpha: 0.14) : null,
-          borderRadius: BorderRadius.circular(AppRadii.control),
-        ),
-        child: HoverSurface(
-          onTap: onPressed,
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: showLabel ? 8 : 7,
-              vertical: 5,
-            ),
-            child: showLabel
-                ? Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(icon, size: 18, color: color),
-                      const SizedBox(height: 2),
-                      Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight:
-                              selected ? FontWeight.w600 : FontWeight.w500,
-                          color: !enabled
-                              ? theme.disabledColor
-                              : (selected
-                                  ? primary
-                                  : theme.colorScheme.onSurface),
-                        ),
-                      ),
-                    ],
-                  )
-                : Icon(icon, size: 18, color: color),
-          ),
-        ),
-      ),
-    );
-
-    if (dropdownItems.isEmpty) return mainButton;
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        mainButton,
-        Builder(
-          builder: (arrowCtx) => HoverSurface(
-            onTap: enabled
-                ? () {
-                    final box = arrowCtx.findRenderObject() as RenderBox;
-                    final pos = box.localToGlobal(Offset(0, box.size.height));
-                    ContextMenuHost.maybeOf(arrowCtx)?.show(pos, dropdownItems);
-                  }
-                : null,
-            child: SizedBox(
-              width: 16,
-              height: showLabel ? 42 : 28,
-              child: Icon(
-                Icons.arrow_drop_down,
-                size: 14,
-                color: enabled
-                    ? theme.colorScheme.onSurface.withValues(alpha: 0.75)
-                    : theme.disabledColor,
-              ),
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

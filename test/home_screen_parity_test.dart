@@ -123,7 +123,7 @@ void main() {
       find.byKey(const Key('titlebar_settings_button')),
     );
     final places = {
-      'title': tester.getCenter(inBar(find.byType(WindowDragArea)).last),
+      'title': tester.getCenter(inBar(find.byType(WindowDragRegion)).last),
       'menu': tester.getCenter(inBar(find.text('Branch'))),
       'settings': settings.center,
       'close': tester.getCenter(inBar(find.byTooltip('Close'))),

@@ -11,14 +11,14 @@ Where to look for what. Paths marked **kit** are in `../Smart-VCS-Kit`. No line 
 | Dock rules and saved layout: which pane is where, minimized, sizes | **kit** `lib/src/layout/pane_layout_model.dart` |
 | This app's panes and their default places | `lib/models/dock_panes.dart` |
 | Status bar text | `lib/ui/widgets/status_info.dart`, **kit** `lib/src/diff/diff_status_bar.dart` |
-| Workspace tabs (repo, editor, diff) | `lib/ui/widgets/workspace_tab_bar.dart` |
-| Title bar and window buttons | `lib/ui/widgets/window_title_bar.dart` |
+| Workspace tabs (repo, editor, diff) | **kit** `lib/src/widgets/workspace_tab_strip.dart`, connected in `lib/ui/widgets/workspace_tab_bar.dart` |
+| Title bar and window buttons | **kit** `lib/src/window/app_title_bar.dart`, `lib/src/window/window_buttons.dart`. Connected in `lib/ui/widgets/window_title_bar.dart` |
 | Icon of the button that hides or shows a dock | **kit** `lib/src/layout/dock_toggle.dart` |
 | Menus; menu entry classes | `lib/ui/widgets/app_menu_bar.dart`; **kit** `lib/src/widgets/app_menu_model.dart` |
-| Toolbar | `lib/ui/widgets/top_toolbar.dart`, `lib/models/toolbar_models.dart` |
+| Toolbar: this app's buttons and menus; look and overflow | `lib/ui/widgets/top_toolbar.dart`, `lib/models/toolbar_models.dart`; **kit** `lib/src/widgets/app_toolbar.dart` |
 | Shortcuts: this app's commands; overrides and conflicts; edit dialog | `lib/models/shortcut_models.dart`; **kit** `lib/src/shortcuts/shortcut_bindings.dart`; `lib/src/shortcuts/key_binding_editor_dialog.dart` |
 | Welcome view | `lib/ui/widgets/welcome_view.dart` |
-| Settings window | `lib/ui/screens/settings_window_screen.dart` |
+| Settings window; page layout and Shortcuts page | `lib/ui/screens/settings_window_screen.dart`; **kit** `lib/src/widgets/app_settings_page.dart` |
 | Theme, accent colours, fonts | **kit** `lib/src/theme/app_theme.dart` |
 
 ## Panes and views

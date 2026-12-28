@@ -8,7 +8,6 @@ import '../../models/toolbar_models.dart';
 import '../../services/git_service.dart';
 import '../../services/window_channel.dart';
 import '../../state/git_controller.dart';
-import '../widgets/window_title_bar.dart';
 
 /// Full-page tabbed Settings screen covering all D5 tabs and options.
 /// Rendered in its own OS window (`--window=settings`) or as an in-app modal.
@@ -63,7 +62,6 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
     SettingsWindowScreen.pages.length - 1,
   );
   final _shortcutFilterCtrl = TextEditingController();
-  String _shortcutFilter = '';
 
   late final TextEditingController _gitPathCtrl;
   late final TextEditingController _defaultCloneCtrl;
@@ -398,8 +396,11 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
           body: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _SettingsTitleBar(
-                controller: widget.controller,
+              SecondaryTitleBar(
+                title: 'Settings — Smart Git Client',
+                icon: Icons.settings,
+                closeTooltip: 'Close Settings',
+                controlsPosition: widget.controller.windowControlsPosition,
                 windowService: _windowService,
                 isStandaloneWindow: widget.isStandaloneWindow,
                 onClose: _closeWindow,
@@ -424,7 +425,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
                     5 => _buildEditorTab(),
                     6 => widget.hostingPageBuilder?.call(context) ??
                         _buildHostingPlaceholderTab(),
-                    _ => _buildShortcutsTab(theme, caps),
+                    _ => _buildShortcutsTab(caps),
                   },
                 ),
               ),
@@ -459,53 +460,10 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
     );
   }
 
-  Widget _buildPage(List<Widget> groups) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const maxWidth = 760.0;
-        final side = ((constraints.maxWidth - maxWidth) / 2).clamp(
-          20.0,
-          double.infinity,
-        );
-        return ListView(
-          padding: EdgeInsets.fromLTRB(side, 20, side, 24),
-          children: [
-            for (final (i, group) in groups.indexed) ...[
-              if (i > 0) const SizedBox(height: 22),
-              group,
-            ],
-          ],
-        );
-      },
-    );
-  }
-
   Widget _control(Widget child) => ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: _controlWidth),
     child: child,
   );
-
-  Widget _fieldWithButtons({
-    required TextEditingController controller,
-    required String hintText,
-    required ValueChanged<String> onSubmitted,
-    required List<Widget> buttons,
-    TextStyle? style,
-  }) {
-    return Row(
-      children: [
-        Expanded(
-          child: TextField(
-            controller: controller,
-            style: style ?? const TextStyle(fontSize: 12.5),
-            decoration: InputDecoration(hintText: hintText),
-            onSubmitted: onSubmitted,
-          ),
-        ),
-        for (final b in buttons) ...[const SizedBox(width: 6), b],
-      ],
-    );
-  }
 
   // ---------------------------------------------------------------------------
   // Tab 1: General
@@ -515,7 +473,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
     final c = widget.controller;
     final recents = c.recentRepositories;
     final detected = c.gitVersion != null;
-    return _buildPage([
+    return AppSettingsPage(groups: [
       AppSettingsGroup(
         title: 'Git CLI Executable',
         description:
@@ -527,7 +485,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _fieldWithButtons(
+                AppFieldWithButtons(
                   controller: _gitPathCtrl,
                   hintText: 'System auto-detect',
                   style: AppTheme.monoStyle(fontSize: 12),
@@ -576,7 +534,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
           AppSettingsRow(
             title: 'Default clone folder',
             subtitle: 'Pre-filled as the destination base in the Clone dialog.',
-            child: _fieldWithButtons(
+            child: AppFieldWithButtons(
               controller: _defaultCloneCtrl,
               hintText: 'Ask every time',
               style: AppTheme.monoStyle(fontSize: 12),
@@ -632,7 +590,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
     final detectedUi = c.systemUiFont;
     final detectedMono = c.systemMonospaceFont;
 
-    return _buildPage([
+    return AppSettingsPage(groups: [
       AppSettingsGroup(
         title: 'Theme & Typography',
         description:
@@ -669,7 +627,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
           AppSettingsRow(
             title: 'UI Font Family',
             subtitle: 'Used for menus, lists and dialogs.',
-            child: _fieldWithButtons(
+            child: AppFieldWithButtons(
               controller: _uiFontCtrl,
               hintText: detectedUi.isNotEmpty
                   ? 'System Default ($detectedUi)'
@@ -694,7 +652,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
           AppSettingsRow(
             title: 'Monospace Font Family',
             subtitle: 'Used for the diff, log, blame, editor and console.',
-            child: _fieldWithButtons(
+            child: AppFieldWithButtons(
               controller: _monoFontCtrl,
               hintText: detectedMono.isNotEmpty
                   ? 'System Default ($detectedMono)'
@@ -767,7 +725,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
 
   Widget _buildWindowAndChromeTab(ThemeData theme, WindowCapabilities caps) {
     final c = widget.controller;
-    return _buildPage([
+    return AppSettingsPage(groups: [
       AppSettingsGroup(
         title: 'Window Chrome & Menu Bar',
         children: [
@@ -934,7 +892,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
 
   Widget _buildGitTab(ThemeData theme) {
     final c = widget.controller;
-    return _buildPage([
+    return AppSettingsPage(groups: [
       AppSettingsGroup(
         title: 'Identity & Defaults (Global Git Config)',
         children: [
@@ -1294,7 +1252,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
 
   Widget _buildRepoAndDiffTab() {
     final c = widget.controller;
-    return _buildPage([
+    return AppSettingsPage(groups: [
       AppSettingsGroup(
         title: 'Diff Viewer',
         children: [
@@ -1451,7 +1409,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
     Future<void> update(EditorSettings next) =>
         _apply(() async => c.setEditorSettings(next));
 
-    return _buildPage([
+    return AppSettingsPage(groups: [
       AppSettingsGroup(
         title: 'Text Display',
         children: [
@@ -1590,7 +1548,7 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
   // ---------------------------------------------------------------------------
 
   Widget _buildHostingPlaceholderTab() {
-    return _buildPage([
+    return AppSettingsPage(groups: [
       const AppSettingsGroup(
         title: 'Hosting Providers',
         description: 'GitHub (`gh` CLI) and GitLab (`glab` CLI) integration.',
@@ -1644,130 +1602,24 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
     await _apply(widget.controller.resetAllShortcuts);
   }
 
-  Widget _buildShortcutsTab(ThemeData theme, WindowCapabilities caps) {
+  Widget _buildShortcutsTab(WindowCapabilities caps) {
     final c = widget.controller;
     final isMac = caps.platform == DesktopHostPlatform.macos;
-    final shortcuts = c.shortcuts;
-    final query = _shortcutFilter.trim().toLowerCase();
-    bool matches(AppShortcutAction a) =>
-        query.isEmpty ||
-        a.label.toLowerCase().contains(query) ||
-        shortcuts
-            .of(a)
-            .any((b) => b.label(isMacOs: isMac).toLowerCase().contains(query));
-    final muted = theme.colorScheme.onSurface.withValues(alpha: 0.5);
-
-    Widget row(AppShortcutAction action) {
-      final bindings = shortcuts.of(action);
-      final customized = shortcuts.isCustomized(action);
-      return AppSettingsRow(
-        key: ValueKey('shortcut_row_${action.name}'),
-        title: action.label,
-        subtitle: customized ? 'Customized' : null,
-        onTap: () => _editShortcut(action, isMac),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (bindings.isEmpty)
-              Text('None', style: TextStyle(fontSize: 12, color: muted))
-            else
-              for (final (i, b) in bindings.indexed) ...[
-                if (i > 0) const SizedBox(width: 6),
-                AppKeyCap(b.label(isMacOs: isMac)),
-              ],
-            const SizedBox(width: 6),
-            SizedBox(
-              width: 28,
-              child: customized
-                  ? IconButton(
-                      tooltip: 'Reset to default',
-                      icon: const Icon(Icons.restore, size: 16),
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 28,
-                        height: 28,
-                      ),
-                      onPressed: () => _apply(() => c.resetShortcut(action)),
-                    )
-                  : null,
-            ),
-            IconButton(
-              tooltip: 'Edit shortcut',
-              icon: const Icon(Icons.edit_outlined, size: 16),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-              onPressed: () => _editShortcut(action, isMac),
-            ),
+    return ShortcutSettingsPage(
+      shortcuts: c.shortcuts,
+      groups: {
+        for (final category in ShortcutCategory.values)
+          category.label: [
+            for (final a in AppShortcutAction.values)
+              if (a.category == category) a,
           ],
-        ),
-      );
-    }
-
-    final groups = <Widget>[
-      for (final category in ShortcutCategory.values)
-        if (AppShortcutAction.values
-                .where((a) => a.category == category && matches(a))
-                .toList()
-            case final actions when actions.isNotEmpty)
-          AppSettingsGroup(
-            title: category.label,
-            children: [for (final a in actions) row(a)],
-          ),
-    ];
-
-    return _buildPage([
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _shortcutFilterCtrl,
-                  style: const TextStyle(fontSize: 12.5),
-                  decoration: InputDecoration(
-                    fillColor: Theme.of(context).scaffoldBackgroundColor,
-                    hintText: 'Search commands or keys…',
-                    prefixIcon: const Icon(Icons.search, size: 16),
-                    suffixIcon: _shortcutFilter.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: 'Clear',
-                            icon: const Icon(Icons.close, size: 14),
-                            onPressed: () => setState(() {
-                              _shortcutFilterCtrl.clear();
-                              _shortcutFilter = '';
-                            }),
-                          ),
-                  ),
-                  onChanged: (v) => setState(() => _shortcutFilter = v),
-                ),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.restore, size: 16),
-                label: const Text('Reset All'),
-                onPressed: shortcuts.overrides.isEmpty
-                    ? null
-                    : _resetAllShortcuts,
-              ),
-            ],
-          ),
-        ],
-      ),
-      if (groups.isEmpty)
-        Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(
-              'No commands match "$_shortcutFilter".',
-              style: TextStyle(fontSize: 12.5, color: muted),
-            ),
-          ),
-        )
-      else
-        ...groups,
-    ]);
+      },
+      filter: _shortcutFilterCtrl,
+      isMacOs: isMac,
+      onEdit: (action) => _editShortcut(action, isMac),
+      onReset: (action) => _apply(() => c.resetShortcut(action)),
+      onResetAll: _resetAllShortcuts,
+    );
   }
 
   Widget _buildFooter(ThemeData theme) {
@@ -1800,105 +1652,5 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
         ? caps.decorationLayout
         : 'default';
     return 'Detected: $env (layout "$layout")';
-  }
-}
-
-class _SettingsTitleBar extends StatelessWidget {
-  const _SettingsTitleBar({
-    required this.controller,
-    required this.windowService,
-    required this.isStandaloneWindow,
-    required this.onClose,
-  });
-
-  final GitController controller;
-  final WindowControlService windowService;
-  final bool isStandaloneWindow;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final caps = windowService.capabilities;
-    final layout = DecorationLayout.resolve(
-      capabilities: caps,
-      positionOverride: controller.windowControlsPosition,
-      textDirection: Directionality.of(context),
-    );
-
-    Widget wrapDrag(Widget child) {
-      if (!isStandaloneWindow) return child;
-      return WindowDragArea(windowService: windowService, child: child);
-    }
-
-    final closeLeading =
-        isStandaloneWindow &&
-        !layout.hasLeadingNativeSpacer &&
-        layout.leadingButtons.contains(WindowControlButton.close);
-    final closeTrailing =
-        !isStandaloneWindow ||
-        (!layout.hasLeadingNativeSpacer && !closeLeading);
-
-    Widget closeButton({required bool leading}) {
-      if (!isStandaloneWindow) {
-        return Padding(
-          padding: const EdgeInsets.only(right: 6),
-          child: IconButton(
-            tooltip: 'Close Settings',
-            icon: const Icon(Icons.close, size: 16),
-            onPressed: onClose,
-          ),
-        );
-      }
-      return WindowControlStrip(
-        buttons: const [WindowControlButton.close],
-        platform: caps.platform,
-        isMaximized: caps.isMaximized,
-        isFocused: caps.isFocused,
-        isLeading: leading,
-        windowService: windowService,
-        onClose: onClose,
-      );
-    }
-
-    return Container(
-      height: 36,
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        border: Border(bottom: BorderSide(color: theme.dividerColor)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (isStandaloneWindow && layout.hasLeadingNativeSpacer)
-            wrapDrag(const SizedBox(width: 76, height: double.infinity))
-          else if (closeLeading)
-            closeButton(leading: true),
-          wrapDrag(
-            Padding(
-              padding: const EdgeInsets.only(left: 12, right: 8),
-              child: Icon(
-                Icons.settings,
-                size: 16,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-            ),
-          ),
-          Expanded(
-            child: wrapDrag(
-              const Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(
-                  'Settings — Smart Git Client',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          ),
-          if (closeTrailing) closeButton(leading: false),
-        ],
-      ),
-    );
   }
 }
