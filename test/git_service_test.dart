@@ -89,7 +89,9 @@ diff --git a/a.txt b/a.txt
     int writers() =>
         runner.recordedArgs.where((a) => a.first == 'hash-object').length;
 
-    test('large selections are written in parallel and staged exactly', () async {
+    Future<void> stagesLarge(
+      Future<void> Function(List<String> paths) stage,
+    ) async {
       await File(p.join(repo, 'gone.txt')).delete();
       await File(p.join(repo, 'edit.txt')).writeAsString('new\n');
       const size = GitService.parallelStageBytes ~/ 4;
@@ -102,7 +104,12 @@ diff --git a/a.txt b/a.txt
       await outside.writeAsString('outside the repository\n');
       await Link(p.join(repo, 'link')).create(outside.path);
 
-      await svc.stage(repo, ['gone.txt', 'edit.txt', 'link', ...names]);
+      await File(
+        p.join(repo, '.git', 'info', 'exclude'),
+      ).writeAsString('ignored.txt\n');
+      await File(p.join(repo, 'ignored.txt')).writeAsString('ignored\n');
+
+      await stage(['gone.txt', 'edit.txt', 'link', ...names]);
 
       if (Platform.numberOfProcessors > 2) expect(writers(), greaterThan(1));
       final (_, files) = await svc.status(repo);
@@ -115,17 +122,29 @@ diff --git a/a.txt b/a.txt
           for (final name in names) name: 'A.',
         },
       );
-      final oid = await runner.run(
-        ['hash-object', outside.path],
-        workingDirectory: repo,
-      );
-      final found = await runner.run(
-        ['cat-file', '-e', oid.stdout.trim()],
-        workingDirectory: repo,
-        allowedExitCodes: const {0, 1, 128},
-      );
-      expect(found.exitCode, isNot(0));
-    });
+      for (final path in [outside.path, 'ignored.txt']) {
+        final oid = await runner.run(
+          ['hash-object', path],
+          workingDirectory: repo,
+        );
+        final found = await runner.run(
+          ['cat-file', '-e', oid.stdout.trim()],
+          workingDirectory: repo,
+          allowedExitCodes: const {0, 1, 128},
+        );
+        expect(found.exitCode, isNot(0), reason: path);
+      }
+    }
+
+    test(
+      'large selections are written in parallel and staged exactly',
+      () => stagesLarge((paths) => svc.stage(repo, paths)),
+    );
+
+    test(
+      'stageAll writes large files in parallel and stages them exactly',
+      () => stagesLarge((_) => svc.stageAll(repo)),
+    );
 
     test('small selections use git add alone', () async {
       for (var i = 0; i < 60; i++) {

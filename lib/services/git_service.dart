@@ -285,6 +285,13 @@ class GitService {
   }
 
   Future<void> stageAll(String repoPath) async {
+    final changed = await runner.run(
+      const ['ls-files', '-m', '-o', '--exclude-standard', '-z'],
+      workingDirectory: repoPath,
+      readOnly: true,
+    );
+    final paths = {...changed.stdout.split('\x00')}..remove('');
+    if (paths.length > 1) await _writeObjects(repoPath, paths.toList());
     await runner.run(const ['add', '-A'], workingDirectory: repoPath);
   }
 
