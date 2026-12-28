@@ -260,8 +260,9 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
           );
         } else {
           final upstream = ref.upstream;
-          final remoteBranch = (upstream != null && upstream.contains('/'))
-              ? upstream.split('/').skip(1).join('/')
+          final remoteBranch =
+              upstream != null && upstream.startsWith('$remote/')
+              ? upstream.substring(remote.length + 1)
               : ref.shortName;
           await widget.controller.runCommand(
             tab,
@@ -519,7 +520,7 @@ class _RefsSidebarPaneState extends State<RefsSidebarPane> {
   String _refTooltip(GitRef ref) {
     final subject = ref.subject.trim();
     final date = ref.date;
-    final upstream = ref.upstream?.replaceFirst('refs/remotes/', '');
+    final upstream = ref.upstream;
     return [
       ref.isHead ? '${ref.shortName} (current branch)' : ref.shortName,
       if (ref.kind == GitRefKind.localBranch)

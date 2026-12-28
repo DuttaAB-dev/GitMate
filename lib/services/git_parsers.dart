@@ -263,7 +263,8 @@ class GitParsers {
       }
 
       final peeled = f[2].trim();
-      final upstream = f[3].trim();
+      // The short form (origin/main), as the names of remote branches here.
+      final upstream = f[3].trim().replaceFirst(RegExp('^refs/remotes/'), '');
       final track = f[4].trim();
       final isHead = f[5].trim() == '*';
 

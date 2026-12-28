@@ -94,6 +94,7 @@ void main() {
       expect(refs[0].isHead, isTrue);
       expect(refs[0].ahead, 2);
       expect(refs[0].behind, 1);
+      expect(refs[0].upstream, 'origin/main');
       expect(refs[1].isUpstreamGone, isTrue);
       expect(refs[2].kind, GitRefKind.remoteBranch);
       expect(refs[3].kind, GitRefKind.tag);

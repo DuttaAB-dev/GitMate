@@ -6,16 +6,17 @@ import 'git_controller.dart';
 
 /// Extension helpers for Refs Sidebar and Log & Graph View.
 extension GitControllerRefsExt on GitController {
-  /// Returns the remote name to use for [ref], falling back to the first
-  /// configured remote (preferring `origin`) or `null` if none exist.
+  /// Returns the remote name to use for [ref]: that of its upstream, else
+  /// `origin`, else the first configured remote, or `null` if none exist.
   Future<String?> resolveRemoteForRef(RepoTabState tab, GitRef ref) async {
-    final upstream = ref.upstream;
-    if (upstream != null && upstream.contains('/')) {
-      return upstream.split('/').first;
-    }
+    final upstream = ref.upstream ?? '';
     try {
       final remotes = await gitService.remotes(tab.repoRoot);
       if (remotes.isEmpty) return null;
+      // Compared by name, as a remote's name can itself contain a slash.
+      for (final r in remotes) {
+        if (upstream.startsWith('${r.name}/')) return r.name;
+      }
       for (final r in remotes) {
         if (r.name == 'origin') return r.name;
       }

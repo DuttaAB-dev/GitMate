@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_git_client/models/git_models.dart';
+import 'package:smart_git_client/services/git_parsers.dart';
 import 'package:smart_git_client/services/git_runner.dart';
 import 'package:smart_git_client/services/git_service.dart';
 import 'package:smart_git_client/state/git_controller.dart';
@@ -11,6 +12,9 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 /// Answers the commands that list stashes, worktrees and submodules.
 class _FakeGitRunner extends GitRunner {
+  /// The pushes, pulls and fetches that were run.
+  final List<String> transfers = [];
+
   @override
   Future<CommandResult> run(
     List<String> args, {
@@ -25,7 +29,14 @@ class _FakeGitRunner extends GitRunner {
     void Function(String line)? onStderrLine,
     CommandCancelToken? cancelToken,
     Duration? timeout,
-  }) async => CommandResult(
+  }) async {
+    if (const {'push', 'pull', 'fetch'}.contains(args.first)) {
+      transfers.add(args.where((a) => !a.startsWith('-')).join(' '));
+    }
+    return _answer(args);
+  }
+
+  CommandResult _answer(List<String> args) => CommandResult(
     commandLine: args.join(' '),
     exitCode: 0,
     stdout: switch (args.first) {
@@ -84,6 +95,7 @@ class _FakeGitService extends GitService {
   @override
   Future<List<GitRemote>> remotes(String repoPath) async => const [
     GitRemote(name: 'origin', fetchUrl: 'https://x.test/a.git'),
+    GitRemote(name: 'team/a', fetchUrl: 'https://x.test/b.git'),
   ];
 }
 
@@ -190,7 +202,7 @@ void main() {
           shortName: 'main',
           kind: GitRefKind.localBranch,
           sha: 'abcdef1234',
-          upstream: 'refs/remotes/origin/main',
+          upstream: 'origin/main',
           ahead: 2,
           behind: 1,
           isHead: true,
@@ -202,7 +214,7 @@ void main() {
           shortName: 'old',
           kind: GitRefKind.localBranch,
           sha: 'abcdef1234',
-          upstream: 'refs/remotes/origin/old',
+          upstream: 'origin/old',
           isUpstreamGone: true,
         ),
         const GitRef(
@@ -288,5 +300,37 @@ void main() {
     );
     await _choose(tester, 'New branch from here…');
     expect(find.widgetWithText(TextField, 'origin/dev'), findsOneWidget);
+  });
+
+  testWidgets("Push and Pull use the branch's upstream", (tester) async {
+    final service = _FakeGitService();
+    final controller = GitController(gitService: service);
+    addTearDown(controller.dispose);
+    final tab = RepoTabState(repoRoot: '/tmp/repo')
+      ..refs = GitParsers.parseRefs(
+        'refs/heads/main\x1fa1\x1f\x1frefs/remotes/origin/main\x1f\x1f*\x1f\x1f\n'
+        'refs/heads/mine\x1fa2\x1f\x1frefs/remotes/team/a/feat/x\x1f\x1f \x1f\x1f\n'
+        'refs/heads/new\x1fa3\x1f\x1f\x1f\x1f \x1f\x1f\n',
+      );
+    final transfers = (service.runner as _FakeGitRunner).transfers;
+
+    for (final (branch, action, command) in const [
+      ('main', 'Push', 'push origin main'),
+      ('main', 'Pull', 'pull origin'),
+      ('mine', 'Push', 'push team/a mine'),
+      ('mine', 'Pull', 'fetch team/a feat/x:mine'),
+      ('new', 'Push', 'push origin new'),
+    ]) {
+      // Refreshing afterwards empties the list, as the fake has no refs.
+      final refs = tab.refs;
+      await _pump(tester, RefsSidebarPane(controller: controller, tab: tab));
+      await _menu(tester, find.text(branch));
+      await _choose(tester, action);
+      expect(transfers, [command], reason: '$action $branch');
+      expect(tab.lastError, isNull);
+      transfers.clear();
+      tab.refs = refs;
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 }
