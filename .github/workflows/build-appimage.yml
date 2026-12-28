@@ -78,11 +78,11 @@ jobs:
           cache: true
 
       - name: Get dependencies
-        working-directory: Smart-Git-Client
+        working-directory: Smart-VCS-Kit
         run: flutter pub get
 
       - name: Run a real shell
-        working-directory: Smart-Git-Client
+        working-directory: Smart-VCS-Kit
         run: flutter test --no-pub test/terminal_session_test.dart
 
   build-appimage:

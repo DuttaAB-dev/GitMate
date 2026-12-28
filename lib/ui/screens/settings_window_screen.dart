@@ -8,7 +8,6 @@ import '../../models/toolbar_models.dart';
 import '../../services/git_service.dart';
 import '../../services/window_channel.dart';
 import '../../state/git_controller.dart';
-import '../dialogs/shortcut_editor_dialog.dart';
 import '../widgets/window_title_bar.dart';
 
 /// Full-page tabbed Settings screen covering all D5 tabs and options.
@@ -1618,11 +1617,16 @@ class _SettingsWindowScreenState extends State<SettingsWindowScreen> {
   // ---------------------------------------------------------------------------
 
   Future<void> _editShortcut(AppShortcutAction action, bool isMacOs) async {
-    final saved = await showShortcutEditor(
+    final saved = await showKeyBindingEditor(
       context,
-      controller: widget.controller,
+      shortcuts: widget.controller.shortcuts,
       action: action,
       isMacOs: isMacOs,
+      onSave: (bindings) => widget.controller.setShortcutBindings(
+        action,
+        bindings,
+        isMacOs: isMacOs,
+      ),
     );
     if (saved) await _notifyMainWindow();
   }

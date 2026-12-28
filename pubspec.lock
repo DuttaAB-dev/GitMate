@@ -228,7 +228,7 @@ packages:
     source: sdk
     version: "0.0.0"
   flutter_pty2:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: flutter_pty2
       sha256: e8a4461144bafa828803e475424ef11be33ebac03362119ee561ec8a77f62983
@@ -666,7 +666,7 @@ packages:
     source: hosted
     version: "1.1.0"
   xterm2:
-    dependency: "direct main"
+    dependency: "direct dev"
     description:
       name: xterm2
       sha256: "712b3a75685fee29a7f536f8cff51dc2558c279a804ab4e4ca94a7fa02b1f7d4"

@@ -4,7 +4,7 @@ import 'package:smart_git_client/models/shortcut_models.dart';
 
 void main() {
   test('default shortcuts include D6 Git bindings', () {
-    const map = ShortcutMap();
+    const map = defaultShortcuts;
     expect(
       map.labelOf(AppShortcutAction.commit, isMacOs: false),
       'Ctrl+K',
@@ -24,7 +24,7 @@ void main() {
   });
 
   test('withBindings removes conflicting keys from other actions', () {
-    const map = ShortcutMap();
+    const map = defaultShortcuts;
     const conflict = KeyBinding(LogicalKeyboardKey.keyK, primary: true);
     final updated = map.withBindings(
       AppShortcutAction.graph,
@@ -38,13 +38,13 @@ void main() {
   });
 
   test('ShortcutMap round-trips JSON and resets cleanly', () {
-    const map = ShortcutMap();
+    const map = defaultShortcuts;
     final updated = map.withBindings(
       AppShortcutAction.graph,
       const [KeyBinding(LogicalKeyboardKey.keyH, primary: true, shift: true)],
       isMacOs: false,
     );
-    final decoded = ShortcutMap.fromJson(updated.toJson());
+    final decoded = ShortcutMap.fromJson(AppShortcutAction.values, updated.toJson());
     expect(
       decoded.labelOf(AppShortcutAction.graph, isMacOs: false),
       'Ctrl+Shift+H',

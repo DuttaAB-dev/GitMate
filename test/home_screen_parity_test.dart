@@ -9,7 +9,6 @@ import 'package:smart_git_client/services/git_runner.dart';
 import 'package:smart_git_client/services/git_service.dart';
 import 'package:smart_git_client/services/window_channel.dart';
 import 'package:smart_git_client/state/git_controller.dart';
-import 'package:smart_git_client/ui/widgets/error_details.dart';
 import 'package:smart_git_client/ui/widgets/window_title_bar.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 

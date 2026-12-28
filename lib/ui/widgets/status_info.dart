@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../../state/git_controller.dart';
-import 'file_editor_view.dart';
 
 /// Status bar text for the active workspace tab: branch, path and change count
 /// for repositories, cursor and encoding for editors.
@@ -40,7 +39,7 @@ class StatusInfo extends StatelessWidget {
           ),
           if (editor != null) ...[
             const SizedBox(width: 12),
-            EditorStatusItems(
+            TextEditorStatus(
               key: ObjectKey(editor),
               editor: editor,
               settings: controller.editorSettings,

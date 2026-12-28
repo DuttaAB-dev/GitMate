@@ -6,7 +6,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smart_git_client/services/git_runner.dart';
 import 'package:smart_git_client/services/git_service.dart';
 import 'package:smart_git_client/services/preferences_service.dart';
-import 'package:smart_git_client/services/terminal_session.dart';
 import 'package:smart_git_client/state/git_controller.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import 'package:xterm2/xterm.dart';

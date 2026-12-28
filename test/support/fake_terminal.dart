@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:smart_git_client/services/terminal_session.dart';
+import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 /// Stands in for real shells, so widget tests never start processes.
 class FakeTerminals {

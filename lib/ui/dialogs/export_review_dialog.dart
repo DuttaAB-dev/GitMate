@@ -7,7 +7,6 @@ import 'package:path/path.dart' as p;
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../../models/git_models.dart';
-import '../../services/review_export.dart';
 import '../../state/git_controller.dart';
 
 enum ReviewScope {
@@ -46,7 +45,7 @@ Future<void> showExportReviewDialog(
 /// Returns the written paths.
 Future<List<String>> writeReviewExportFiles(
   String basePath,
-  ReviewExport export, {
+  ReviewDocument export, {
   bool html = false,
   bool markdown = false,
 }) async {
@@ -57,9 +56,9 @@ Future<List<String>> writeReviewExportFiles(
     written.add(path);
   }
 
-  await write('patch', buildReviewPatch(export));
-  if (html) await write('html', buildReviewHtml(export));
-  if (markdown) await write('md', buildReviewMarkdown(export));
+  await write('patch', reviewDocumentToPatch(export));
+  if (html) await write('html', reviewDocumentToHtml(export));
+  if (markdown) await write('md', reviewDocumentToMarkdown(export));
   return written;
 }
 
@@ -92,7 +91,7 @@ class _ExportReviewDialogState extends State<ExportReviewDialog> {
   bool _html = true;
   bool _markdown = false;
 
-  ReviewExport? _export;
+  ReviewDocument? _export;
   bool _loading = true;
   bool _saving = false;
   String? _error;
@@ -169,7 +168,7 @@ class _ExportReviewDialogState extends State<ExportReviewDialog> {
   }
 
   /// The export as it will be written: scope + ticked files + texts.
-  ReviewExport? get _final {
+  ReviewDocument? get _final {
     final export = _export;
     if (export == null) return null;
     return export.copyWith(
@@ -202,7 +201,7 @@ class _ExportReviewDialogState extends State<ExportReviewDialog> {
   Future<void> _copyPatch() async {
     final export = _final;
     if (export == null) return;
-    await Clipboard.setData(ClipboardData(text: buildReviewPatch(export)));
+    await Clipboard.setData(ClipboardData(text: reviewDocumentToPatch(export)));
     if (mounted) {
       DesktopUtils.showToast(context, 'Patch copied to the clipboard.');
     }
@@ -212,7 +211,7 @@ class _ExportReviewDialogState extends State<ExportReviewDialog> {
     final export = _final;
     if (export == null) return;
     final location = await getSaveLocation(
-      suggestedName: '${suggestedReviewFileBaseName(export)}.patch',
+      suggestedName: '${suggestedReviewDocumentName(export)}.patch',
       acceptedTypeGroups: const [
         XTypeGroup(label: 'Patch', extensions: ['patch', 'diff']),
       ],
@@ -462,7 +461,7 @@ class _ExportReviewDialogState extends State<ExportReviewDialog> {
         for (final f in export.files)
           Builder(
             builder: (_) {
-              final stats = reviewFileStats(f);
+              final stats = reviewedFileStats(f);
               final entry = widget.tab.entryFor(f.path);
               final code = Text(
                 f.statusCode,

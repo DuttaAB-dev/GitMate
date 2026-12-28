@@ -8,7 +8,7 @@ import 'package:smart_git_client/services/git_runner.dart';
 import 'package:smart_git_client/services/git_service.dart';
 import 'package:smart_git_client/services/git_service_advanced.dart';
 import 'package:smart_git_client/state/git_controller.dart';
-import 'package:smart_git_client/ui/widgets/error_details.dart';
+import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 void main() {
   group('Task 1: ChangeSignal channels on GitController', () {

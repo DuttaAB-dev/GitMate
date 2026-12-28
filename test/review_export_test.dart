@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import 'package:smart_git_client/services/review_export.dart';
 import 'package:smart_git_client/ui/dialogs/review_patch_viewer_dialog.dart';
 
@@ -16,7 +17,7 @@ index 1111111..2222222 100644
  line3
 ''';
 
-  final export = ReviewExport(
+  final export = gitReviewDocument(
     title: 'Fix login <edge>',
     description: 'Details line 1\nDetails line 2',
     author: 'Alice <alice@example.com>',
@@ -25,7 +26,7 @@ index 1111111..2222222 100644
     baseSha: 'abcdef1234567890',
     createdAt: DateTime.utc(2026, 12, 22, 9, 5),
     files: const [
-      ReviewFileChange(
+      ReviewedFile(
         path: 'lib/a.dart',
         statusCode: 'M',
         diff: sampleDiff,
@@ -33,22 +34,22 @@ index 1111111..2222222 100644
     ],
   );
 
-  test('reviewFileStats counts added and removed lines', () {
-    final stats = reviewFileStats(export.files.first);
+  test('reviewedFileStats counts added and removed lines', () {
+    final stats = reviewedFileStats(export.files.first);
     expect(stats.added, 2);
     expect(stats.removed, 1);
     expect(stats.isBinary, isFalse);
   });
 
-  test('suggestedReviewFileBaseName uses repo name, short sha, and date', () {
+  test('suggestedReviewDocumentName uses repo name, short sha, and date', () {
     expect(
-      suggestedReviewFileBaseName(export),
+      suggestedReviewDocumentName(export),
       'review-my-repo-abcdef1-20261222-0905',
     );
   });
 
-  test('buildReviewPatch writes commented metadata and git apply hint', () {
-    final patch = buildReviewPatch(export);
+  test('reviewDocumentToPatch writes commented metadata and git apply hint', () {
+    final patch = reviewDocumentToPatch(export);
     expect(patch, contains('# Review: Fix login <edge>'));
     expect(patch, contains('# Branch:      feat/login'));
     expect(patch, contains('git apply <this file>'));
@@ -58,15 +59,15 @@ index 1111111..2222222 100644
     expect(header, isNot(contains('diff --git')));
   });
 
-  test('buildReviewMarkdown escapes inline markup and includes diff fence', () {
-    final md = buildReviewMarkdown(export);
+  test('reviewDocumentToMarkdown escapes inline markup and includes diff fence', () {
+    final md = reviewDocumentToMarkdown(export);
     expect(md, contains('# Review: Fix login \\<edge\\>'));
     expect(md, contains('```diff'));
     expect(md, contains('+added3'));
   });
 
-  test('buildReviewHtml escapes HTML entities safely', () {
-    final html = buildReviewHtml(export);
+  test('reviewDocumentToHtml escapes HTML entities safely', () {
+    final html = reviewDocumentToHtml(export);
     expect(html, contains('<!DOCTYPE html>'));
     expect(html, contains('&lt;edge&gt;'));
     expect(html, contains('class="add"'));

@@ -6,8 +6,6 @@ import '../../models/git_models.dart';
 import '../../services/git_service_advanced.dart';
 import '../../state/git_controller.dart';
 import '../screens/settings_window_screen.dart';
-import '../widgets/console_pane.dart';
-import '../widgets/terminal_pane.dart';
 import 'export_review_dialog.dart';
 import 'file_action_dialogs.dart';
 import 'folder_actions.dart';
@@ -444,7 +442,7 @@ List<AppMenuSearchItem> _consoleAndTerminalItems(
         label: 'Copy Console Log',
         icon: Icons.copy,
         description: "Copy this repository's Git command log.",
-        onPressed: hasLog ? () => copyConsoleLog(tab) : null,
+        onPressed: hasLog ? () => copyCommandLog(tab.commandLog) : null,
       ),
       AppMenuCommand(
         label: 'Clear Console',

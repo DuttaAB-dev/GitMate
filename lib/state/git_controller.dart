@@ -24,7 +24,6 @@ import '../services/git_service.dart';
 import '../services/git_service_advanced.dart';
 import '../services/preferences_service.dart';
 import '../services/review_export.dart';
-import '../services/terminal_session.dart';
 import '../models/dock_panes.dart';
 import 'diff_tab_state.dart';
 import 'repo_tree.dart';
@@ -159,7 +158,7 @@ class RepoTabState {
   final List<CommandLogEntry> commandLog = [];
 
   /// The terminal pane's shell, once it has been opened.
-  RepoTerminal? terminal;
+  TerminalSession? terminal;
 
   String? offlineNotice;
 
@@ -755,7 +754,7 @@ class GitController extends ChangeNotifier {
   bool _showIgnoredFiles = false;
   bool get showIgnoredFiles => _showIgnoredFiles;
 
-  ShortcutMap _shortcuts = const ShortcutMap();
+  ShortcutMap _shortcuts = defaultShortcuts;
   ShortcutMap get shortcuts => _shortcuts;
 
   EditorSettings _editorSettings = const EditorSettings();
@@ -2055,7 +2054,7 @@ class GitController extends ChangeNotifier {
   }
 
   Future<void> resetAllShortcuts() async {
-    _shortcuts = const ShortcutMap();
+    _shortcuts = defaultShortcuts;
     await _prefs?.setShortcuts(_shortcuts);
     _notify();
   }
@@ -2532,15 +2531,15 @@ class GitController extends ChangeNotifier {
     return res;
   }
 
-  Future<ReviewExport> buildReviewExport(
+  Future<ReviewDocument> buildReviewExport(
     RepoTabState tab, {
     required List<GitFileStatus> files,
     bool stagedOnly = false,
     String title = '',
     String description = '',
   }) async {
-    final changes = <ReviewFileChange>[];
-    final skipped = <ReviewSkippedItem>[];
+    final changes = <ReviewedFile>[];
+    final skipped = <ReviewSkippedFile>[];
     for (final f in files) {
       try {
         final res = stagedOnly
@@ -2554,10 +2553,10 @@ class GitController extends ChangeNotifier {
                     path: f.path,
                   );
         if (res.raw.trim().isEmpty) {
-          skipped.add(ReviewSkippedItem(f.path, 'No diff output'));
+          skipped.add(ReviewSkippedFile(f.path, 'No diff output'));
         } else {
           changes.add(
-            ReviewFileChange(
+            ReviewedFile(
               path: f.path,
               statusCode: f.xyBadge.trim(),
               diff: res.raw,
@@ -2566,7 +2565,7 @@ class GitController extends ChangeNotifier {
           );
         }
       } catch (e) {
-        skipped.add(ReviewSkippedItem(f.path, e.toString()));
+        skipped.add(ReviewSkippedFile(f.path, e.toString()));
       }
     }
     String author = '';
@@ -2580,7 +2579,7 @@ class GitController extends ChangeNotifier {
       ].join(' ');
     } catch (_) {}
 
-    return ReviewExport(
+    return gitReviewDocument(
       files: changes,
       skipped: skipped,
       createdAt: DateTime.now(),
@@ -2593,20 +2592,20 @@ class GitController extends ChangeNotifier {
     );
   }
 
-  Future<ReviewExport> buildRangeReviewExport(
+  Future<ReviewDocument> buildRangeReviewExport(
     RepoTabState tab, {
     required String revA,
     required String revB,
     String title = '',
     String description = '',
   }) async {
-    final changes = <ReviewFileChange>[];
-    final skipped = <ReviewSkippedItem>[];
+    final changes = <ReviewedFile>[];
+    final skipped = <ReviewSkippedFile>[];
     final res = await _gitService.diffRange(tab.repoRoot, revA, revB);
     if (res.raw.trim().isNotEmpty) {
       for (final file in res.files) {
         changes.add(
-          ReviewFileChange(
+          ReviewedFile(
             path: file.path,
             statusCode: 'M',
             diff: res.raw,
@@ -2615,10 +2614,10 @@ class GitController extends ChangeNotifier {
         );
       }
       if (changes.isEmpty) {
-        skipped.add(ReviewSkippedItem('$revA..$revB', 'No diff output'));
+        skipped.add(ReviewSkippedFile('$revA..$revB', 'No diff output'));
       }
     } else {
-      skipped.add(ReviewSkippedItem('$revA..$revB', 'No diff output'));
+      skipped.add(ReviewSkippedFile('$revA..$revB', 'No diff output'));
     }
     String author = '';
     try {
@@ -2631,7 +2630,7 @@ class GitController extends ChangeNotifier {
       ].join(' ');
     } catch (_) {}
 
-    return ReviewExport(
+    return gitReviewDocument(
       files: changes,
       skipped: skipped,
       createdAt: DateTime.now(),
@@ -3045,7 +3044,8 @@ class GitController extends ChangeNotifier {
   final Map<String, SavedTerminal> _savedTerminals = {};
 
   /// The terminal of [tab], created on first use.
-  RepoTerminal terminalFor(RepoTabState tab) => tab.terminal ??= RepoTerminal(
+  TerminalSession terminalFor(RepoTabState tab) => tab.terminal ??= TerminalSession(
+    programName: 'SmartGitClient',
     workingDirectory: tab.repoRoot,
     launcher: _terminalLauncher,
     onCommandSettled: () => _refreshAfterTerminal(tab),

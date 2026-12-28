@@ -43,7 +43,6 @@ import '../widgets/status_info.dart';
 import '../widgets/terminal_pane.dart';
 import '../widgets/diff_tab_view.dart';
 import '../widgets/directory_tree_pane.dart';
-import '../widgets/error_details.dart';
 import '../widgets/file_editor_view.dart';
 import '../widgets/file_status_table.dart';
 import '../widgets/hosting_settings_page.dart';

@@ -424,11 +424,11 @@ class PreferencesService {
 
   ShortcutMap getShortcuts() {
     final raw = _prefs.getString(_keyShortcuts);
-    if (raw == null || raw.isEmpty) return const ShortcutMap();
+    if (raw == null || raw.isEmpty) return defaultShortcuts;
     try {
-      return ShortcutMap.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      return ShortcutMap.fromJson(AppShortcutAction.values, jsonDecode(raw) as Map<String, dynamic>);
     } catch (_) {
-      return const ShortcutMap();
+      return defaultShortcuts;
     }
   }
 

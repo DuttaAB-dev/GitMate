@@ -1,3 +1,5 @@
+import 'package:smart_vcs_kit/smart_vcs_kit.dart';
+
 /// Classified error category for a failed `git` invocation.
 enum GitErrorKind {
   notARepository,
@@ -15,7 +17,7 @@ enum GitErrorKind {
 }
 
 /// Exception thrown when a `git` command fails.
-class GitException implements Exception {
+class GitException implements Exception, CommandFailure {
   const GitException({
     required this.kind,
     required this.message,
@@ -44,10 +46,14 @@ class GitException implements Exception {
   }
 
   final GitErrorKind kind;
+  @override
   final String message;
+  @override
   final String stderr;
   final String stdout;
+  @override
   final int exitCode;
+  @override
   final String commandLine;
 
   bool get isAuthError => kind == GitErrorKind.authFailed;
