@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import 'package:window_manager/window_manager.dart';
@@ -134,83 +135,86 @@ class WindowTitleBar extends StatelessWidget {
             color: titleBarBg,
             border: Border(bottom: BorderSide(color: theme.dividerColor)),
           ),
-          child: Row(
-            children: [
-              if (layout.hasLeadingNativeSpacer)
-                drag(const SizedBox(width: 76, height: double.infinity))
-              else if (layout.leadingButtons.isNotEmpty)
-                WindowControlStrip(
-                  buttons: layout.leadingButtons,
-                  platform: caps.platform,
-                  isMaximized: caps.isMaximized,
-                  isFocused: caps.isFocused,
-                  isLeading: true,
-                  windowService: windowService,
-                ),
-              drag(
-                Padding(
-                  padding: const EdgeInsets.only(left: 10, right: 8),
-                  child: Center(
-                    child: AppLogoMark(size: showInlineMenu ? 20 : 18),
+          child: _DragByControls(
+            windowService: windowService,
+            child: Row(
+              children: [
+                if (layout.hasLeadingNativeSpacer)
+                  drag(const SizedBox(width: 76, height: double.infinity))
+                else if (layout.leadingButtons.isNotEmpty)
+                  WindowControlStrip(
+                    buttons: layout.leadingButtons,
+                    platform: caps.platform,
+                    isMaximized: caps.isMaximized,
+                    isFocused: caps.isFocused,
+                    isLeading: true,
+                    windowService: windowService,
                   ),
-                ),
-              ),
-              if (showInlineMenu)
-                Flexible(
-                  flex: 0,
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: AppMenuBar(
-                      controller: controller,
-                      windowService: windowService,
-                      actions: menuActions,
-                      compact: true,
+                drag(
+                  Padding(
+                    padding: const EdgeInsets.only(left: 10, right: 8),
+                    child: Center(
+                      child: AppLogoMark(size: showInlineMenu ? 20 : 18),
                     ),
                   ),
                 ),
-              Expanded(
-                child: stripInTitleBar
-                    ? _ToolbarStripAndTitle(
+                if (showInlineMenu)
+                  Flexible(
+                    flex: 0,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: AppMenuBar(
                         controller: controller,
-                        actions: toolbarActions,
-                        title: titleArea,
-                      )
-                    : titleArea,
-              ),
-              if (activeTab != null && activeTab.hostingProvider != null)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: HostingStatusChip(
-                    controller: controller,
-                    tab: activeTab,
+                        windowService: windowService,
+                        actions: menuActions,
+                        compact: true,
+                      ),
+                    ),
                   ),
+                Expanded(
+                  child: stripInTitleBar
+                      ? _ToolbarStripAndTitle(
+                          controller: controller,
+                          actions: toolbarActions,
+                          title: titleArea,
+                        )
+                      : titleArea,
                 ),
-              if (showBranchInTitle)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: BranchChip(controller: controller, tab: activeTab),
+                if (activeTab != null && activeTab.hostingProvider != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: HostingStatusChip(
+                      controller: controller,
+                      tab: activeTab,
+                    ),
+                  ),
+                if (showBranchInTitle)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: BranchChip(controller: controller, tab: activeTab),
+                  ),
+                _TitleBarIconButton(
+                  key: const Key('titlebar_settings_button'),
+                  icon: Icons.settings_outlined,
+                  spinOnHover: true,
+                  tooltip: caps.platform == DesktopHostPlatform.macos
+                      ? 'Settings (⌘,)'
+                      : 'Settings (Ctrl+,)',
+                  onPressed: onSettings,
                 ),
-              _TitleBarIconButton(
-                key: const Key('titlebar_settings_button'),
-                icon: Icons.settings_outlined,
-                spinOnHover: true,
-                tooltip: caps.platform == DesktopHostPlatform.macos
-                    ? 'Settings (⌘,)'
-                    : 'Settings (Ctrl+,)',
-                onPressed: onSettings,
-              ),
-              if (layout.trailingButtons.isNotEmpty)
-                WindowControlStrip(
-                  buttons: layout.trailingButtons,
-                  platform: caps.platform,
-                  isMaximized: caps.isMaximized,
-                  isFocused: caps.isFocused,
-                  isLeading: false,
-                  windowService: windowService,
-                )
-              else
-                const SizedBox(width: 6),
-            ],
+                if (layout.trailingButtons.isNotEmpty)
+                  WindowControlStrip(
+                    buttons: layout.trailingButtons,
+                    platform: caps.platform,
+                    isMaximized: caps.isMaximized,
+                    isFocused: caps.isFocused,
+                    isLeading: false,
+                    windowService: windowService,
+                  )
+                else
+                  const SizedBox(width: 6),
+              ],
+            ),
           ),
         ),
         if (showBelowMenu)
@@ -408,6 +412,50 @@ class WindowDragArea extends StatelessWidget {
       child: child,
     );
   }
+}
+
+/// Lets the window also be moved by dragging the title bar's menus, buttons
+/// and the gaps between them. Clicks still reach the controls.
+class _DragByControls extends StatelessWidget {
+  const _DragByControls({required this.windowService, required this.child});
+
+  final WindowControlService windowService;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return RawGestureDetector(
+      behavior: HitTestBehavior.translucent,
+      excludeFromSemantics: true,
+      gestures: {
+        _ControlDragRecognizer:
+            GestureRecognizerFactoryWithHandlers<_ControlDragRecognizer>(
+              _ControlDragRecognizer.new,
+              (recognizer) => recognizer.onStart = (_) {
+                final nativeWindow = windowService.nativeWindow;
+                if (nativeWindow != null) {
+                  nativeWindow.startDragging();
+                } else {
+                  windowService.startDrag();
+                }
+              },
+            ),
+      },
+      child: child,
+    );
+  }
+}
+
+/// A mouse normally starts a drag after 2px, which would turn a slightly
+/// unsteady click on a button into a drag. This waits for GTK's distance.
+class _ControlDragRecognizer extends PanGestureRecognizer {
+  static const double _threshold = 8;
+
+  @override
+  bool hasSufficientGlobalDistanceToAccept(
+    PointerDeviceKind pointerDeviceKind,
+    double? deviceTouchSlop,
+  ) => globalDistanceMoved.abs() > _threshold;
 }
 
 /// Minimize / maximize / close buttons styled after the host platform.

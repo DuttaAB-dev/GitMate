@@ -14,6 +14,9 @@ Settled with the user. Don't change these without asking. Where this file and `d
 - The overflow dropdown for tabs that don't fit sits at the right edge of its panel.
 - The minimize button on a selected tab uses the accent colour. Unselected tabs have a hover effect.
 
+## Title bar
+- Dragging anything in the title bar moves the window, including its menus and buttons. Clicking them works as usual.
+
 ## Project tree
 - A thin line runs down from the arrow of each open folder through everything inside it.
 

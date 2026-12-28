@@ -1,11 +1,13 @@
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_git_client/main.dart';
 import 'package:smart_git_client/services/git_exception.dart';
 import 'package:smart_git_client/services/git_runner.dart';
 import 'package:smart_git_client/services/git_service.dart';
+import 'package:smart_git_client/services/window_channel.dart';
 import 'package:smart_git_client/state/git_controller.dart';
 import 'package:smart_git_client/ui/widgets/error_details.dart';
 import 'package:smart_git_client/ui/widgets/window_title_bar.dart';
@@ -78,6 +80,66 @@ void main() {
       expect(actions.onDiagnostics, isNotNull);
     },
   );
+
+  testWidgets('The window can be dragged by anything in the title bar', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final calls = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(gitWindowControlsChannel, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(gitWindowControlsChannel, null),
+    );
+    final controller = GitController(
+      gitService: GitService(runner: _FakeGitRunner()),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(SmartGitApp(controller: controller));
+    await tester.pump();
+
+    Future<List<String>> dragBy(Offset from, double distance) async {
+      calls.clear();
+      final mouse = await tester.startGesture(
+        from,
+        kind: PointerDeviceKind.mouse,
+      );
+      for (var moved = 0.0; moved < distance; moved++) {
+        await mouse.moveBy(const Offset(1, 0));
+      }
+      await mouse.up();
+      await tester.pump(kDoubleTapTimeout);
+      return [...calls];
+    }
+
+    final bar = find.byType(WindowTitleBar);
+    Finder inBar(Finder matching) =>
+        find.descendant(of: bar, matching: matching);
+    final settings = tester.getRect(
+      find.byKey(const Key('titlebar_settings_button')),
+    );
+    final places = {
+      'title': tester.getCenter(inBar(find.byType(WindowDragArea)).last),
+      'menu': tester.getCenter(inBar(find.text('Branch'))),
+      'settings': settings.center,
+      'close': tester.getCenter(inBar(find.byTooltip('Close'))),
+      'gap': settings.bottomCenter + const Offset(0, 2),
+    };
+    for (final MapEntry(key: name, value: place) in places.entries) {
+      expect(await dragBy(place, 30), ['startDrag'], reason: name);
+    }
+
+    // An unsteady click is still a click.
+    expect(await dragBy(places['close']!, 5), ['close']);
+    await dragBy(places['menu']!, 5);
+    await tester.pumpAndSettle();
+    expect(find.text('New Branch…'), findsOneWidget);
+  });
 
   testWidgets('HomeScreen error banner renders ErrorDetails for tab error', (
     tester,
