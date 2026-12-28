@@ -61,7 +61,21 @@ Widget _harness({
   );
 }
 
+/// The smallest window the app allows; the docks give way below their size.
+void _useSmallestWindow() {
+  final view = TestWidgetsFlutterBinding.ensureInitialized()
+      .platformDispatcher
+      .views
+      .first;
+  setUp(() {
+    view.devicePixelRatio = 1;
+    view.physicalSize = const Size(960, 620);
+  });
+  tearDown(view.reset);
+}
+
 void main() {
+  _useSmallestWindow();
   testWidgets('Project and Refs are tabs in the left dock', (tester) async {
     tester.view.physicalSize = const Size(960, 620);
     tester.view.devicePixelRatio = 1;
@@ -261,5 +275,61 @@ void main() {
 
     expect(find.byKey(const Key('dock_tab_commit')), findsOneWidget);
     expect(find.text('BODY:commit'), findsOneWidget);
+  });
+
+  testWidgets('Docks give way in a small window and come back', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1600, 1000);
+    addTearDown(tester.view.reset);
+    var saved = PaneLayout.defaults()
+        .setDockSize(DockSlot.left, 400)
+        .setDockSize(DockSlot.right, 800)
+        .setDockSize(DockSlot.bottom, 480)
+        .selectPane(DockPane.console);
+    await tester.pumpWidget(
+      _harness(initial: saved, onChanged: (l) => saved = l),
+    );
+    Size dock(DockSlot slot) =>
+        tester.getSize(find.byKey(Key('dock_container_${slot.name}')));
+    Size center() => tester.getSize(find.byKey(const ValueKey('dock_center')));
+    void expectOwnSizes() {
+      expect(dock(DockSlot.left).width, 400);
+      expect(dock(DockSlot.right).width, 800);
+      expect(dock(DockSlot.bottom).height, 480);
+    }
+
+    expectOwnSizes();
+    // The smallest window the app allows, less its title and tab bars.
+    tester.view.physicalSize = const Size(960, 540);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(center().width, closeTo(320, 0.01));
+    expect(center().height, closeTo(200, 0.01));
+    expect(dock(DockSlot.left).width, greaterThanOrEqualTo(160));
+    expect(dock(DockSlot.right).width, greaterThanOrEqualTo(280));
+
+    tester.view.physicalSize = const Size(1600, 1000);
+    await tester.pump();
+    expectOwnSizes();
+
+    // A splitter follows the cursor from where it is shown.
+    tester.view.physicalSize = const Size(960, 540);
+    await tester.pump();
+    final drag = await tester.startGesture(
+      tester.getCenter(find.byKey(const Key('dock_splitter_left'))),
+      kind: PointerDeviceKind.mouse,
+    );
+    final before = dock(DockSlot.left).width;
+    await drag.moveBy(const Offset(-10, 0));
+    await tester.pump();
+    final start = dock(DockSlot.left).width;
+    await drag.moveBy(const Offset(-20, 0));
+    await tester.pump();
+    expect(start, inInclusiveRange(before - 10, before));
+    expect(dock(DockSlot.left).width, closeTo(start - 20, 0.01));
+    await drag.up();
+    await tester.pump();
+    expect(saved.sizeOf(DockSlot.left), closeTo(start - 20, 0.01));
+    expect(saved.sizeOf(DockSlot.right), 800);
   });
 }

@@ -1428,7 +1428,11 @@ class _LogGraphViewState extends State<LogGraphView> {
                     if (_detailsLoading)
                       const Padding(
                         padding: EdgeInsets.symmetric(vertical: 12),
-                        child: Center(child: DelayedSpinner()),
+                        // The list gives no height for the spinner to fill.
+                        child: SizedBox(
+                          height: 36,
+                          child: Center(child: DelayedSpinner()),
+                        ),
                       )
                     else
                       for (final f in _changedFiles)

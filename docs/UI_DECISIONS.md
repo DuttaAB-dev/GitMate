@@ -10,8 +10,12 @@ Settled with the user. Don't change these without asking. Where this file and `d
 - Each dock has its own toggle, not grouped in one place: left and right at the top outer corner of their dock, bottom at the far right of the status bar. It stays in the same spot whether the dock is open or hidden. Its icon is filled on that side while the dock is open. Showing a dock again restores the tabs it had open.
 - A dock is open while at least one of its tabs is open and hides when the last one is minimized. The strip of icons at the window edge always stays, even with every tab open.
 - The strip has an icon for every pane of its dock, green while that pane is open. Clicking an icon opens the pane, brings it to the front, or minimizes it if it is already in front. A thin separator divides the icons from the dock's toggle, which is as large and bold as they are.
+- In a small window the docks give way so the middle stays usable. They return to their own size when the window grows.
 - The overflow dropdown for tabs that don't fit sits at the right edge of its panel.
 - The minimize button on a selected tab uses the accent colour. Unselected tabs have a hover effect.
+
+## Project tree
+- A thin line runs down from the arrow of each open folder through everything inside it.
 
 ## Status bar
 - The bottom dock's toggle is at its far right, with the pane icons to the left of it.

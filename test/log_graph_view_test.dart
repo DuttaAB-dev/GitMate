@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -58,6 +60,19 @@ class _LogService extends GitService {
     bool noMerges = false,
     bool topoOrder = true,
   }) async => commits;
+
+  /// Holds the changed files back while set, as a slow repository would.
+  Completer<void>? changedFilesGate;
+
+  @override
+  Future<List<GitChangedFile>> changedFiles(
+    String repoPath,
+    String sha, {
+    bool renameDetection = true,
+  }) async {
+    await changedFilesGate?.future;
+    return const [];
+  }
 }
 
 GitCommit _commit(int i, {List<String> refs = const []}) => GitCommit(
@@ -78,12 +93,14 @@ Future<void> _pump(
   WidgetTester tester,
   Size size, {
   List<GitCommit>? commits,
+  Completer<void>? changedFilesGate,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
   final c = GitController(
-    gitService: _LogService(commits ?? [for (var i = 0; i < 40; i++) _commit(i)]),
+    gitService: _LogService(commits ?? [for (var i = 0; i < 40; i++) _commit(i)])
+      ..changedFilesGate = changedFilesGate,
   );
   addTearDown(c.dispose);
   final tab = RepoTabState(repoRoot: '/r/a')
@@ -294,5 +311,21 @@ void main() {
       tester.getRect(chip).right,
       lessThan(tester.getRect(find.text('Commit 0')).left),
     );
+  });
+
+  testWidgets('details lay out while the changed files are loading', (
+    tester,
+  ) async {
+    final gate = Completer<void>();
+    await _pump(tester, const Size(1000, 700), changedFilesGate: gate);
+    await tester.tap(find.text('Commit 1'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 }

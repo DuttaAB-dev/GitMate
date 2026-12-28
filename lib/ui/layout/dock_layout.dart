@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
@@ -213,6 +215,8 @@ class DockSplitter extends StatelessWidget {
   /// [Axis.horizontal] for left/right docks (resizes width).
   /// [Axis.vertical] for bottom dock (resizes height).
   final Axis axis;
+
+  static const double thickness = 4;
   final ValueChanged<double> onDrag;
   final VoidCallback? onDragEnd;
 
@@ -237,8 +241,8 @@ class DockSplitter extends StatelessWidget {
             ? (_) => onDragEnd!()
             : null,
         child: Container(
-          width: isHorizontal ? 4 : null,
-          height: isHorizontal ? null : 4,
+          width: isHorizontal ? thickness : null,
+          height: isHorizontal ? null : thickness,
           color: theme.dividerColor.withValues(alpha: 0.6),
         ),
       ),
@@ -387,31 +391,39 @@ class DockPaneTabStrip extends StatelessWidget {
 
     final overflowKey = GlobalKey();
     final cs = Theme.of(context).colorScheme;
+    // In the narrowest docks even one tab can be too wide; shorten its label.
+    final shorten =
+        visibleIndices.length == 1 &&
+        widths[visibleIndices.single] >
+            maxWidth - (hidden.isEmpty ? 0 : _overflowButtonWidth);
+    Widget fit(Widget tab) => shorten ? Expanded(child: tab) : tab;
 
     return Row(
       children: [
         for (final i in visibleIndices)
-          _DockPaneTab(
-            key: Key('dock_tab_${panes[i].name}'),
-            pane: panes[i],
-            label: labelBuilder?.call(panes[i]) ?? panes[i].label,
-            slot: slot,
-            index: i,
-            selected: panes[i] == activePane,
-            isDragging: isDragging,
-            onSelect: () => onSelectPane(panes[i]),
-            onMinimize: () => onMinimizePane(panes[i]),
-            onMove: (target) => onMovePane(panes[i], target),
-            onDropBefore: (dragged) {
-              onDragEnded();
-              onMovePane(dragged, slot, index: i);
-            },
-            onDragStarted: onDragStarted,
-            onDragEnded: onDragEnded,
+          fit(
+            _DockPaneTab(
+              key: Key('dock_tab_${panes[i].name}'),
+              pane: panes[i],
+              label: labelBuilder?.call(panes[i]) ?? panes[i].label,
+              slot: slot,
+              index: i,
+              selected: panes[i] == activePane,
+              isDragging: isDragging,
+              onSelect: () => onSelectPane(panes[i]),
+              onMinimize: () => onMinimizePane(panes[i]),
+              onMove: (target) => onMovePane(panes[i], target),
+              onDropBefore: (dragged) {
+                onDragEnded();
+                onMovePane(dragged, slot, index: i);
+              },
+              onDragStarted: onDragStarted,
+              onDragEnded: onDragEnded,
+            ),
           ),
         // Pin the overflow button to the panel's right edge, not right after
         // the last tab.
-        if (hidden.isNotEmpty) const Spacer(),
+        if (hidden.isNotEmpty && !shorten) const Spacer(),
         if (hidden.isNotEmpty)
           Tooltip(
             message: '${hidden.length} more tab${hidden.length == 1 ? '' : 's'}',
@@ -565,14 +577,18 @@ class _DockPaneTabState extends State<_DockPaneTab> {
                 : cs.onSurface.withValues(alpha: hoverOnly ? 0.92 : 0.72),
           ),
           const SizedBox(width: 4),
-          Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
-              color: widget.selected
-                  ? cs.primary
-                  : cs.onSurface.withValues(alpha: hoverOnly ? 1.0 : 0.85),
+          Flexible(
+            child: Text(
+              widget.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
+                color: widget.selected
+                    ? cs.primary
+                    : cs.onSurface.withValues(alpha: hoverOnly ? 1.0 : 0.85),
+              ),
             ),
           ),
           const SizedBox(width: 2),
@@ -707,11 +723,53 @@ class _DockLayoutViewState extends State<DockLayoutView> {
   @override
   void didUpdateWidget(covariant DockLayoutView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_resizing != null) return;
     for (final slot in DockSlot.values) {
-      if (slot != _resizing) {
-        _liveSizes[slot]!.value = widget.layout.sizeOf(slot);
+      _liveSizes[slot]!.value = widget.layout.sizeOf(slot);
+    }
+  }
+
+  /// What the docks leave for the center when the window gets small, unless
+  /// they are at their minimum.
+  static const Size _minCenter = Size(320, 200);
+
+  /// Space for the docks, from the last layout.
+  double _dockRoomX = double.infinity;
+  double _dockRoomY = double.infinity;
+
+  bool _isOpen(DockSlot slot) => widget.layout.shownPanesIn(slot).isNotEmpty;
+
+  void _measureRoom(BoxConstraints box) {
+    var x = box.maxWidth - _minCenter.width;
+    for (final slot in const [DockSlot.left, DockSlot.right]) {
+      if (widget.layout.panesIn(slot).isNotEmpty) x -= DockRail.thickness;
+      if (_isOpen(slot)) x -= DockSplitter.thickness;
+    }
+    _dockRoomX = math.max(0, x);
+    _dockRoomY = math.max(
+      0,
+      box.maxHeight - _minCenter.height - DockSplitter.thickness,
+    );
+  }
+
+  /// Size [slot] is shown at: its own, unless the window is too small for it.
+  /// The right dock gives way before the left one, neither below its minimum.
+  double _shownSize(DockSlot slot) {
+    final size = _liveSizes[slot]!.value;
+    final min = PaneLayout.clampDockSize(slot, 0);
+    if (slot == DockSlot.bottom) {
+      return math.min(size, math.max(min, _dockRoomY));
+    }
+    final other = slot == DockSlot.left ? DockSlot.right : DockSlot.left;
+    var excess = size - _dockRoomX;
+    if (_isOpen(other)) {
+      final otherSize = _liveSizes[other]!.value;
+      excess += otherSize;
+      if (slot == DockSlot.left) {
+        excess -= otherSize - PaneLayout.clampDockSize(other, 0);
       }
     }
+    return excess <= 0 ? size : math.max(min, size - excess);
   }
 
   @override
@@ -730,10 +788,18 @@ class _DockLayoutViewState extends State<DockLayoutView> {
     final n = _liveSizes[slot]!;
     if (_resizing != slot) {
       _resizing = slot;
+      // Drag from what is on screen, which a small window may have reduced.
+      final shown = {for (final s in DockSlot.values) s: _shownSize(s)};
+      shown.forEach((s, size) => _liveSizes[s]!.value = size);
       _rawSize = n.value;
     }
     _rawSize += delta;
-    n.value = PaneLayout.clampDockSize(slot, _rawSize);
+    var room = _dockRoomY;
+    if (slot != DockSlot.bottom) {
+      final other = slot == DockSlot.left ? DockSlot.right : DockSlot.left;
+      room = _dockRoomX - (_isOpen(other) ? _liveSizes[other]!.value : 0);
+    }
+    n.value = PaneLayout.clampDockSize(slot, math.min(_rawSize, room));
   }
 
   void _endResize(DockSlot slot) {
@@ -741,16 +807,18 @@ class _DockLayoutViewState extends State<DockLayoutView> {
     widget.onSetDockSize(slot, _liveSizes[slot]!.value);
   }
 
-  Widget _sizedDock(DockSlot slot, List<DockPane> shown) {
-    final dock = RepaintBoundary(child: _buildDock(slot, shown));
-    return ValueListenableBuilder<double>(
-      valueListenable: _liveSizes[slot]!,
-      child: dock,
-      builder: (context, size, child) => slot == DockSlot.bottom
-          ? SizedBox(height: size, child: child)
-          : SizedBox(width: size, child: child),
-    );
-  }
+  Widget _sizedDock(DockSlot slot, Widget dock) => ListenableBuilder(
+    listenable: slot == DockSlot.bottom
+        ? _liveSizes[slot]!
+        : Listenable.merge([
+            _liveSizes[DockSlot.left],
+            _liveSizes[DockSlot.right],
+          ]),
+    child: dock,
+    builder: (context, child) => slot == DockSlot.bottom
+        ? SizedBox(height: _shownSize(slot), child: child)
+        : SizedBox(width: _shownSize(slot), child: child),
+  );
 
   void _setDragging(bool value) {
     if (_dragging == value || !mounted) return;
@@ -870,19 +938,30 @@ class _DockLayoutViewState extends State<DockLayoutView> {
   @override
   Widget build(BuildContext context) {
     final layout = widget.layout;
-    final leftShown = layout.shownPanesIn(DockSlot.left);
-    final rightShown = layout.shownPanesIn(DockSlot.right);
-    final bottomShown = layout.shownPanesIn(DockSlot.bottom);
 
-    final body = Column(
+    // Built out here so that resizing the window doesn't rebuild the panes.
+    final docks = {
+      for (final slot in DockSlot.values)
+        if (_isOpen(slot))
+          slot: RepaintBoundary(
+            child: _buildDock(slot, layout.shownPanesIn(slot)),
+          ),
+    };
+    final leftRail = layout.panesIn(DockSlot.left).isEmpty
+        ? null
+        : _buildRail(DockSlot.left);
+    final rightRail = layout.panesIn(DockSlot.right).isEmpty
+        ? null
+        : _buildRail(DockSlot.right);
+
+    Widget buildBody() => Column(
       children: [
         Expanded(
           child: Row(
             children: [
-              if (layout.panesIn(DockSlot.left).isNotEmpty)
-                _buildRail(DockSlot.left),
-              if (leftShown.isNotEmpty) ...[
-                _sizedDock(DockSlot.left, leftShown),
+              ?leftRail,
+              if (docks.containsKey(DockSlot.left)) ...[
+                _sizedDock(DockSlot.left, docks[DockSlot.left]!),
                 DockSplitter(
                   key: const Key('dock_splitter_left'),
                   axis: Axis.horizontal,
@@ -892,28 +971,27 @@ class _DockLayoutViewState extends State<DockLayoutView> {
               ],
               // Keyed so its state survives docks appearing beside it.
               Expanded(key: const ValueKey('dock_center'), child: widget.center),
-              if (rightShown.isNotEmpty) ...[
+              if (docks.containsKey(DockSlot.right)) ...[
                 DockSplitter(
                   key: const Key('dock_splitter_right'),
                   axis: Axis.horizontal,
                   onDrag: (dx) => _dragResize(DockSlot.right, -dx),
                   onDragEnd: () => _endResize(DockSlot.right),
                 ),
-                _sizedDock(DockSlot.right, rightShown),
+                _sizedDock(DockSlot.right, docks[DockSlot.right]!),
               ],
-              if (layout.panesIn(DockSlot.right).isNotEmpty)
-                _buildRail(DockSlot.right),
+              ?rightRail,
             ],
           ),
         ),
-        if (bottomShown.isNotEmpty) ...[
+        if (docks.containsKey(DockSlot.bottom)) ...[
           DockSplitter(
             key: const Key('dock_splitter_bottom'),
             axis: Axis.vertical,
             onDrag: (dy) => _dragResize(DockSlot.bottom, -dy),
             onDragEnd: () => _endResize(DockSlot.bottom),
           ),
-          _sizedDock(DockSlot.bottom, bottomShown),
+          _sizedDock(DockSlot.bottom, docks[DockSlot.bottom]!),
         ],
       ],
     );
@@ -923,7 +1001,12 @@ class _DockLayoutViewState extends State<DockLayoutView> {
         Expanded(
           child: Stack(
             children: [
-              body,
+              LayoutBuilder(
+                builder: (context, box) {
+                  _measureRoom(box);
+                  return buildBody();
+                },
+              ),
               if (_dragging)
                 for (final slot in DockSlot.values) _buildEdgeDropZone(slot),
             ],
