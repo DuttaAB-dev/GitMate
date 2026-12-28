@@ -12,8 +12,6 @@ import '../../services/git_service_advanced.dart';
 import '../../state/git_controller.dart';
 import '../../state/git_controller_refs_ext.dart';
 import '../dialogs/rebase_dialog.dart';
-import 'min_width_scroll.dart';
-import 'table_parts.dart';
 
 /// Virtualised Log & Commit Graph view with 500-commit paging, full filters
 /// (branch, message, author, path, pickaxe `-S`, date range, first-parent,

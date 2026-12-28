@@ -4,7 +4,6 @@ import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 import '../../hosting/hosting_provider.dart';
 import '../../state/git_controller.dart';
 import '../dialogs/hosting_dialogs.dart';
-import 'min_width_scroll.dart';
 
 /// Workspace view for listing/reviewing/merging Pull Requests (or Merge
 /// Requests) and listing Issues for the repository's detected hosting provider.

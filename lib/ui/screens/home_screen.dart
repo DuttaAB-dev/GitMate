@@ -37,7 +37,6 @@ import '../dialogs/sync_preview_dialog.dart';
 import '../dialogs/tags_dialog.dart';
 import '../dialogs/tools_dialogs.dart';
 import '../dialogs/worktrees_dialog.dart';
-import '../layout/dock_layout.dart';
 import '../widgets/app_menu_bar.dart';
 import '../widgets/console_pane.dart';
 import '../widgets/status_info.dart';
@@ -1870,7 +1869,7 @@ class _RepositoryWorkspace extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (controller.showsDiffOnly) return _buildExpandedDiff(context);
-    return ValueListenableBuilder<PaneLayout>(
+    return ValueListenableBuilder<PaneLayout<DockPane>>(
       valueListenable: controller.paneLayoutNotifier,
       builder: (context, layout, _) {
         final stagedCount = tab.files.where((f) => f.isStaged).length;

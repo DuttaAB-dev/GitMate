@@ -8,7 +8,6 @@ import 'package:smart_git_client/services/git_runner.dart';
 import 'package:smart_git_client/services/git_service.dart';
 import 'package:smart_git_client/state/git_controller.dart';
 import 'package:smart_git_client/ui/widgets/log_graph_view.dart';
-import 'package:smart_git_client/ui/widgets/table_parts.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 class _NoopRunner extends GitRunner {

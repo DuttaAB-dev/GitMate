@@ -7,12 +7,13 @@ Where to look for what. Paths marked **kit** are in `../Smart-VCS-Kit`. No line 
 |---|---|
 | Startup, theme, settings window entry | `lib/main.dart` |
 | Main window: which view shows, dialogs, shortcuts, expanded diff | `lib/ui/screens/home_screen.dart` |
-| Docks: tab pills, splitters, dragging, status bar controls | `lib/ui/layout/dock_layout.dart` |
-| Dock rules and saved layout: which pane is where, minimized, sizes | `lib/ui/layout/pane_layout_model.dart` |
-| Status bar text | `lib/ui/widgets/status_info.dart`, `lib/ui/widgets/diff_status_bar.dart` |
+| Docks: tab pills, splitters, dragging, status bar controls | **kit** `lib/src/layout/dock_layout.dart` |
+| Dock rules and saved layout: which pane is where, minimized, sizes | **kit** `lib/src/layout/pane_layout_model.dart` |
+| This app's panes and their default places | `lib/models/dock_panes.dart` |
+| Status bar text | `lib/ui/widgets/status_info.dart`, **kit** `lib/src/diff/diff_status_bar.dart` |
 | Workspace tabs (repo, editor, diff) | `lib/ui/widgets/workspace_tab_bar.dart` |
 | Title bar and window buttons | `lib/ui/widgets/window_title_bar.dart` |
-| Icon of the button that hides or shows a dock | `lib/ui/layout/dock_toggle.dart` |
+| Icon of the button that hides or shows a dock | **kit** `lib/src/layout/dock_toggle.dart` |
 | Menus; menu entry classes | `lib/ui/widgets/app_menu_bar.dart`; **kit** `lib/src/widgets/app_menu_model.dart` |
 | Toolbar | `lib/ui/widgets/top_toolbar.dart`, `lib/models/toolbar_models.dart` |
 | Shortcuts | `lib/models/shortcut_models.dart` |
@@ -31,7 +32,7 @@ Where to look for what. Paths marked **kit** are in `../Smart-VCS-Kit`. No line 
 | Diff tab | `lib/ui/widgets/diff_tab_view.dart` |
 | Diff toolbar, unified and side-by-side views | **kit** `lib/src/diff/diff_viewer.dart`, `lib/src/diff/side_by_side_diff_view.dart` |
 | Commit graph | `lib/ui/widgets/log_graph_view.dart`, `lib/models/commit_graph.dart` |
-| Rows, column handles and scrolling shared by the file table and the graph | `lib/ui/widgets/table_parts.dart` |
+| Rows, column handles and scrolling shared by the file table and the graph | **kit** `lib/src/table/table_parts.dart` |
 | Console | `lib/ui/widgets/console_pane.dart` |
 | Terminal: look and colours; shell process | `lib/ui/widgets/terminal_pane.dart`; `lib/services/terminal_session.dart` |
 | Text editor | `lib/ui/widgets/file_editor_view.dart`, **kit** `lib/src/editor/file_editor_state.dart` |
@@ -39,7 +40,7 @@ Where to look for what. Paths marked **kit** are in `../Smart-VCS-Kit`. No line 
 | Editor minimap, change colours | **kit** `lib/src/editor/editor_decorations.dart` |
 | Merge, rebase and bisect banner | `lib/ui/widgets/operation_banner.dart` |
 | Pull requests and issues | `lib/ui/widgets/pull_requests_view.dart` |
-| Scrolling helpers | `lib/ui/widgets/min_width_scroll.dart`, `lib/ui/widgets/pinned_vertical_scrollbar.dart` |
+| Scrolling helpers | **kit** `lib/src/table/min_width_scroll.dart`, `lib/src/table/pinned_vertical_scrollbar.dart` |
 
 ## Dialogs
 All are in `lib/ui/dialogs/`, named after what they do. Less obvious ones:
@@ -73,7 +74,7 @@ All are in `lib/ui/dialogs/`, named after what they do. Less obvious ones:
 Most files in `test/` match a source file or feature by name.
 | Area | File |
 |---|---|
-| Docks | `test/pane_layout_model_test.dart`, `test/dock_layout_widget_test.dart`, `test/dock_toggle_test.dart` |
+| Docks | `test/pane_layout_model_test.dart`, `test/dock_layout_widget_test.dart`, `test/dock_toggle_test.dart`; **kit** `test/dock_layout_test.dart` |
 | Status bar, console, expanded diff, table scrollbar | `test/status_bar_dock_test.dart` |
 | Text editor scrollbar and context menu | `test/file_editor_view_test.dart` |
 | Search Actions: entries; dialog | `test/action_search_dialog_test.dart`; **kit** `test/action_search_dialog_test.dart` |

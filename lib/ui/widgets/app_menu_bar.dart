@@ -645,7 +645,7 @@ List<AppSubmenu> buildAppMenuModel({
           description: "Show or hide this repository's Git command console.",
           onPressed: controller.docksVisible ? controller.toggleConsole : null,
         ),
-        if (PaneLayout.isAvailable(DockPane.terminal))
+        if (gitPanes.isAvailable(DockPane.terminal))
           AppMenuCommand(
             label: 'Terminal',
             checked: controller.docksVisible && controller.terminalExpanded,

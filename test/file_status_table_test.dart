@@ -4,7 +4,6 @@ import 'package:smart_git_client/models/git_models.dart';
 import 'package:smart_git_client/services/git_service.dart';
 import 'package:smart_git_client/state/git_controller.dart';
 import 'package:smart_git_client/ui/widgets/file_status_table.dart';
-import 'package:smart_git_client/ui/widgets/table_parts.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 class _FakeGitService extends GitService {

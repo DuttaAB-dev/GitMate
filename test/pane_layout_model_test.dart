@@ -1,10 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:smart_git_client/ui/layout/pane_layout_model.dart';
+import 'package:smart_vcs_kit/smart_vcs_kit.dart';
+import 'package:smart_git_client/models/dock_panes.dart';
 
 void main() {
   group('PaneLayout', () {
     test('defaults place Project and Refs on left, Diff/Commit/History/Blame on right', () {
-      final layout = PaneLayout.defaults();
+      final layout = gitPanes.defaults();
       expect(layout.panesIn(DockSlot.left), [DockPane.project, DockPane.refs]);
       expect(layout.panesIn(DockSlot.right), [
         DockPane.diff,
@@ -22,7 +23,7 @@ void main() {
     });
 
     test('movePane moves a pane across docks and expands target', () {
-      var layout = PaneLayout.defaults().setCollapsed(DockSlot.bottom, true);
+      var layout = gitPanes.defaults().setCollapsed(DockSlot.bottom, true);
       layout = layout.movePane(DockPane.diff, DockSlot.bottom);
 
       expect(layout.panesIn(DockSlot.right), [
@@ -41,12 +42,12 @@ void main() {
     });
 
     test('reorderPane reorders panes inside the same dock', () {
-      final layout = PaneLayout.defaults().reorderPane(DockSlot.left, 1, 0);
+      final layout = gitPanes.defaults().reorderPane(DockSlot.left, 1, 0);
       expect(layout.panesIn(DockSlot.left), [DockPane.refs, DockPane.project]);
     });
 
     test('collapse and selectPane update collapsed state and active tab', () {
-      var layout = PaneLayout.defaults().setCollapsed(DockSlot.left, true);
+      var layout = gitPanes.defaults().setCollapsed(DockSlot.left, true);
       expect(layout.isCollapsed(DockSlot.left), isTrue);
       expect(layout.isDockExpandedFor(DockPane.project), isFalse);
 
@@ -56,18 +57,18 @@ void main() {
     });
 
     test('JSON round-trip preserves assignment, order, active, sizes, collapsed', () {
-      final original = PaneLayout.defaults()
+      final original = gitPanes.defaults()
           .movePane(DockPane.refs, DockSlot.bottom)
           .setDockSize(DockSlot.left, 300)
           .setDockSize(DockSlot.bottom, 180)
           .setCollapsed(DockSlot.right, true);
 
-      final restored = PaneLayout.fromJson(original.toJson());
+      final restored = gitPanes.fromJson(original.toJson());
       expect(restored, original);
     });
 
     test('fromJson recovers missing panes without duplication', () {
-      final restored = PaneLayout.fromJson({
+      final restored = gitPanes.fromJson({
         'docks': {
           'left': ['project', 'project'],
         },
@@ -80,7 +81,7 @@ void main() {
     });
 
     test('fromJson migrates legacy inspector pane into 4 panes in place', () {
-      final restored = PaneLayout.fromJson({
+      final restored = gitPanes.fromJson({
         'docks': {
           'left': ['project', 'refs'],
           'right': ['inspector'],
@@ -101,7 +102,7 @@ void main() {
     });
 
     test('migrateLegacy maps old visibility and mode preferences', () {
-      final migrated = PaneLayout.migrateLegacy(
+      final migrated = paneLayoutFromLegacyPrefs(
         leftPaneVisible: false,
         inspectorPaneVisible: true,
         leftPaneMode: 'refs',
@@ -117,7 +118,7 @@ void main() {
     });
 
     test('minimizePane moves pane to minimized, picks next active, and collapses on last', () {
-      var layout = PaneLayout.defaults().minimizePane(DockPane.project);
+      var layout = gitPanes.defaults().minimizePane(DockPane.project);
       expect(layout.isMinimized(DockPane.project), isTrue);
       expect(layout.shownPanesIn(DockSlot.left), [DockPane.refs]);
       expect(layout.minimizedPanesIn(DockSlot.left), [DockPane.project]);
@@ -130,7 +131,7 @@ void main() {
     });
 
     test('showOnlyPane solos target pane and showAllInDock restores all', () {
-      var layout = PaneLayout.defaults().setCollapsed(DockSlot.right, true);
+      var layout = gitPanes.defaults().setCollapsed(DockSlot.right, true);
       expect(layout.isCollapsed(DockSlot.right), isTrue);
 
       layout = layout.showOnlyPane(DockPane.history);
@@ -149,7 +150,7 @@ void main() {
     });
 
     test('fromJson migrates old collapsed map into minimized set', () {
-      final restored = PaneLayout.fromJson({
+      final restored = gitPanes.fromJson({
         'docks': {
           'left': ['project', 'refs'],
           'right': ['diff', 'commit', 'history', 'blame'],
@@ -172,7 +173,7 @@ void main() {
     });
 
     test('movePane keeps a minimized pane minimized in its new dock', () {
-      var layout = PaneLayout.defaults().minimizePane(DockPane.blame);
+      var layout = gitPanes.defaults().minimizePane(DockPane.blame);
       layout = layout.movePane(DockPane.blame, DockSlot.bottom);
       expect(layout.slotOf(DockPane.blame), DockSlot.bottom);
       expect(layout.isMinimized(DockPane.blame), isTrue);
@@ -182,7 +183,7 @@ void main() {
 
   group('openFromRail', () {
     test('opens beside already-open tabs when the dock is open', () {
-      final layout = PaneLayout.defaults()
+      final layout = gitPanes.defaults()
           .minimizePane(DockPane.history)
           .openFromRail(DockPane.history);
       expect(layout.isMinimized(DockPane.history), isFalse);
@@ -192,7 +193,7 @@ void main() {
     });
 
     test('shows only that pane when the dock is collapsed', () {
-      final layout = PaneLayout.defaults()
+      final layout = gitPanes.defaults()
           .setCollapsed(DockSlot.right, true)
           .openFromRail(DockPane.blame);
       expect(layout.shownPanesIn(DockSlot.right), [DockPane.blame]);
@@ -202,7 +203,7 @@ void main() {
 
   group('console pane', () {
     test('defaults to the bottom dock, minimized', () {
-      final l = PaneLayout.defaults();
+      final l = gitPanes.defaults();
       expect(l.panesIn(DockSlot.bottom), [
         DockPane.console,
         DockPane.terminal,
@@ -211,15 +212,15 @@ void main() {
     });
 
     test('is added minimized to layouts saved without it', () {
-      final old = PaneLayout.defaults().toJson()
+      final old = gitPanes.defaults().toJson()
         ..['docks'] = {
           'left': ['project', 'refs'],
           'right': ['commit', 'history', 'blame'],
           'bottom': ['diff'],
         }
         ..['minimized'] = <String>[];
-      expect(PaneLayout.jsonHasConsole(old), isFalse);
-      final l = PaneLayout.fromJson(old);
+      expect(gitPanes.jsonHasPane(old, DockPane.console), isFalse);
+      final l = gitPanes.fromJson(old);
       expect(l.panesIn(DockSlot.bottom), [
         DockPane.diff,
         DockPane.console,
@@ -229,34 +230,32 @@ void main() {
     });
 
     test('an open console round-trips', () {
-      final l = PaneLayout.defaults().selectPane(DockPane.console);
-      expect(PaneLayout.jsonHasConsole(l.toJson()), isTrue);
-      expect(PaneLayout.fromJson(l.toJson()), l);
+      final l = gitPanes.defaults().selectPane(DockPane.console);
+      expect(gitPanes.jsonHasPane(l.toJson(), DockPane.console), isTrue);
+      expect(gitPanes.fromJson(l.toJson()), l);
     });
   });
 
   group('terminal pane', () {
     test('joins an open bottom dock minimized', () {
-      final old = PaneLayout.defaults().selectPane(DockPane.console).toJson()
+      final old = gitPanes.defaults().selectPane(DockPane.console).toJson()
         ..['docks'] = {
           'left': ['project', 'refs'],
           'right': ['diff', 'commit', 'history', 'blame'],
           'bottom': ['console'],
         }
         ..['minimized'] = <String>[];
-      final l = PaneLayout.fromJson(old);
+      final l = gitPanes.fromJson(old);
       expect(l.shownPanesIn(DockSlot.bottom), [DockPane.console]);
       expect(l.minimizedPanesIn(DockSlot.bottom), [DockPane.terminal]);
     });
 
     test('is left out where it is not available', () {
-      final before = PaneLayout.unavailablePanes;
-      addTearDown(() => PaneLayout.unavailablePanes = before);
-      final saved = PaneLayout.defaults().selectPane(DockPane.terminal);
-      PaneLayout.unavailablePanes = const {DockPane.terminal};
+      final saved = gitPanes.defaults().selectPane(DockPane.terminal);
+      final panes = gitPanes.withUnavailable(const {DockPane.terminal});
       for (final l in [
-        PaneLayout.defaults(),
-        PaneLayout.fromJson(saved.toJson()),
+        panes.defaults(),
+        panes.fromJson(saved.toJson()),
       ]) {
         expect(l.panesIn(DockSlot.bottom), [DockPane.console]);
         expect(l.activePaneIn(DockSlot.bottom), isNull);

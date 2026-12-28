@@ -453,7 +453,7 @@ List<AppMenuSearchItem> _consoleAndTerminalItems(
         onPressed: hasLog ? () => controller.clearCommandLog(tab) : null,
       ),
     ]),
-    if (PaneLayout.isAvailable(DockPane.terminal))
+    if (gitPanes.isAvailable(DockPane.terminal))
       ..._group(['Terminal'], [
         AppMenuCommand(
           label: 'Clear Terminal',
@@ -491,7 +491,7 @@ List<AppMenuSearchItem> _paneItems(GitController controller) => _group(
             : null,
       ),
     for (final pane in DockPane.values)
-      if (PaneLayout.isAvailable(pane))
+      if (gitPanes.isAvailable(pane))
         for (final slot in DockSlot.values)
           AppMenuCommand(
             label: 'Move ${pane.label} Pane to ${slot.label}',

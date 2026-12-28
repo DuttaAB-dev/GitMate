@@ -5,7 +5,6 @@ import 'package:smart_git_client/services/git_runner.dart';
 import 'package:smart_git_client/services/git_service.dart';
 import 'package:smart_git_client/services/window_channel.dart';
 import 'package:smart_git_client/state/git_controller.dart';
-import 'package:smart_git_client/ui/layout/dock_layout.dart';
 import 'package:smart_git_client/ui/widgets/app_menu_bar.dart';
 import 'package:smart_git_client/ui/widgets/directory_tree_pane.dart';
 import 'package:smart_git_client/ui/widgets/inspector_pane.dart';
@@ -45,7 +44,7 @@ void main() {
   testWidgets(
     'Each dock has its tab strip and one toggle',
     (tester) async {
-      final layout = PaneLayout.defaults().movePane(
+      final layout = gitPanes.defaults().movePane(
         DockPane.blame,
         DockSlot.bottom,
       );
@@ -106,7 +105,7 @@ void main() {
               height: 400,
               child: ContextMenuHost(
                 child: DockLayoutView(
-                  layout: PaneLayout.defaults(),
+                  layout: gitPanes.defaults(),
                   center: const SizedBox.expand(),
                   paneBuilder: (pane) => pane == DockPane.project
                       ? DirectoryTreePane(controller: controller, tab: tab)

@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 import '../../state/git_controller.dart';
-import 'diff_status_bar.dart';
 
 /// Body of a diff tab: the diff full size, with a refresh button when it
 /// comes from a live working tree.

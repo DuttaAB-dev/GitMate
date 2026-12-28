@@ -1,13 +1,12 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:smart_git_client/ui/layout/dock_layout.dart';
-import 'package:smart_git_client/ui/layout/pane_layout_model.dart';
+import 'package:smart_git_client/models/dock_panes.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 Widget _harness({
-  required PaneLayout initial,
-  void Function(PaneLayout)? onChanged,
+  required PaneLayout<DockPane> initial,
+  void Function(PaneLayout<DockPane>)? onChanged,
 }) {
   var layout = initial;
   return MaterialApp(
@@ -81,7 +80,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      _harness(initial: PaneLayout.defaults().setDockSize(DockSlot.left, 360)),
+      _harness(initial: gitPanes.defaults().setDockSize(DockSlot.left, 360)),
     );
 
     expect(find.byKey(const Key('dock_tab_project')), findsOneWidget);
@@ -96,7 +95,7 @@ void main() {
   testWidgets('Collapsed rail appears when right dock is hidden', (
     tester,
   ) async {
-    final hidden = PaneLayout.defaults().setCollapsed(DockSlot.right, true);
+    final hidden = gitPanes.defaults().setCollapsed(DockSlot.right, true);
     await tester.pumpWidget(_harness(initial: hidden));
 
     expect(find.byKey(const Key('dock_rail_right')), findsOneWidget);
@@ -111,10 +110,10 @@ void main() {
   testWidgets('Context menu Move to Bottom moves Diff to bottom dock', (
     tester,
   ) async {
-    PaneLayout? latest;
+    PaneLayout<DockPane>? latest;
     await tester.pumpWidget(
       _harness(
-        initial: PaneLayout.defaults(),
+        initial: gitPanes.defaults(),
         onChanged: (l) => latest = l,
       ),
     );
@@ -139,7 +138,7 @@ void main() {
   testWidgets('Canceling a tab drag clears all drop zone highlights', (
     tester,
   ) async {
-    await tester.pumpWidget(_harness(initial: PaneLayout.defaults()));
+    await tester.pumpWidget(_harness(initial: gitPanes.defaults()));
 
     final start = tester.getCenter(find.byKey(const Key('dock_tab_diff')));
     final gesture = await tester.startGesture(start);
@@ -159,7 +158,7 @@ void main() {
   testWidgets('Dropping a tab on a drop zone clears all drop zone highlights', (
     tester,
   ) async {
-    await tester.pumpWidget(_harness(initial: PaneLayout.defaults()));
+    await tester.pumpWidget(_harness(initial: gitPanes.defaults()));
 
     final start = tester.getCenter(find.byKey(const Key('dock_tab_diff')));
     final gesture = await tester.startGesture(start);
@@ -184,7 +183,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       _harness(
-        initial: PaneLayout.defaults()
+        initial: gitPanes.defaults()
             .setDockSize(DockSlot.left, 320)
             .setDockSize(DockSlot.right, 340),
       ),
@@ -212,7 +211,7 @@ void main() {
   });
 
   testWidgets('A dock is open exactly while it has an open tab', (tester) async {
-    await tester.pumpWidget(_harness(initial: PaneLayout.defaults()));
+    await tester.pumpWidget(_harness(initial: gitPanes.defaults()));
 
     for (final (slot, panes) in const [
       ('left', [DockPane.project, DockPane.refs]),
@@ -254,7 +253,7 @@ void main() {
     tester,
   ) async {
     // Narrow right dock with 4 tabs (diff, commit, history, blame).
-    final narrow = PaneLayout.defaults()
+    final narrow = gitPanes.defaults()
         .setDockSize(DockSlot.right, 280)
         .selectPane(DockPane.blame);
     await tester.pumpWidget(_harness(initial: narrow));
@@ -281,7 +280,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1600, 1000);
     addTearDown(tester.view.reset);
-    var saved = PaneLayout.defaults()
+    var saved = gitPanes.defaults()
         .setDockSize(DockSlot.left, 400)
         .setDockSize(DockSlot.right, 800)
         .setDockSize(DockSlot.bottom, 480)

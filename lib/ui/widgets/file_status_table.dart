@@ -12,7 +12,6 @@ import '../../state/file_author_cache.dart';
 import '../../state/git_controller.dart';
 import '../dialogs/export_review_dialog.dart';
 import '../dialogs/file_action_dialogs.dart';
-import 'table_parts.dart';
 
 /// Full-parity Git file status table adapted directly from `Smart-SVN-Client`'s
 /// `FileStatusTable`, featuring:

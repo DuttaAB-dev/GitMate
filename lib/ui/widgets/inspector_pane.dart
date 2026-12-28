@@ -11,7 +11,6 @@ import '../../state/git_controller.dart';
 import '../dialogs/conflict_resolver_dialog.dart';
 import '../dialogs/export_review_dialog.dart';
 import '../dialogs/stage_lines_dialog.dart';
-import 'diff_status_bar.dart';
 
 enum _DiffSource {
   unstaged('Unstaged'),

@@ -5,12 +5,10 @@ import 'package:smart_git_client/models/git_models.dart';
 import 'package:smart_git_client/services/git_runner.dart';
 import 'package:smart_git_client/services/git_service.dart';
 import 'package:smart_git_client/state/git_controller.dart';
-import 'package:smart_git_client/ui/layout/dock_layout.dart';
 import 'package:smart_git_client/ui/widgets/console_pane.dart';
 import 'package:smart_git_client/ui/widgets/diff_tab_view.dart';
 import 'package:smart_git_client/ui/widgets/file_status_table.dart';
 import 'package:smart_git_client/ui/widgets/log_graph_view.dart';
-import 'package:smart_git_client/ui/widgets/pinned_vertical_scrollbar.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 CommandLogEntry _entry(String cmd, String? dir) => CommandLogEntry(
@@ -47,14 +45,14 @@ class _NoopRunner extends GitRunner {
   );
 }
 
-Widget _harness(PaneLayout initial, {void Function(PaneLayout)? onChanged}) {
+Widget _harness(PaneLayout<DockPane> initial, {void Function(PaneLayout<DockPane>)? onChanged}) {
   var layout = initial;
   return MaterialApp(
     home: Scaffold(
       body: ContextMenuHost(
         child: StatefulBuilder(
           builder: (context, setState) {
-            void apply(PaneLayout l) {
+            void apply(PaneLayout<DockPane> l) {
               setState(() => layout = l);
               onChanged?.call(l);
             }
@@ -88,7 +86,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       _harness(
-        PaneLayout.defaults()
+        gitPanes.defaults()
             .minimizePane(DockPane.blame)
             .movePane(DockPane.blame, DockSlot.bottom),
       ),
@@ -138,10 +136,10 @@ void main() {
     tester.view.physicalSize = const Size(1400, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    PaneLayout? latest;
+    PaneLayout<DockPane>? latest;
     await tester.pumpWidget(
       _harness(
-        PaneLayout.defaults()
+        gitPanes.defaults()
             .setDockSize(DockSlot.left, 400)
             .setDockSize(DockSlot.right, 600)
             .minimizePane(DockPane.diff),
@@ -317,7 +315,7 @@ void main() {
   });
 
   testWidgets('pill icons are equally far from the pill edges', (tester) async {
-    await tester.pumpWidget(_harness(PaneLayout.defaults()));
+    await tester.pumpWidget(_harness(gitPanes.defaults()));
     final tab = find.byKey(const Key('dock_tab_project'));
     final pill = tester.getRect(
       find.descendant(

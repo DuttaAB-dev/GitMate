@@ -25,13 +25,13 @@ import '../services/git_service_advanced.dart';
 import '../services/preferences_service.dart';
 import '../services/review_export.dart';
 import '../services/terminal_session.dart';
-import '../ui/layout/pane_layout_model.dart';
+import '../models/dock_panes.dart';
 import 'diff_tab_state.dart';
 import 'repo_tree.dart';
 
 export '../models/session_models.dart';
 export '../services/git_credentials.dart' show GitAuthCredential, RemoteEndpoint;
-export '../ui/layout/pane_layout_model.dart';
+export '../models/dock_panes.dart';
 export 'diff_tab_state.dart';
 
 typedef GitAuthPromptCallback = Future<GitAuthCredential?> Function(
@@ -714,10 +714,10 @@ class GitController extends ChangeNotifier {
   LeftPaneMode _leftPaneMode = LeftPaneMode.files;
   LeftPaneMode get leftPaneMode => _leftPaneMode;
 
-  PaneLayout _paneLayout = PaneLayout.defaults();
-  PaneLayout get paneLayout => _paneLayout;
-  final ValueNotifier<PaneLayout> paneLayoutNotifier = ValueNotifier(
-    PaneLayout.defaults(),
+  PaneLayout<DockPane> _paneLayout = gitPanes.defaults();
+  PaneLayout<DockPane> get paneLayout => _paneLayout;
+  final ValueNotifier<PaneLayout<DockPane>> paneLayoutNotifier = ValueNotifier(
+    gitPanes.defaults(),
   );
 
   InspectorTab _inspectorTab = InspectorTab.diff;
@@ -842,16 +842,16 @@ class GitController extends ChangeNotifier {
     final rawLayout = prefs.getPaneLayoutJson();
     if (rawLayout != null && rawLayout.isNotEmpty) {
       try {
-        _paneLayout = PaneLayout.fromJson(jsonDecode(rawLayout));
+        _paneLayout = gitPanes.fromJson(jsonDecode(rawLayout));
       } catch (_) {
-        _paneLayout = PaneLayout.migrateLegacy(
+        _paneLayout = paneLayoutFromLegacyPrefs(
           leftPaneVisible: _leftPaneVisible,
           inspectorPaneVisible: _inspectorPaneVisible,
           leftPaneMode: _leftPaneMode.name,
         );
       }
     } else {
-      _paneLayout = PaneLayout.migrateLegacy(
+      _paneLayout = paneLayoutFromLegacyPrefs(
         leftPaneVisible: _leftPaneVisible,
         inspectorPaneVisible: _inspectorPaneVisible,
         leftPaneMode: _leftPaneMode.name,
@@ -2870,7 +2870,7 @@ class GitController extends ChangeNotifier {
     );
   }
 
-  void _applyPaneLayout(PaneLayout next, {bool persist = true}) {
+  void _applyPaneLayout(PaneLayout<DockPane> next, {bool persist = true}) {
     _paneLayout = next;
     _syncLegacyFromLayout();
     if (persist) _schedulePaneLayoutSave();
@@ -2959,7 +2959,7 @@ class GitController extends ChangeNotifier {
 
   void resetPaneLayout() {
     _hiddenDockTabs.clear();
-    _applyPaneLayout(PaneLayout.defaults());
+    _applyPaneLayout(gitPanes.defaults());
   }
 
   void toggleLeftPane() {
@@ -3016,7 +3016,7 @@ class GitController extends ChangeNotifier {
   }
 
   void toggleTerminal() {
-    if (!docksVisible || !PaneLayout.isAvailable(DockPane.terminal)) return;
+    if (!docksVisible || !gitPanes.isAvailable(DockPane.terminal)) return;
     if (terminalExpanded) {
       minimizePane(DockPane.terminal);
     } else {
@@ -3169,9 +3169,9 @@ class GitController extends ChangeNotifier {
       (snap.rightPaneWidth ?? 420).clamp(280.0, 900.0),
     );
     if (snap.paneLayout != null) {
-      _paneLayout = PaneLayout.fromJson(snap.paneLayout);
+      _paneLayout = gitPanes.fromJson(snap.paneLayout);
     } else {
-      _paneLayout = PaneLayout.migrateLegacy(
+      _paneLayout = paneLayoutFromLegacyPrefs(
         leftPaneVisible: snap.leftPaneVisible,
         inspectorPaneVisible: snap.inspectorPaneVisible,
         leftPaneMode: snap.leftPaneMode ?? 'files',
@@ -3180,7 +3180,7 @@ class GitController extends ChangeNotifier {
       );
     }
     // Sessions saved before the console became a dock pane.
-    if (snap.consoleExpanded && !PaneLayout.jsonHasConsole(snap.paneLayout)) {
+    if (snap.consoleExpanded && !gitPanes.jsonHasPane(snap.paneLayout, DockPane.console)) {
       _paneLayout = _paneLayout.selectPane(DockPane.console);
     }
     _syncLegacyFromLayout();
