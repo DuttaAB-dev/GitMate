@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
@@ -168,6 +170,7 @@ class GitService {
 
   Future<void> stage(String repoPath, List<String> paths) async {
     if (paths.isEmpty) return;
+    if (paths.length > 1) await _writeObjects(repoPath, paths);
     if (paths.length > 50) {
       await runner.run(
         const [
@@ -186,6 +189,67 @@ class GitService {
       );
     }
   }
+
+  /// Below this total size a plain `git add` is quick enough on its own.
+  static const int parallelStageBytes = 16 * 1024 * 1024;
+
+  /// Compresses [paths] into the object database with several `git` processes.
+  ///
+  /// `git add` does this one file at a time, which takes most of its time on
+  /// large selections; it skips files whose object already exists. This never
+  /// touches the index, and `git add` still handles (and reports) anything
+  /// that fails here.
+  Future<void> _writeObjects(String repoPath, List<String> paths) async {
+    final writers = math.min(4, Platform.numberOfProcessors - 1);
+    if (writers < 2) return;
+    final groups = await _groupBySize(repoPath, paths, writers);
+    await Future.wait([
+      for (final group in groups)
+        () async {
+          try {
+            await runner.run(
+              const ['hash-object', '-w', '--stdin-paths'],
+              workingDirectory: repoPath,
+              stdin: '${group.join('\n')}\n',
+            );
+          } catch (_) {}
+        }(),
+    ]);
+  }
+
+  /// Splits the regular files in [paths] into [count] groups of similar total
+  /// size, or returns nothing when they are below [parallelStageBytes].
+  static Future<List<List<String>>> _groupBySize(
+    String repoPath,
+    List<String> paths,
+    int count,
+  ) => Isolate.run(() {
+    final sizes = <(String, int)>[];
+    var total = 0;
+    for (final path in paths) {
+      // `--stdin-paths` reads one path per line and unquotes a leading `"`.
+      if (path.contains('\n') || path.startsWith('"')) continue;
+      final full = p.join(repoPath, path);
+      // Links are left to `git add`: hash-object would read their target.
+      if (FileSystemEntity.typeSync(full, followLinks: false) !=
+          FileSystemEntityType.file) {
+        continue;
+      }
+      final size = FileStat.statSync(full).size;
+      sizes.add((path, size));
+      total += size;
+    }
+    if (total < parallelStageBytes) return const [];
+    sizes.sort((a, b) => b.$2.compareTo(a.$2));
+    final groups = List.generate(count, (_) => <String>[]);
+    final loads = List.filled(count, 0);
+    for (final (path, size) in sizes) {
+      final i = loads.indexOf(loads.reduce(math.min));
+      groups[i].add(path);
+      loads[i] += size;
+    }
+    return groups.where((g) => g.isNotEmpty).toList();
+  });
 
   Future<void> unstage(
     String repoPath,
