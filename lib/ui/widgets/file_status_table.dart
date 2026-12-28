@@ -33,6 +33,7 @@ class FileStatusTable extends StatefulWidget {
     this.onRevertSelected,
     this.onDeleteSelected,
     this.onShowDiffFullScreen,
+    this.onRetryRemote,
   });
 
   final GitController controller;
@@ -42,6 +43,9 @@ class FileStatusTable extends StatefulWidget {
   final ValueChanged<List<GitFileStatus>>? onRevertSelected;
   final ValueChanged<List<GitFileStatus>>? onDeleteSelected;
   final ValueChanged<GitFileStatus>? onShowDiffFullScreen;
+
+  /// Contacts the remote again, from the "Remote unreachable" bar.
+  final VoidCallback? onRetryRemote;
 
   static const double _paddingH = 16;
   static const double _checkWidth = 32;
@@ -211,7 +215,7 @@ class _FileStatusTableState extends State<FileStatusTable> {
               padding: const EdgeInsets.symmetric(horizontal: 6),
               minimumSize: const Size(0, 24),
             ),
-            onPressed: tab.isBusy ? null : () => controller.refreshTab(tab),
+            onPressed: tab.isBusy ? null : widget.onRetryRemote,
             child: const Text('Retry', style: TextStyle(fontSize: 12)),
           ),
           const SizedBox(width: 4),

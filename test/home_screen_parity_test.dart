@@ -12,6 +12,9 @@ import 'package:smart_git_client/ui/widgets/window_title_bar.dart';
 import 'package:smart_vcs_kit/smart_vcs_kit.dart';
 
 class _FakeGitRunner extends GitRunner {
+  bool offline = false;
+  final List<List<String>> fetches = [];
+
   @override
   Future<CommandResult> run(
     List<String> args, {
@@ -27,6 +30,18 @@ class _FakeGitRunner extends GitRunner {
     CommandCancelToken? cancelToken,
     Duration? timeout,
   }) async {
+    if (args.first == 'fetch') {
+      fetches.add(args);
+      if (offline) {
+        throw GitException.fromResult(
+          stderr: "fatal: unable to access 'https://x.test/a.git/': "
+              'Failed to connect to x.test port 443: Could not connect to server',
+          stdout: '',
+          exitCode: 128,
+          commandLine: 'git fetch',
+        );
+      }
+    }
     return CommandResult(
       commandLine: 'git ${args.join(' ')}',
       stdout: 'git version 2.47.0\n',
@@ -146,5 +161,44 @@ void main() {
     await tester.tap(close);
     await tester.pump();
     expect(notice, findsNothing);
+  });
+
+  testWidgets('Retry on the unreachable bar fetches, and success clears it', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final runner = _FakeGitRunner()..offline = true;
+    final controller = GitController(gitService: GitService(runner: runner));
+    addTearDown(controller.dispose);
+    final tmp = Directory.systemTemp.createTempSync('sgc_retry_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    await controller.openRepository(tmp.path);
+    controller.activeTab!.offlineNotice = 'Remote unreachable (old).';
+    await tester.pumpWidget(SmartGitApp(controller: controller));
+    await tester.pump();
+
+    final banner = find.byKey(const Key('offline_banner'));
+    Future<void> retry() async {
+      await tester.tap(
+        find.descendant(of: banner, matching: find.text('Retry')),
+      );
+      // Lets the progress window close and the toast time out.
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+    }
+
+    await retry();
+    expect(runner.fetches, hasLength(1));
+    expect(runner.fetches.single, contains('--all'));
+    expect(banner, findsOneWidget);
+
+    runner.offline = false;
+    await retry();
+    expect(runner.fetches, hasLength(2));
+    expect(banner, findsNothing);
   });
 }

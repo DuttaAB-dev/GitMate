@@ -1833,6 +1833,8 @@ class _HomeScreenState extends State<HomeScreen> {
         bisectHint: _bisectHints[repo.repoRoot],
         onSearchActions: _openActionSearch,
         onResolveConflicts: (paths) => _openResolveConflicts(repo, paths: paths),
+        // Every remote, as the background fetch that may have raised the notice.
+        onRetryRemote: () => _runFetch(repo, all: true),
         onOperationAction: (action) => _operationAction(repo, action),
         onBisectAction: (action) => _handleBisectAction(repo, action),
       ),
@@ -1845,6 +1847,7 @@ class _RepositoryWorkspace extends StatelessWidget {
     required this.controller,
     required this.tab,
     required this.onResolveConflicts,
+    required this.onRetryRemote,
     required this.onOperationAction,
     required this.onBisectAction,
     required this.onSearchActions,
@@ -1854,6 +1857,7 @@ class _RepositoryWorkspace extends StatelessWidget {
   final GitController controller;
   final RepoTabState tab;
   final ValueChanged<List<String>?> onResolveConflicts;
+  final VoidCallback onRetryRemote;
   final ValueChanged<String> onOperationAction;
   final ValueChanged<String> onBisectAction;
   final VoidCallback onSearchActions;
@@ -2022,6 +2026,7 @@ class _RepositoryWorkspace extends StatelessWidget {
                     file: file,
                   ),
                   onResolveConflict: (paths) => onResolveConflicts(paths),
+                  onRetryRemote: onRetryRemote,
                   // SVN parity: double-click shows the file's diff in the
                   // expanded (diff-only) workspace, not in a new tab.
                   onShowDiffFullScreen: (file) {
