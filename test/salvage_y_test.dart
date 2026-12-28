@@ -140,6 +140,53 @@ void main() {
     },
   );
 
+  testWidgets('Project tree marks open subtrees with a line per folder', (
+    tester,
+  ) async {
+    final controller = _makeController();
+    addTearDown(controller.dispose);
+    final tab = RepoTabState(repoRoot: '/tmp/repo')
+      ..files = const [
+        GitFileStatus(path: 'src/core/a.txt', worktreeStatus: 'M'),
+        GitFileStatus(path: 'test/b.txt', worktreeStatus: 'M'),
+      ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DirectoryTreePane(controller: controller, tab: tab),
+        ),
+      ),
+    );
+
+    Finder lines(String folder) => find.ancestor(
+      of: find.text(folder),
+      matching: find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is SubtreeLinesPainter,
+      ),
+    );
+    int depth(String folder) =>
+        (tester.widget<CustomPaint>(lines(folder)).painter!
+                as SubtreeLinesPainter)
+            .depth;
+    // One below the arrow of the repository.
+    expect(depth('repo'), 0);
+    expect(depth('src'), 1);
+
+    final arrow = find.byIcon(Icons.keyboard_arrow_right).first;
+    final arrowX = tester.getCenter(arrow).dx;
+    await tester.tap(arrow);
+    await tester.pump();
+    // One more, below the arrow of src, for what is inside of it only.
+    expect(depth('core'), 2);
+    expect(depth('test'), 1);
+    expect(
+      tester.renderObject(lines('core')),
+      paints
+        ..rect()
+        ..rect(rect: Rect.fromLTWH(arrowX - 0.5, 0, 1, 27)),
+    );
+  });
+
   testWidgets(
     'Task 1: Expanded DiffPane renders without tab strip and wires prev/next callbacks',
     (tester) async {

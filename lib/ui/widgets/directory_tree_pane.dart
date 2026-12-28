@@ -329,65 +329,95 @@ class _DirectoryTreePaneState extends State<DirectoryTreePane> {
       color: isSelected
           ? theme.colorScheme.primary.withValues(alpha: 0.16)
           : null,
-      child: Container(
-        height: _rowHeight,
-        padding: EdgeInsets.only(left: 6.0 + depth * 14.0, right: 8),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 18,
-              height: 18,
-              child: hasChildren
-                  ? GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => _toggleExpanded(node.relativePath),
-                      child: Icon(
-                        isExpanded
-                            ? Icons.keyboard_arrow_down
-                            : Icons.keyboard_arrow_right,
-                        size: 16,
-                      ),
-                    )
-                  : const SizedBox.shrink(),
-            ),
-            Icon(
-              node.isRoot
-                  ? Icons.inventory_2_outlined
-                  : (isExpanded ? Icons.folder_open : Icons.folder_outlined),
-              size: 15,
-              color: node.conflictCount > 0
-                  ? const Color(0xFFD29922)
-                  : node.dirtyCount > 0
-                  ? theme.colorScheme.primary
-                  : theme.textTheme.bodySmall?.color?.withValues(alpha: 0.75),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                node.name,
-                overflow: TextOverflow.ellipsis,
-                style: _nameStyle.copyWith(
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+      child: CustomPaint(
+        painter: SubtreeLinesPainter(
+          depth: depth,
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.2),
+        ),
+        child: Container(
+          height: _rowHeight,
+          padding: EdgeInsets.only(left: 6.0 + depth * 14.0, right: 8),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 18,
+                height: 18,
+                child: hasChildren
+                    ? GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _toggleExpanded(node.relativePath),
+                        child: Icon(
+                          isExpanded
+                              ? Icons.keyboard_arrow_down
+                              : Icons.keyboard_arrow_right,
+                          size: 16,
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+              Icon(
+                node.isRoot
+                    ? Icons.inventory_2_outlined
+                    : (isExpanded ? Icons.folder_open : Icons.folder_outlined),
+                size: 15,
+                color: node.conflictCount > 0
+                    ? const Color(0xFFD29922)
+                    : node.dirtyCount > 0
+                    ? theme.colorScheme.primary
+                    : theme.textTheme.bodySmall?.color?.withValues(alpha: 0.75),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  node.name,
+                  overflow: TextOverflow.ellipsis,
+                  style: _nameStyle.copyWith(
+                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                  ),
                 ),
               ),
-            ),
-            if (node.conflictCount > 0)
-              _CountPill(
-                count: node.conflictCount,
-                color: const Color(0xFFD29922),
-              ),
-            if (node.dirtyCount > 0) ...[
-              const SizedBox(width: 4),
-              _CountPill(
-                count: node.dirtyCount,
-                color: theme.colorScheme.primary,
-              ),
+              if (node.conflictCount > 0)
+                _CountPill(
+                  count: node.conflictCount,
+                  color: const Color(0xFFD29922),
+                ),
+              if (node.dirtyCount > 0) ...[
+                const SizedBox(width: 4),
+                _CountPill(
+                  count: node.dirtyCount,
+                  color: theme.colorScheme.primary,
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
   }
+}
+
+/// Draws a row's part of the lines that mark open subtrees: one below the
+/// arrow of each folder the row is inside of.
+@visibleForTesting
+class SubtreeLinesPainter extends CustomPainter {
+  const SubtreeLinesPainter({required this.depth, required this.color});
+
+  final int depth;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = color;
+    for (var level = 0; level < depth; level++) {
+      // The middle of the 18px arrow of the folder at [level].
+      final x = 6 + level * 14.0 + 9;
+      canvas.drawRect(Rect.fromLTWH(x - 0.5, 0, 1, size.height), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(SubtreeLinesPainter old) =>
+      old.depth != depth || old.color != color;
 }
 
 class _TreeRow {
