@@ -61,14 +61,18 @@ class _FakeController extends GitController {
   RepoTabState? get activeTab => tab;
 }
 
-ToolbarActions _noopActions() => ToolbarActions(
+ToolbarActions _noopActions({
+  VoidCallback? onStageAll,
+  VoidCallback? onUnstageAll,
+}) => ToolbarActions(
   onOpenRepository: () {},
   onClone: () {},
   onFetch: () {},
   onPull: () {},
   onPush: () {},
   onCommit: () {},
-  onStageAll: () {},
+  onStageAll: onStageAll ?? () {},
+  onUnstageAll: onUnstageAll ?? () {},
   onDiscard: () {},
   onBranch: () {},
   onMerge: () {},
@@ -234,4 +238,97 @@ void main() {
       expect(graphText.style?.fontWeight, FontWeight.w600);
     },
   );
+
+  test('allChangesStaged needs changes, all of them fully staged', () {
+    bool staged(List<GitFileStatus> files) =>
+        RepoTabState(repoRoot: '/tmp/fake_repo', files: files).allChangesStaged;
+    const done = GitFileStatus(path: 'a', indexStatus: 'M');
+    const clean = GitFileStatus(path: 'clean');
+
+    expect(staged(const []), isFalse);
+    expect(staged(const [clean]), isFalse);
+    expect(staged(const [done]), isTrue);
+    expect(
+      staged(const [done, clean, GitFileStatus(path: 'i', isIgnored: true)]),
+      isTrue,
+    );
+    for (final open in const [
+      GitFileStatus(path: 'b', worktreeStatus: 'M'),
+      GitFileStatus(path: 'b', indexStatus: 'M', worktreeStatus: 'M'),
+      GitFileStatus(path: 'b', isUntracked: true),
+      GitFileStatus(
+        path: 'b',
+        indexStatus: 'U',
+        worktreeStatus: 'U',
+        isConflicted: true,
+      ),
+    ]) {
+      expect(staged([done, open]), isFalse, reason: open.xyBadge);
+    }
+  });
+
+  for (final compact in [false, true]) {
+    testWidgets(
+      'Stage All becomes Unstage All once everything is staged '
+      '(${compact ? 'menu bar' : 'own row'})',
+      (tester) async {
+        tester.view.physicalSize = const Size(1600, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final tab = RepoTabState(repoRoot: '/tmp/fake_repo');
+        final controller = _FakeController(
+          gitService: _FakeGitService(),
+          tab: tab,
+        );
+        addTearDown(controller.dispose);
+        final calls = <String>[];
+        final actions = _noopActions(
+          onStageAll: () => calls.add('stage'),
+          onUnstageAll: () => calls.add('unstage'),
+        );
+
+        Future<void> show(List<GitFileStatus> files) async {
+          tab.files = files;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: AppTheme.dark(accent: AppAccent.gitGreen),
+              home: Scaffold(
+                body: SizedBox(
+                  height: 52,
+                  // A new key rebuilds the toolbar for the new files.
+                  key: UniqueKey(),
+                  child: compact
+                      ? MenuBarToolbarStrip(
+                          controller: controller,
+                          actions: actions,
+                        )
+                      : TopToolbar(controller: controller, actions: actions),
+                ),
+              ),
+            ),
+          );
+        }
+
+        final stage = find.byIcon(Icons.add_box_outlined);
+        final unstage = find.byIcon(Icons.indeterminate_check_box_outlined);
+
+        await show(const [
+          GitFileStatus(path: 'a', indexStatus: 'M'),
+          GitFileStatus(path: 'b', worktreeStatus: 'M'),
+        ]);
+        expect(unstage, findsNothing);
+        await tester.tap(stage);
+        expect(calls, ['stage']);
+
+        await show(const [
+          GitFileStatus(path: 'a', indexStatus: 'M'),
+          GitFileStatus(path: 'b', indexStatus: 'M'),
+        ]);
+        expect(stage, findsNothing);
+        if (!compact) expect(find.text('Unstage All'), findsOneWidget);
+        await tester.tap(unstage);
+        expect(calls, ['stage', 'unstage']);
+      },
+    );
+  }
 }

@@ -1551,6 +1551,9 @@ class _HomeScreenState extends State<HomeScreen> {
       onStageAll: () {
         if (tab != null) controller.stageAll(tab);
       },
+      onUnstageAll: () {
+        if (tab != null) controller.unstageAll(tab);
+      },
       onDiscard: () async {
         if (tab == null || tab.selectedPaths.isEmpty) return;
         final files = tab.files

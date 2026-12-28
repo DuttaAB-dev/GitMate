@@ -18,6 +18,7 @@ class ToolbarActions {
     required this.onPush,
     required this.onCommit,
     required this.onStageAll,
+    required this.onUnstageAll,
     required this.onDiscard,
     required this.onBranch,
     required this.onMerge,
@@ -46,6 +47,7 @@ class ToolbarActions {
   final VoidCallback onPush;
   final VoidCallback onCommit;
   final VoidCallback onStageAll;
+  final VoidCallback onUnstageAll;
   final VoidCallback onDiscard;
   final VoidCallback onBranch;
   final VoidCallback onMerge;
@@ -66,6 +68,24 @@ class ToolbarActions {
   final VoidCallback? onStashApply;
   final VoidCallback? onShowStashes;
 }
+
+/// Whether the Stage All button currently offers the reverse, as the file
+/// table's select-all tick does once everything is staged.
+bool _offersUnstageAll(ToolbarItem item, GitController controller) =>
+    item == ToolbarItem.stageAll &&
+    (controller.activeTab?.allChangesStaged ?? false);
+
+/// Caption, longer name and icon for a toolbar [item] in its current state.
+(String, String, IconData) _toolbarItemFace(
+  ToolbarItem item,
+  GitController controller,
+) => _offersUnstageAll(item, controller)
+    ? (
+        'Unstage All',
+        'Unstage All',
+        Icons.indeterminate_check_box_outlined,
+      )
+    : (item.label, item.menuLabel, item.icon);
 
 /// Tooltip and (possibly disabled) action for a toolbar [item].
 (String, VoidCallback?) describeToolbarItem(
@@ -91,6 +111,10 @@ class ToolbarActions {
     ToolbarItem.pull => ('Pull from remote', ready ? a.onPull : null),
     ToolbarItem.push => ('Push to remote', ready ? a.onPush : null),
     ToolbarItem.commit => ('Commit staged changes', ready ? a.onCommit : null),
+    ToolbarItem.stageAll when _offersUnstageAll(item, controller) => (
+      'All changes are staged. Click to unstage them',
+      ready ? a.onUnstageAll : null,
+    ),
     ToolbarItem.stageAll => (
       'Stage all changes',
       ready && hasDirty ? a.onStageAll : null,
@@ -301,13 +325,14 @@ class TopToolbar extends StatelessWidget {
         controller,
         actions,
       );
+      final (label, _, icon) = _toolbarItemFace(item, controller);
       final menuItems = onPressed == null
           ? const <Widget>[]
           : _splitMenuItems(item, actions, context, controller);
       children.add(
         _ToolbarButton(
-          icon: item.icon,
-          label: item.label,
+          icon: icon,
+          label: label,
           tooltip: tooltip,
           showLabel: !iconsOnly,
           selected: item == ToolbarItem.graph && (tab?.showLogView ?? false),
@@ -433,11 +458,12 @@ class MenuBarToolbarStrip extends StatelessWidget {
             controller,
             actions,
           );
+          final (_, name, icon) = _toolbarItemFace(item, controller);
           children.add(
             _CompactToolbarButton(
               size: buttonSize,
-              icon: item.icon,
-              tooltip: '${item.menuLabel} — $tooltip',
+              icon: icon,
+              tooltip: '$name — $tooltip',
               selected:
                   item == ToolbarItem.graph &&
                   (controller.activeTab?.showLogView ?? false),
@@ -464,9 +490,13 @@ class MenuBarToolbarStrip extends StatelessWidget {
                           controller,
                           actions,
                         );
+                        final (_, name, icon) = _toolbarItemFace(
+                          item,
+                          controller,
+                        );
                         return ContextMenuItem(
-                          label: item.menuLabel,
-                          icon: item.icon,
+                          label: name,
+                          icon: icon,
                           onPressed: onPressed,
                         );
                       }(),

@@ -190,6 +190,18 @@ class RepoTabState {
   String get name => p.basename(repoRoot);
   String get displayName => name;
 
+  /// Whether there are changes and every one of them is fully staged.
+  /// Unchanged files (listed by the "All files" filter) don't count.
+  bool get allChangesStaged {
+    var any = false;
+    for (final f in files) {
+      if (!f.isStaged && !f.isUnstaged && !f.isConflicted) continue;
+      if (f.stageState != true) return false;
+      any = true;
+    }
+    return any;
+  }
+
   GitFileStatus? entryFor(String path) {
     for (final f in files) {
       if (f.path == path) return f;

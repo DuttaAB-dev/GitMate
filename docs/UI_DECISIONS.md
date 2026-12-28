@@ -54,5 +54,6 @@ Settled with the user. Don't change these without asking. Where this file and `d
 - Search and filter boxes use the darker window background (`scaffoldBackgroundColor`), not the default field colour.
 - The accent is green (`AppAccent.gitGreen`). Blue is only for the "modified" status.
 - Use `StageCheckbox` wherever a tick means "stage" or "include". An empty one shows a faint gray plus while hovered.
+- The toolbar's Stage All button turns into Unstage All (minus icon) while every change is staged, like the file table's select-all tick.
 - Code, paths and output use the user's monospace font through `AppTheme.monoStyle`.
 - Destructive actions ask first, with a red button. Force push always uses `--force-with-lease`.
